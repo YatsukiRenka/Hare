@@ -115,3 +115,5 @@ cmd  /c tools\test-cloud-sync.bat # 双架构云同步核心测试与 Deployer �
 - [Argon2 参考实现](https://github.com/P-H-C/phc-winner-argon2)（`third_party/argon2/`） — CC0 1.0 / Apache-2.0 双授权
 
 上游其余依赖的许可见 [LICENSE.txt](LICENSE.txt)。
+
+另见[致 Anthropic 的声明](ANTHROPIC.md)。该声明不改变现有许可条款。

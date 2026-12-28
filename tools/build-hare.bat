@@ -15,6 +15,11 @@ rem   - build.bat expects to run inside a Visual Studio developer environment.
 setlocal
 
 set "NoDefaultCurrentDirectoryInExePath="
+rem MSBuild treats environment names case-insensitively and rejects duplicates.
+set "http_proxy="
+set "https_proxy="
+rem VS 2026 18.9 file tracking can leave CL.exe suspended after Tracker exits.
+set "TrackFileAccess=false"
 
 pushd "%~dp0.."
 set "HARE_ROOT=%CD%"

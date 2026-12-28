@@ -43,10 +43,10 @@ call "%VSPATH%\VC\Auxiliary\Build\vcvarsall.bat" x64
 if errorlevel 1 goto error
 
 if not defined VERSION_MAJOR set "VERSION_MAJOR=0"
-if not defined VERSION_MINOR set "VERSION_MINOR=17"
-if not defined VERSION_PATCH set "VERSION_PATCH=4"
-if not defined PRODUCT_VERSION set "PRODUCT_VERSION=0.17.4.0"
-if not defined FILE_VERSION set "FILE_VERSION=0.17.4.0"
+if not defined VERSION_MINOR set "VERSION_MINOR=18"
+if not defined VERSION_PATCH set "VERSION_PATCH=0"
+if not defined PRODUCT_VERSION set "PRODUCT_VERSION=0.18.0.0"
+if not defined FILE_VERSION set "FILE_VERSION=0.18.0.0"
 
 set WEASEL_PROJECT_PROPERTIES=BOOST_ROOT^
   PLATFORM_TOOLSET^

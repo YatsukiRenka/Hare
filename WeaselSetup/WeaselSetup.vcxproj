@@ -158,6 +158,9 @@
     <TargetName>HareSetup</TargetName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyLanguageProfile" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)WeaselLanguageProfile.ps1" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

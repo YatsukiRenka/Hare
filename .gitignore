@@ -23,6 +23,7 @@ compile_commands.json
 /output/weasel*.dll
 /output/hare*.dll
 /output/*.ime
+/output/WeaselLanguageProfile.ps1
 /output/*.txt
 /output/*.bat
 /output/data/essay.txt

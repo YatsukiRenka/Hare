@@ -23,6 +23,7 @@
 namespace weasel {
 
 bool IsLoaderLockHeld();
+class SkinCompositor;
 
 typedef ComPtr<IDWriteTextFormat1> PtTextFormat;
 
@@ -66,6 +67,7 @@ class DeviceResources {
   HRESULT EnsureInitialized();
   // release and reinitialize device resources (used on device lost)
   void Reset();
+  uint64_t Generation() const { return generation_; }
 
   ComPtr<ID3D11Device> direct3dDevice;
   ComPtr<IDXGIDevice> dxgiDevice;
@@ -79,6 +81,7 @@ class DeviceResources {
  private:
   DeviceResources();
   bool initialized;
+  uint64_t generation_;
 };
 
 struct IsToRoundStruct {
@@ -108,6 +111,13 @@ struct D2D {
     return dc && swapChain && visual && target && dcompDevice && bitmap &&
            m_pBrush;
   }
+  bool InitOffscreen();
+  bool IsOffscreenReady() const {
+    return dc && d2Factory && d2Device && m_pWriteFactory && m_pBrush;
+  }
+  void SetExplicitDpi(float dpiX, float dpiY);
+  void ClearExplicitDpi();
+  SkinCompositor& GetSkinCompositor();
   ~D2D();
   void InitDirect2D();
   void InitDirectWriteResources();
@@ -193,6 +203,10 @@ struct D2D {
   float m_dpiScaleLayout;
 
  private:
+  bool m_hasExplicitDpi = false;
+  float m_explicitDpiX = 96.0f;
+  float m_explicitDpiY = 96.0f;
+  std::unique_ptr<SkinCompositor> m_skinCompositor;
   D2D* m_nextDeferred = nullptr;
   std::shared_ptr<D2D> m_deferredOwner;
 };

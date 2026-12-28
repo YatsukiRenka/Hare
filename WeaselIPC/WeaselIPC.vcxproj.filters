@@ -48,6 +48,12 @@
     <ClCompile Include="PipeChannel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="HareSkinWire.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SkinDeserializer.cpp">
+      <Filter>Source Files\Deserializer</Filter>
+    </ClCompile>
     <ClCompile Include="Styler.cpp">
       <Filter>Source Files\Deserializer</Filter>
     </ClCompile>
@@ -85,6 +91,15 @@
     </ClInclude>
     <ClInclude Include="..\include\PipeChannel.h">
       <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\HareSkinStyle.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\HareSkinWire.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SkinDeserializer.h">
+      <Filter>Header Files\Deserializer</Filter>
     </ClInclude>
     <ClInclude Include="Styler.h">
       <Filter>Header Files\Deserializer</Filter>

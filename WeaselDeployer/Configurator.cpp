@@ -190,6 +190,31 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   return 0;
 }
 
+weasel::SkinDeployResult Configurator::DeploySkinConfiguration(
+    const std::string& target_skin_id,
+    const weasel::FileHashSnapshot& expected_custom_yaml) {
+  weasel::Client client;
+  weasel::SkinDeployHooks hooks;
+  hooks.start_maintenance = [&client]() -> bool {
+    if (client.Connect()) {
+      LOG(INFO) << "Turning WeaselServer into maintenance mode for skin "
+                   "deployment.";
+      client.StartMaintenance();
+      return true;
+    }
+    return false;
+  };
+  hooks.end_maintenance = [&client]() {
+    if (client.Connect()) {
+      LOG(INFO) << "Resuming service after skin deployment.";
+      client.EndMaintenance();
+    }
+  };
+  return weasel::ExecuteSkinDeployTransaction(
+      WeaselUserDataPath(), target_skin_id, expected_custom_yaml,
+      rime_get_api(), hooks);
+}
+
 int Configurator::DictManagement() {
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"HareDeployerMutex");
   if (!hMutex) {

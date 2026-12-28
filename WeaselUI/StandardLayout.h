@@ -51,6 +51,7 @@ class StandardLayout : public Layout {
   virtual CRect& GetAuxAfterRect() { return _auxAfterRect; };
 
  protected:
+  CRect _GetEffectiveBackgroundRect() const;
   bool _IsHighlightOverCandidateWindow(const CRect& rc);
   void _PrepareRoundInfo();
   CSize _GetPreeditSize(const Text& text,

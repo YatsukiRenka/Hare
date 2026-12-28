@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <HareSkinStyle.h>
 #include <string>
 #include <vector>
 #include <boost/serialization/vector.hpp>
@@ -295,6 +296,8 @@ struct UIStyle {
   int client_caps;
   int baseline;
   int linespacing;
+  // optional resolved image skin (excluded from Boost wire archive)
+  SkinStylePtr skin;
 
   UIStyle()
       : font_face(),
@@ -366,8 +369,10 @@ struct UIStyle {
         nextpage_color(0),
         baseline(0),
         linespacing(0),
-        client_caps(0) {}
-  bool operator!=(const UIStyle& st) {
+        client_caps(0),
+        skin() {}
+  bool operator==(const UIStyle& st) const { return !(*this != st); }
+  bool operator!=(const UIStyle& st) const {
     return (
         align_type != st.align_type || antialias_mode != st.antialias_mode ||
         preedit_type != st.preedit_type || layout_type != st.layout_type ||
@@ -426,7 +431,8 @@ struct UIStyle {
         hilited_comment_text_color != st.hilited_comment_text_color ||
         hilited_mark_color != st.hilited_mark_color ||
         prevpage_color != st.prevpage_color ||
-        nextpage_color != st.nextpage_color || client_caps != st.client_caps);
+        nextpage_color != st.nextpage_color || client_caps != st.client_caps ||
+        !SkinStyleEqual(skin, st.skin));
   }
 };
 }  // namespace weasel

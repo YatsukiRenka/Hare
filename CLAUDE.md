@@ -25,9 +25,10 @@
 ```powershell
 cmd /c tools\build-hare.bat
 cmd /c tools\test-cloud-sync.bat
+cmd /c tools\test-skins.bat
 ```
 
-**不要直接调用 `build.bat`。** 它需要包装脚本准备的环境，尤其是清除 `NoDefaultCurrentDirectoryInExePath`——这个变量会让 cmd 拒绝从当前目录解析批处理，导致 `call env.bat` 失败，报错信息极具误导性。`test-cloud-sync.bat` 不调用上游构建脚本，也不删除构建日志。首次构建的准备步骤见 `docs/BUILD.md`。
+**不要直接调用 `build.bat`。** 它需要包装脚本准备的环境，尤其是清除 `NoDefaultCurrentDirectoryInExePath`——这个变量会让 cmd 拒绝从当前目录解析批处理，导致 `call env.bat` 失败，报错信息极具误导性。`test-cloud-sync.bat` 与 `test-skins.bat` 不调用上游构建脚本，也不删除构建日志。首次构建的准备步骤见 `docs/BUILD.md`。
 
 ## 与官方小狼毫的关系
 
@@ -41,4 +42,4 @@ cmd /c tools\test-cloud-sync.bat
 
 新写的文件请标注 AGPL-3.0-or-later。修改上游文件时不要改动其原有许可声明。
 
-AGPL 的网络条款意味着：把同步服务端部署成网络服务供他人使用，服务端源码必须公开。`worker/` 属于此列。librime 是 BSD-3-Clause，`third_party/argon2/` 是 CC0 / Apache-2.0。
+AGPL 的网络条款意味着：把同步服务端部署成网络服务供他人使用，服务端源码必须公开。`worker/` 属于此列。librime 是 BSD-3-Clause，`third_party/argon2/` 是 CC0 / Apache-2.0，`third_party/libyaml/` 与 `third_party/miniz/` 是 MIT。

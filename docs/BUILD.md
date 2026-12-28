@@ -28,6 +28,14 @@ cmd /c tools\test-cloud-sync.bat full   # 另加完整 x64、Win32 Release solut
 
 默认入口分别构建并运行 x64、Win32 的 `TestCloudSyncCore`，再定向编译两种架构的 Release `HareDeployer`；`full` 另外构建完整的双架构 Release solution。测试覆盖快照加密封装与名称认证、远端快照路径/重复冲突、S3 前缀规范化与返回键边界、本地条件创建，以及批量文件提交失败时的回滚和临时/备份文件清理。脚本直接调用 MSBuild，不调用会清理日志的上游 `build.bat`。
 
+## 皮肤核心与渲染测试
+
+```powershell
+cmd /c tools\test-skins.bat
+```
+
+依次构建并运行 x64、Win32 的 Release `TestSkinCore` 与 `TestSkinRender`，所有步骤严格校验精确退出码 `0`。测试覆盖 `skin.yaml` v1 解析与安全路径隔离、`UIStyle` 与 IPC `skin` 协议兼容、`.ssf` 受限解包与保注释 `weasel.custom.yaml` 补丁及回滚、WebView2 皮肤面板控制器协议，以及基于 WARP Direct2D 的九宫格与立绘渲染、实窗与离屏预览逐像素一致性及 10,000 帧普通样式与皮肤样式对比稳定性验证。脚本直接调用 MSBuild，不调用上游 `build.bat`。
+
 ## 工具链
 
 | 组件 | 版本 / 位置 | 说明 |
@@ -38,6 +46,8 @@ cmd /c tools\test-cloud-sync.bat full   # 另加完整 x64、Win32 Release solut
 | Boost | 1.91.0，静态，`vc145` 标签 | 只编 serialization 与 thread |
 | librime | 预编译，librime 1.19.0 | 不从源码构建 |
 | WebView2 SDK | 1.0.4129.50，`deps\webview2` | 由 `install-deps.ps1` 从 nuget.org 取，只留头文件与静态加载器 |
+| libyaml | 0.2.7，`third_party\libyaml` | MIT，静态编入 `RimeWithWeasel` 与 `TestSkinCore`，用于受限 YAML 解析与源跨度定位 |
+| miniz | 3.1.2，`third_party\miniz` | MIT 只读 ZIP 子集，静态编入 `WeaselDeployer` 与 `TestSkinCore`，用于 `.ssf` 受限解包 |
 
 VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + **C++ MFC**（组件 ID `Microsoft.VisualStudio.Component.VC.ATLMFC`）。ATL 供 C++ 代码使用，MFC 只为资源脚本提供 `afxres.h`。
 
@@ -73,7 +83,7 @@ VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + *
 
 ### MSBuild 文件跟踪
 
-Visual Studio 2026 18.9 的 `Tracker.exe` 在这台机器上会在启动编译器后退出，留下唯一线程处于 `Suspended` 的 `CL.exe`，MSBuild 随后永久等待。`tools\build-hare.bat` 与 `tools\test-cloud-sync.bat` 均显式设置 `TrackFileAccess=false` 绕过该跟踪器；这只关闭增量构建的文件访问日志，不改变编译、链接或测试内容。
+Visual Studio 2026 18.9 的 `Tracker.exe` 在这台机器上会在启动编译器后退出，留下唯一线程处于 `Suspended` 的 `CL.exe`，MSBuild 随后永久等待。`tools\build-hare.bat`、`tools\test-cloud-sync.bat` 与 `tools\test-skins.bat` 均显式设置 `TrackFileAccess=false` 绕过该跟踪器；这只关闭增量构建的文件访问日志，不改变编译、链接或测试内容。
 
 ### 批处理文件必须是纯 ASCII
 

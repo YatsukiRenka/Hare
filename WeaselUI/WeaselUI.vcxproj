@@ -290,6 +290,11 @@
     <ClCompile Include="FullScreenLayout.cpp" />
     <ClCompile Include="HorizontalLayout.cpp" />
     <ClCompile Include="Layout.cpp" />
+    <ClCompile Include="PreviewRenderer.cpp" />
+    <ClCompile Include="SkinCompositor.cpp" />
+    <ClCompile Include="SkinGeometry.cpp" />
+    <ClCompile Include="SkinScene.cpp" />
+    <ClCompile Include="SkinSource.cpp" />
     <ClCompile Include="StandardLayout.cpp" />
     <ClCompile Include="VerticalLayout.cpp" />
     <ClCompile Include="VHorizontalLayout.cpp" />
@@ -301,10 +306,16 @@
     <ClInclude Include="FullScreenLayout.h" />
     <ClInclude Include="HorizontalLayout.h" />
     <ClInclude Include="Layout.h" />
+    <ClInclude Include="PreviewRenderer.h" />
+    <ClInclude Include="SkinCompositor.h" />
+    <ClInclude Include="SkinGeometry.h" />
+    <ClInclude Include="SkinScene.h" />
+    <ClInclude Include="SkinSource.h" />
     <ClInclude Include="StandardLayout.h" />
     <ClInclude Include="VerticalLayout.h" />
     <ClInclude Include="VHorizontalLayout.h" />
     <ClInclude Include="WeaselPanel.h" />
+    <ClInclude Include="..\include\HareSkinPreview.h" />
     <ClInclude Include="..\include\WeaselUI.h" />
   </ItemGroup>
   <ItemGroup>

@@ -14,6 +14,9 @@ void Styler::Store(weasel::Deserializer::KeyType const& key,
     return;
 
   UIStyle& sty = *m_pTarget->p_style;
+  // Clear any previous skin before applying an ordinary style update so a
+  // baseline server without a following skin action never leaves a stale skin.
+  sty.skin.reset();
   std::wstringstream ss(value);
   boost::archive::text_wiarchive ia(ss);
 

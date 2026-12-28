@@ -1,8 +1,11 @@
 #include "FullScreenLayout.h"
 
+#include <cmath>
+
 using namespace weasel;
 
 void weasel::FullScreenLayout::DoLayout() {
+  m_fullscreenActive = false;
   if (_context.empty()) {
     int width = 0, height = 0;
     _UpdateStatusIconLayout(&width, &height);
@@ -11,31 +14,71 @@ void weasel::FullScreenLayout::DoLayout() {
   }
 
   CRect workArea;
-  HMONITOR hMonitor = MonitorFromRect(&mr_inputPos, MONITOR_DEFAULTTONEAREST);
-  if (hMonitor) {
-    MONITORINFO info;
-    info.cbSize = sizeof(MONITORINFO);
-    if (GetMonitorInfo(hMonitor, &info)) {
-      workArea = info.rcWork;
+  if (m_hasExplicitWorkArea && !m_explicitWorkArea.IsRectEmpty()) {
+    workArea = m_explicitWorkArea;
+  } else {
+    HMONITOR hMonitor = MonitorFromRect(&mr_inputPos, MONITOR_DEFAULTTONEAREST);
+    if (hMonitor) {
+      MONITORINFO info;
+      info.cbSize = sizeof(MONITORINFO);
+      if (GetMonitorInfo(hMonitor, &info)) {
+        workArea = info.rcWork;
+      }
     }
   }
 
-  int step = 32;
-  bool adjusted = false;
-  do {
-    if (adjusted) {
-      // Font changed, recalculate cached sizes
-      static_cast<StandardLayout*>(m_layout.get())->RecalculateSizes();
+  m_fullscreenActive = true;
+
+  auto fit_with_padding = [&](const SkinInsets& padding) -> bool {
+    constexpr int kMaxFontAdjustIterations = 64;
+    int step = 32;
+    bool adjusted = false;
+    int last_label = -1;
+    int last_text = -1;
+    int last_comment = -1;
+    for (int iter = 0; iter < kMaxFontAdjustIterations; ++iter) {
+      if (adjusted) {
+        // Font changed, recalculate cached sizes
+        static_cast<StandardLayout*>(m_layout.get())->RecalculateSizes();
+      }
+      m_layout->DoLayout();
+      adjusted = AdjustFontPoint(workArea, padding, step, last_label, last_text,
+                                 last_comment);
+      if (!adjusted)
+        break;
     }
-    m_layout->DoLayout();
-    adjusted = AdjustFontPoint(workArea, step);
-  } while (adjusted);
+    const CSize sz = m_layout->GetContentSize();
+    const int raw_w =
+        workArea.Width() - offsetX * 2 - padding.left - padding.right;
+    const int raw_h =
+        workArea.Height() - offsetY * 2 - padding.top - padding.bottom;
+    return raw_w >= 1 && raw_h >= 1 && sz.cx <= raw_w && sz.cy <= raw_h;
+  };
+
+  SkinInsets effective_padding = skin_padding_px;
+  const bool has_padding =
+      effective_padding.left != 0 || effective_padding.top != 0 ||
+      effective_padding.right != 0 || effective_padding.bottom != 0;
+  if (!fit_with_padding(effective_padding) && has_padding) {
+    effective_padding = SkinInsets{};
+    _pD2D->InitFontFormats(_style.label_font_face, _style.label_font_point,
+                           _style.font_face, _style.font_point,
+                           _style.comment_font_face, _style.comment_font_point);
+    static_cast<StandardLayout*>(m_layout.get())->RecalculateSizes();
+    fit_with_padding(effective_padding);
+  }
 
   mark_height = m_layout->mark_height;
   mark_width = m_layout->mark_width;
   mark_gap = m_layout->mark_gap;
-  int offsetx = (workArea.Width() - m_layout->GetContentSize().cx) / 2;
-  int offsety = (workArea.Height() - m_layout->GetContentSize().cy) / 2;
+  const int avail_w = MAX(
+      1, workArea.Width() - effective_padding.left - effective_padding.right);
+  const int avail_h = MAX(
+      1, workArea.Height() - effective_padding.top - effective_padding.bottom);
+  int offsetx =
+      effective_padding.left + (avail_w - m_layout->GetContentSize().cx) / 2;
+  int offsety =
+      effective_padding.top + (avail_h - m_layout->GetContentSize().cy) / 2;
   _preeditRect = m_layout->GetPreeditRect();
   _preeditRect.OffsetRect(offsetx, offsety);
   _auxiliaryRect = m_layout->GetAuxiliaryRect();
@@ -103,66 +146,77 @@ void weasel::FullScreenLayout::DoLayout() {
   _contentRect.DeflateRect(offsetX, offsetY);
 }
 
-bool FullScreenLayout::AdjustFontPoint(const CRect& workArea, int& step) {
+bool FullScreenLayout::AdjustFontPoint(const CRect& workArea,
+                                       const SkinInsets& effectivePadding,
+                                       int& step,
+                                       int& lastLabel,
+                                       int& lastText,
+                                       int& lastComment) {
   if (_context.empty() || step == 0)
     return false;
   {
-    int fontPointLabel;
-    int fontPoint;
-    int fontPointComment;
+    const float dpi_scale = (_pD2D->m_dpiScaleFontPoint > 0.0f)
+                                ? _pD2D->m_dpiScaleFontPoint
+                                : 1.0f;
+    int fontPointLabel = 0;
+    int fontPoint = 0;
+    int fontPointComment = 0;
 
     if (_pD2D->pLabelFormat != NULL)
-      fontPointLabel = (int)(_pD2D->pLabelFormat->GetFontSize() /
-                             _pD2D->m_dpiScaleFontPoint);
-    else
-      fontPointLabel = 0;
+      fontPointLabel = static_cast<int>(
+          std::lround(_pD2D->pLabelFormat->GetFontSize() / dpi_scale));
     if (_pD2D->pTextFormat != NULL)
-      fontPoint =
-          (int)(_pD2D->pTextFormat->GetFontSize() / _pD2D->m_dpiScaleFontPoint);
-    else
-      fontPoint = 0;
+      fontPoint = static_cast<int>(
+          std::lround(_pD2D->pTextFormat->GetFontSize() / dpi_scale));
     if (_pD2D->pCommentFormat != NULL)
-      fontPointComment = (int)(_pD2D->pCommentFormat->GetFontSize() /
-                               _pD2D->m_dpiScaleFontPoint);
-    else
-      fontPointComment = 0;
-    CSize sz = m_layout->GetContentSize();
-    if (sz.cx > ((CRect)workArea).Width() - offsetX * 2 ||
-        sz.cy > ((CRect)workArea).Height() - offsetY * 2) {
+      fontPointComment = static_cast<int>(
+          std::lround(_pD2D->pCommentFormat->GetFontSize() / dpi_scale));
+
+    const CSize sz = m_layout->GetContentSize();
+    const int avail_w = MAX(1, ((CRect)workArea).Width() - offsetX * 2 -
+                                   effectivePadding.left -
+                                   effectivePadding.right);
+    const int avail_h = MAX(1, ((CRect)workArea).Height() - offsetY * 2 -
+                                   effectivePadding.top -
+                                   effectivePadding.bottom);
+
+    auto apply_step = [&](int delta) -> bool {
+      if (delta == 0)
+        return false;
+      int next_text = fontPoint + delta;
+      int next_label = fontPointLabel + delta;
+      int next_comment = fontPointComment + delta;
+      if (next_text < 1)
+        next_text = 1;
+      if (next_label < 1)
+        next_label = 1;
+      if (next_comment < 1)
+        next_comment = 1;
+      if ((next_text == fontPoint && next_label == fontPointLabel &&
+           next_comment == fontPointComment) ||
+          (next_text == lastText && next_label == lastLabel &&
+           next_comment == lastComment)) {
+        return false;
+      }
+      lastLabel = next_label;
+      lastText = next_text;
+      lastComment = next_comment;
+      _pD2D->InitFontFormats(_style.label_font_face, next_label,
+                             _style.font_face, next_text,
+                             _style.comment_font_face, next_comment);
+      return true;
+    };
+
+    if (sz.cx > avail_w || sz.cy > avail_h) {
       if (step > 0) {
         step = -(step >> 1);
       }
-      fontPoint += step;
-      fontPointLabel += step;
-      fontPointComment += step;
-      if (fontPoint < 1)
-        fontPoint = 1;
-      if (fontPointLabel < 1)
-        fontPointLabel = 1;
-      if (fontPointComment < 1)
-        fontPointComment = 1;
-      _pD2D->InitFontFormats(_style.label_font_face, fontPointLabel,
-                             _style.font_face, fontPoint,
-                             _style.comment_font_face, fontPointComment);
-      return true;
-    } else if (sz.cx <= (((CRect)workArea).Width() - offsetX * 2) * 31 / 32 &&
-               sz.cy <= (((CRect)workArea).Height() - offsetY * 2) * 31 / 32) {
+      return apply_step(step);
+    } else if (sz.cx <= avail_w * 31 / 32 && sz.cy <= avail_h * 31 / 32) {
       if (step < 0) {
-        step = -step >> 1;
+        step = (-step) >> 1;
       }
-      fontPoint += step;
-      fontPointLabel += step;
-      fontPointComment += step;
-      if (fontPoint < 1)
-        fontPoint = 1;
-      if (fontPointLabel < 1)
-        fontPointLabel = 1;
-      if (fontPointComment < 1)
-        fontPointComment = 1;
-      _pD2D->InitFontFormats(_style.label_font_face, fontPointLabel,
-                             _style.font_face, fontPoint,
-                             _style.comment_font_face, fontPointComment);
-      return true;
+      return apply_step(step);
     }
 
     return false;

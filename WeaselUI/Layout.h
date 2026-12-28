@@ -49,9 +49,14 @@ class Layout {
   virtual CRect& GetAuxBeforeRect() = 0;
   virtual CRect& GetAuxHiliteRect() = 0;
   virtual CRect& GetAuxAfterRect() = 0;
+  virtual void SetSkinPadding(const SkinInsets& padding_px) {
+    skin_padding_px = padding_px;
+  }
+  virtual bool IsFullscreenActive() const { return false; }
 
   int offsetX = 0;
   int offsetY = 0;
+  SkinInsets skin_padding_px;
   int mark_width = 4;
   int mark_gap = 8;
   int mark_height = 0;

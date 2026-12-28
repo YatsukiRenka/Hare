@@ -199,10 +199,16 @@ STDMETHODIMP CCandidateList::FinalizeExactCompositionString() {
 }
 
 void CCandidateList::UpdateUI(const Context& ctx, const Status& status) {
-  if (_ui->style().inline_preedit) {
-    _ui->style().client_caps |= weasel::INLINE_PREEDIT_CAPABLE;
+  const int prev_caps = _ui->style().client_caps;
+  UIStyle next_style = _style;
+  next_style.client_caps = prev_caps;
+  if (next_style.inline_preedit) {
+    next_style.client_caps |= weasel::INLINE_PREEDIT_CAPABLE;
   } else {
-    _ui->style().client_caps &= ~weasel::INLINE_PREEDIT_CAPABLE;
+    next_style.client_caps &= ~weasel::INLINE_PREEDIT_CAPABLE;
+  }
+  if (_ui->style() != next_style) {
+    _ui->style() = next_style;
   }
 
   /// In UWP, candidate window will only be shown
@@ -219,6 +225,7 @@ void CCandidateList::UpdateUI(const Context& ctx, const Status& status) {
 }
 
 void CCandidateList::UpdateStyle(const UIStyle& sty) {
+  _style = sty;
   _ui->style() = sty;
 }
 

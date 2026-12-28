@@ -1,5 +1,8 @@
 #pragma once
 
+#include "SkinStore.h"
+
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -17,6 +20,9 @@ class Configurator {
   void Initialize();
   int Run(bool installing);
   int UpdateWorkspace(bool report_errors = false);
+  weasel::SkinDeployResult DeploySkinConfiguration(
+      const std::string& target_skin_id,
+      const weasel::FileHashSnapshot& expected_custom_yaml);
   int DictManagement();
   int DictManagement(const std::vector<std::wstring>& args);
   int SyncUserData();

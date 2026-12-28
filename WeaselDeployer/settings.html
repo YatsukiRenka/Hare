@@ -14,7 +14,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+      content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>云同步设置</title>
 <style>
 :root {
@@ -45,7 +45,7 @@
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  padding: 24px 28px 96px;
+  padding: 0;
   background: var(--bg);
   color: var(--fg);
   font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
@@ -111,9 +111,22 @@ button[disabled] { opacity: .5; cursor: default; }
 dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
 dl.facts dt { color: var(--muted); }
 dl.facts dd { margin: 0; word-break: break-all; }
+#view-cloud { max-width: 1200px; margin: 0 auto; padding: 24px 28px 96px; }
+/* __SKIN_PANEL_CSS__ */
 </style>
 </head>
 <body>
+
+<nav id="app-nav" aria-label="设置分区">
+  <div class="app-nav-inner" role="tablist" aria-label="设置标签">
+    <button id="tab-cloud" class="app-tab" type="button" role="tab"
+            aria-selected="true" aria-controls="view-cloud" tabindex="0">云同步</button>
+    <button id="tab-skin" class="app-tab" type="button" role="tab"
+            aria-selected="false" aria-controls="view-skin" tabindex="-1">皮肤</button>
+  </div>
+</nav>
+
+<div id="view-cloud" role="tabpanel" aria-labelledby="tab-cloud">
 
 <h1>云同步设置</h1>
 <p class="lede">词库快照在离开本机前已用主密码派生的密钥加密，凭证以 DPAPI 存在本机注册表，不随同步上传。</p>
@@ -216,6 +229,12 @@ dl.facts dd { margin: 0; word-break: break-all; }
   <button id="sync">立即同步</button>
   <button id="save" class="primary">保存</button>
 </footer>
+
+</div>
+
+<div id="view-skin" role="tabpanel" aria-labelledby="tab-skin" hidden>
+<!-- __SKIN_PANEL_HTML__ -->
+</div>
 
 <script>
 'use strict';
@@ -362,6 +381,9 @@ window.chrome.webview.addEventListener('message', (event) => {
 });
 
 send('load', {});
+</script>
+<script>
+/* __SKIN_PANEL_JS__ */
 </script>
 </body>
 </html>

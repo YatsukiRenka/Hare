@@ -5,6 +5,9 @@ VisualStudioVersion = 17.7.34024.191
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{53F79A24-5390-4640-84B5-19984EB3353B}"
 	ProjectSection(SolutionItems) = preProject
+		include\HareSkinPreview.h = include\HareSkinPreview.h
+		include\HareSkinStyle.h = include\HareSkinStyle.h
+		include\HareSkinWire.h = include\HareSkinWire.h
 		include\PipeChannel.h = include\PipeChannel.h
 		include\PyWeasel.h = include\PyWeasel.h
 		include\resource.h = include\resource.h
@@ -36,6 +39,10 @@ EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TestResponseParser", "test\TestResponseParser\TestResponseParser.vcxproj", "{CC642427-64D7-44D9-8543-8CBBF981FAE7}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TestCloudSyncCore", "test\TestCloudSyncCore\TestCloudSyncCore.vcxproj", "{CC17F0AC-9569-428B-898C-B767F051FCCF}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TestSkinCore", "test\TestSkinCore\TestSkinCore.vcxproj", "{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TestSkinRender", "test\TestSkinRender\TestSkinRender.vcxproj", "{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "RimeWithWeasel", "RimeWithWeasel\RimeWithWeasel.vcxproj", "{1C497821-BD63-4F02-9094-32B185B62F23}"
 EndProject
@@ -159,6 +166,30 @@ Global
 		{CC17F0AC-9569-428B-898C-B767F051FCCF}.Release|Win32.Build.0 = Release|Win32
 		{CC17F0AC-9569-428B-898C-B767F051FCCF}.Release|x64.ActiveCfg = Release|x64
 		{CC17F0AC-9569-428B-898C-B767F051FCCF}.Release|x64.Build.0 = Release|x64
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Debug|ARM.ActiveCfg = Debug|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Debug|ARM64.ActiveCfg = Debug|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Debug|Win32.ActiveCfg = Debug|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Debug|Win32.Build.0 = Debug|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Debug|x64.ActiveCfg = Debug|x64
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Debug|x64.Build.0 = Debug|x64
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Release|ARM.ActiveCfg = Release|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Release|ARM64.ActiveCfg = Release|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Release|Win32.ActiveCfg = Release|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Release|Win32.Build.0 = Release|Win32
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Release|x64.ActiveCfg = Release|x64
+		{D4E8A31F-7B2C-4E91-9A54-8C3F6D2E1B70}.Release|x64.Build.0 = Release|x64
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Debug|ARM.ActiveCfg = Debug|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Debug|ARM64.ActiveCfg = Debug|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Debug|Win32.ActiveCfg = Debug|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Debug|Win32.Build.0 = Debug|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Debug|x64.ActiveCfg = Debug|x64
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Debug|x64.Build.0 = Debug|x64
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Release|ARM.ActiveCfg = Release|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Release|ARM64.ActiveCfg = Release|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Release|Win32.ActiveCfg = Release|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Release|Win32.Build.0 = Release|Win32
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Release|x64.ActiveCfg = Release|x64
+		{E7F2B491-3C8A-4D52-B106-9A2E5F8C3D41}.Release|x64.Build.0 = Release|x64
 		{1C497821-BD63-4F02-9094-32B185B62F23}.Debug|ARM.ActiveCfg = Debug|ARM
 		{1C497821-BD63-4F02-9094-32B185B62F23}.Debug|ARM64.ActiveCfg = Debug|ARM64
 		{1C497821-BD63-4F02-9094-32B185B62F23}.Debug|Win32.ActiveCfg = Debug|Win32

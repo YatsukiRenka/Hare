@@ -8,10 +8,17 @@
 #include <WeaselUtility.h>
 
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <wrl.h>
 
 #include <WebView2.h>
+#pragma warning(disable : 4005)
+#include <rime_api.h>
+#include <rime_levers_api.h>
+#pragma warning(default : 4005)
 
+#include <atomic>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -23,6 +30,8 @@
 #include "CloudHttp.h"
 #include "CloudSync.h"
 #include "Configurator.h"
+#include "SkinPanel.h"
+#include "UIStyleSettings.h"
 #include "WeaselDeployer.h"
 
 #pragma comment(lib, "WebView2LoaderStatic.lib")
@@ -47,6 +56,9 @@ constexpr wchar_t kSeparator = L'\x1f';
 // Posted by a worker thread once its operation has finished. wParam is unused,
 // lParam owns a TaskResult.
 constexpr UINT kTaskDone = WM_APP + 1;
+// Posted by SkinPanelController workers or incremental render ticks to run a
+// closure on the UI thread. lParam owns a std::function<void()>.
+constexpr UINT kSkinUiTask = WM_APP + 2;
 
 // User-facing wording lives in the page, so the host reports outcomes as codes.
 // This also keeps every non-ASCII string out of the C++ sources, where the
@@ -246,18 +258,219 @@ std::wstring WebViewProfilePath() {
   return path;
 }
 
-std::wstring LoadPage() {
+bool LoadRcDataUtf8(UINT resource_id, std::string* out) {
+  if (!out)
+    return false;
+  out->clear();
   HMODULE module = GetModuleHandleW(nullptr);
   HRSRC resource =
-      FindResourceW(module, MAKEINTRESOURCEW(IDR_SETTINGS_PAGE), RT_RCDATA);
+      FindResourceW(module, MAKEINTRESOURCEW(resource_id), RT_RCDATA);
   if (!resource)
-    return {};
+    return false;
   const DWORD size = SizeofResource(module, resource);
   HGLOBAL loaded = LoadResource(module, resource);
   const char* bytes = static_cast<const char*>(LockResource(loaded));
   if (!bytes || size == 0)
+    return false;
+  out->assign(bytes, size);
+  return true;
+}
+
+std::wstring LoadPage() {
+  std::string shell_html;
+  std::string skin_css;
+  std::string skin_html;
+  std::string skin_js;
+  if (!LoadRcDataUtf8(IDR_SETTINGS_PAGE, &shell_html) ||
+      !LoadRcDataUtf8(IDR_SKIN_PANEL_CSS, &skin_css) ||
+      !LoadRcDataUtf8(IDR_SKIN_PANEL_HTML, &skin_html) ||
+      !LoadRcDataUtf8(IDR_SKIN_PANEL_JS, &skin_js)) {
     return {};
-  return u8tow(std::string(bytes, size));
+  }
+  std::string assembled;
+  if (!AssembleSettingsPageHtml(shell_html, skin_css, skin_html, skin_js,
+                                &assembled)) {
+    return {};
+  }
+  return u8tow(assembled);
+}
+
+bool IsTrustedEmbeddedDocumentUri(LPCWSTR uri) {
+  if (!uri)
+    return false;
+  if (_wcsicmp(uri, L"about:blank") == 0)
+    return true;
+  // WebView2 NavigateToString fires NavigationStarting with either
+  // "about:blank" or a "data:text/html" URI depending on runtime version.
+  return _wcsnicmp(uri, L"data:text/html", 14) == 0;
+}
+
+void ExtractTrustedDroppedFiles(
+    ICoreWebView2WebMessageReceivedEventArgs* args,
+    std::vector<std::filesystem::path>* out_paths,
+    bool* out_supported) {
+  if (out_paths)
+    out_paths->clear();
+  if (out_supported)
+    *out_supported = false;
+  if (!args || !out_paths)
+    return;
+
+  ComPtr<ICoreWebView2WebMessageReceivedEventArgs2> args2;
+  if (FAILED(args->QueryInterface(IID_PPV_ARGS(args2.ReleaseAndGetAddressOf()))) ||
+      !args2) {
+    return;
+  }
+  if (out_supported)
+    *out_supported = true;
+
+  ComPtr<ICoreWebView2ObjectCollectionView> objects;
+  if (FAILED(args2->get_AdditionalObjects(objects.ReleaseAndGetAddressOf())) ||
+      !objects) {
+    return;
+  }
+
+  UINT count = 0;
+  if (FAILED(objects->get_Count(&count)) || count == 0) {
+    return;
+  }
+  if (count > 1) {
+    // Only single-file trusted drops are permitted in V1.
+    return;
+  }
+
+  ComPtr<IUnknown> item;
+  if (FAILED(objects->GetValueAtIndex(0, item.ReleaseAndGetAddressOf())) ||
+      !item) {
+    return;
+  }
+  ComPtr<ICoreWebView2File> file;
+  if (FAILED(item.As(&file)) || !file) {
+    return;
+  }
+  LPWSTR raw_path = nullptr;
+  if (SUCCEEDED(file->get_Path(&raw_path)) && raw_path) {
+    if (*raw_path != L'\0') {
+      out_paths->emplace_back(raw_path);
+    }
+    CoTaskMemFree(raw_path);
+  }
+}
+
+bool PickSkinImportFile(HWND owner,
+                        bool allow_ssf,
+                        std::filesystem::path* out_path) {
+  if (!out_path)
+    return false;
+  out_path->clear();
+
+  ComPtr<IFileOpenDialog> dialog;
+  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                              CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(dialog.ReleaseAndGetAddressOf()))) ||
+      !dialog) {
+    return false;
+  }
+
+  DWORD options = 0;
+  if (SUCCEEDED(dialog->GetOptions(&options))) {
+    dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST |
+                       FOS_PATHMUSTEXIST | FOS_NODEREFERENCELINKS);
+  }
+
+  static const COMDLG_FILTERSPEC kAllSkinSpecs[] = {
+      {L"\u76AE\u80A4\u5305\u4E0E\u9759\u6001\u56FE\u7247 (*.ssf;*.png;*.jpg;*.jpeg;*.bmp)",
+       L"*.ssf;*.png;*.jpg;*.jpeg;*.bmp"},
+      {L"\u641C\u72D7\u76AE\u80A4\u5305 (*.ssf)", L"*.ssf"},
+      {L"\u9759\u6001\u56FE\u7247 (*.png;*.jpg;*.jpeg;*.bmp)",
+       L"*.png;*.jpg;*.jpeg;*.bmp"},
+  };
+  static const COMDLG_FILTERSPEC kImageOnlySpecs[] = {
+      {L"\u9759\u6001\u56FE\u7247 (*.png;*.jpg;*.jpeg;*.bmp)",
+       L"*.png;*.jpg;*.jpeg;*.bmp"},
+  };
+  if (allow_ssf) {
+    dialog->SetFileTypes(_countof(kAllSkinSpecs), kAllSkinSpecs);
+  } else {
+    dialog->SetFileTypes(_countof(kImageOnlySpecs), kImageOnlySpecs);
+  }
+  dialog->SetFileTypeIndex(1);
+
+  if (FAILED(dialog->Show(owner)))
+    return false;
+
+  ComPtr<IShellItem> item;
+  if (FAILED(dialog->GetResult(item.ReleaseAndGetAddressOf())) || !item)
+    return false;
+
+  PWSTR file_path = nullptr;
+  if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) || !file_path)
+    return false;
+  *out_path = std::filesystem::path(file_path);
+  CoTaskMemFree(file_path);
+  return !out_path->empty();
+}
+
+std::string ReadDeployedActiveSkinId() {
+  RimeApi* rime = rime_get_api();
+  if (!rime || !rime->config_open || !rime->config_close ||
+      !rime->config_get_string) {
+    return {};
+  }
+  RimeConfig cfg = {nullptr};
+  if (!rime->config_open("weasel", &cfg))
+    return {};
+  char buf[256] = {};
+  std::string active;
+  if (rime->config_get_string(&cfg, "style/skin", buf, sizeof(buf))) {
+    active = buf;
+  }
+  rime->config_close(&cfg);
+  return active;
+}
+
+bool LoadBasePreviewStyleFromRime(bool dark_theme, weasel::UIStyle* out_style) {
+  if (!out_style)
+    return false;
+  RimeApi* rime = rime_get_api();
+  if (!rime || !rime->find_module)
+    return false;
+  RimeModule* levers = rime->find_module("levers");
+  if (!levers)
+    return false;
+  auto* levers_api = reinterpret_cast<RimeLeversApi*>(levers->get_api());
+  if (!levers_api || !levers_api->load_settings)
+    return false;
+
+  UIStyleSettings style_settings;
+  if (!levers_api->load_settings(style_settings.settings()))
+    return false;
+  const std::string dark_scheme = style_settings.GetDarkColorScheme();
+  const std::string light_scheme = style_settings.GetActiveColorScheme();
+  if (dark_theme && !dark_scheme.empty()) {
+    style_settings.SelectColorScheme(dark_scheme);
+  } else if (!light_scheme.empty()) {
+    style_settings.SelectColorScheme(light_scheme);
+  }
+  return style_settings.LoadPreviewStyle(out_style);
+}
+
+RECT WindowWorkArea(HWND window) {
+  HMONITOR mon = window ? MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST)
+                        : nullptr;
+  if (mon) {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(mon, &info) && !IsRectEmpty(&info.rcWork)) {
+      return info.rcWork;
+    }
+  }
+  RECT work{};
+  if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) &&
+      !IsRectEmpty(&work)) {
+    return work;
+  }
+  return RECT{0, 0, 1920, 1080};
 }
 
 class SettingsPanel : public CWindowImpl<SettingsPanel> {
@@ -266,27 +479,35 @@ class SettingsPanel : public CWindowImpl<SettingsPanel> {
                        CS_HREDRAW | CS_VREDRAW,
                        COLOR_WINDOW)
 
-  explicit SettingsPanel(const std::function<int()>& run_sync)
-      : run_sync_(run_sync) {}
+  SettingsPanel(const std::function<int()>& run_sync,
+                const DeploySkinCallback& run_deploy_skin)
+      : run_sync_(run_sync), run_deploy_skin_(run_deploy_skin) {}
 
   BEGIN_MSG_MAP(SettingsPanel)
   MESSAGE_HANDLER(WM_SIZE, OnSize)
   MESSAGE_HANDLER(WM_CLOSE, OnClose)
   MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+  MESSAGE_HANDLER(WM_TIMER, OnTimer)
   MESSAGE_HANDLER(kTaskDone, OnTaskDone)
+  MESSAGE_HANDLER(kSkinUiTask, OnSkinUiTask)
   END_MSG_MAP()
 
   bool Open();
   bool InitializationFailed() const { return initialization_failed_; }
 
  private:
+  static constexpr UINT_PTR kSkinFallbackTimerId = 0x534B4E31u;
+
   LRESULT OnSize(UINT, WPARAM, LPARAM, BOOL&);
   LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&);
   LRESULT OnDestroy(UINT, WPARAM, LPARAM, BOOL&);
+  LRESULT OnTimer(UINT, WPARAM, LPARAM, BOOL&);
   LRESULT OnTaskDone(UINT, WPARAM, LPARAM, BOOL&);
+  LRESULT OnSkinUiTask(UINT, WPARAM, LPARAM, BOOL&);
 
   void CreateWebView();
   void AttachWebView(ICoreWebView2Controller* controller);
+  void InitSkinController();
   void FailInitialization();
   void FitWebView();
 
@@ -302,9 +523,12 @@ class SettingsPanel : public CWindowImpl<SettingsPanel> {
   ComPtr<ICoreWebView2Controller> controller_;
   ComPtr<ICoreWebView2> webview_;
   std::function<int()> run_sync_;
-  bool busy_ = false;
-  bool close_pending_ = false;
+  DeploySkinCallback run_deploy_skin_;
+  std::unique_ptr<SkinPanelController> skin_panel_;
+  std::atomic<bool> busy_{false};
+  std::atomic<bool> close_pending_{false};
   bool initialization_failed_ = false;
+  bool allow_initial_navigation_ = false;
 };
 
 // The page lays itself out in CSS pixels and WebView2 scales those by the
@@ -414,14 +638,72 @@ void SettingsPanel::AttachWebView(ICoreWebView2Controller* controller) {
   }
 
   EventRegistrationToken token = {};
+
+  // Prevent navigation away from the embedded document (for example via
+  // accidental file drops or injected links). Allow only the single initial
+  // NavigateToString load triggered by the host.
+  webview_->add_NavigationStarting(
+      Callback<ICoreWebView2NavigationStartingEventHandler>(
+          [this](ICoreWebView2*,
+                 ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+            LPWSTR uri = nullptr;
+            bool allow = false;
+            if (allow_initial_navigation_ &&
+                SUCCEEDED(args->get_Uri(&uri)) && uri) {
+              allow = IsTrustedEmbeddedDocumentUri(uri);
+              CoTaskMemFree(uri);
+            } else if (uri) {
+              CoTaskMemFree(uri);
+            }
+            if (allow) {
+              allow_initial_navigation_ = false;
+            } else {
+              args->put_Cancel(TRUE);
+            }
+            return S_OK;
+          })
+          .Get(),
+      &token);
+
+  // Block popup / new-window requests unconditionally.
+  webview_->add_NewWindowRequested(
+      Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+          [](ICoreWebView2*,
+             ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+            args->put_Handled(TRUE);
+            return S_OK;
+          })
+          .Get(),
+      &token);
+
+  InitSkinController();
+
   webview_->add_WebMessageReceived(
       Callback<ICoreWebView2WebMessageReceivedEventHandler>(
           [this](ICoreWebView2*,
                  ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+            LPWSTR source = nullptr;
+            bool trusted_source = false;
+            if (SUCCEEDED(args->get_Source(&source)) && source) {
+              trusted_source = IsTrustedEmbeddedDocumentUri(source);
+              CoTaskMemFree(source);
+            }
+            if (!trusted_source) {
+              return S_OK;
+            }
+
             LPWSTR raw = nullptr;
             if (SUCCEEDED(args->TryGetWebMessageAsString(&raw)) && raw) {
               const std::wstring message(raw);
               CoTaskMemFree(raw);
+              std::vector<std::filesystem::path> dropped_files;
+              bool drop_supported = false;
+              ExtractTrustedDroppedFiles(args, &dropped_files, &drop_supported);
+              if (skin_panel_ &&
+                  skin_panel_->HandleMessage(message, dropped_files,
+                                             drop_supported)) {
+                return S_OK;
+              }
               OnPageMessage(message);
             }
             return S_OK;
@@ -451,7 +733,53 @@ void SettingsPanel::AttachWebView(ICoreWebView2Controller* controller) {
     FailInitialization();
     return;
   }
+  allow_initial_navigation_ = true;
   webview_->NavigateToString(page.c_str());
+}
+
+void SettingsPanel::InitSkinController() {
+  SkinPanelHostCallbacks cb;
+  cb.user_dir = WeaselUserDataPath();
+  cb.shared_dir = WeaselSharedDataPath();
+  cb.post_message = [this](const std::wstring& msg) {
+    if (webview_) {
+      webview_->PostWebMessageAsString(msg.c_str());
+    }
+  };
+  cb.post_ui_task = [this](std::function<void()> task) -> bool {
+    if (!m_hWnd)
+      return false;
+    auto* heap_fn = new std::function<void()>(std::move(task));
+    if (!::PostMessageW(m_hWnd, kSkinUiTask, 0,
+                        reinterpret_cast<LPARAM>(heap_fn))) {
+      delete heap_fn;
+      return false;
+    }
+    return true;
+  };
+  cb.is_host_busy = [this]() { return busy_.load(); };
+  cb.set_host_busy = [this](bool on) {
+    busy_.store(on);
+    if (on && m_hWnd) {
+      ::SetTimer(m_hWnd, kSkinFallbackTimerId, 250, nullptr);
+    } else if (!on && m_hWnd) {
+      if (close_pending_.load()) {
+        ::PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+      }
+    }
+  };
+  cb.load_base_style = [](bool dark_theme, weasel::UIStyle* out_style) {
+    return LoadBasePreviewStyleFromRime(dark_theme, out_style);
+  };
+  cb.read_active_skin_id = []() { return ReadDeployedActiveSkinId(); };
+  cb.run_deploy_skin = run_deploy_skin_;
+  cb.pick_import_file = [this](bool allow_ssf,
+                               std::filesystem::path* out_path) {
+    return PickSkinImportFile(m_hWnd, allow_ssf, out_path);
+  };
+  cb.get_window_dpi = [this]() { return WindowDpi(m_hWnd); };
+  cb.get_work_area = [this]() { return WindowWorkArea(m_hWnd); };
+  skin_panel_ = std::make_unique<SkinPanelController>(std::move(cb));
 }
 
 void SettingsPanel::FailInitialization() {
@@ -476,16 +804,26 @@ LRESULT SettingsPanel::OnClose(UINT, WPARAM, LPARAM, BOOL&) {
   // Closing while a key is being derived or a sync is running would leave the
   // worker posting to a window that no longer exists, and would hide whether
   // the operation succeeded. The window goes away as soon as it reports back.
-  if (busy_) {
-    close_pending_ = true;
+  if (busy_.load()) {
+    close_pending_.store(true);
     EnableWindow(FALSE);
     return 0;
+  }
+  if (close_pending_.exchange(false)) {
+    EnableWindow(TRUE);
   }
   DestroyWindow();
   return 0;
 }
 
 LRESULT SettingsPanel::OnDestroy(UINT, WPARAM, LPARAM, BOOL&) {
+  if (m_hWnd) {
+    ::KillTimer(m_hWnd, kSkinFallbackTimerId);
+  }
+  if (skin_panel_) {
+    skin_panel_->Shutdown();
+    skin_panel_.reset();
+  }
   if (controller_)
     controller_->Close();
   webview_.Reset();
@@ -494,16 +832,46 @@ LRESULT SettingsPanel::OnDestroy(UINT, WPARAM, LPARAM, BOOL&) {
   return 0;
 }
 
+LRESULT SettingsPanel::OnTimer(UINT, WPARAM wParam, LPARAM, BOOL& bHandled) {
+  if (wParam != kSkinFallbackTimerId) {
+    bHandled = FALSE;
+    return 0;
+  }
+  if (skin_panel_) {
+    skin_panel_->DrainPendingUiCompletions();
+  }
+  if (!busy_.load() &&
+      (!skin_panel_ || !skin_panel_->HasPendingUiCompletions()) && m_hWnd) {
+    ::KillTimer(m_hWnd, kSkinFallbackTimerId);
+  }
+  return 0;
+}
+
+LRESULT SettingsPanel::OnSkinUiTask(UINT, WPARAM, LPARAM lParam, BOOL&) {
+  std::unique_ptr<std::function<void()>> fn(
+      reinterpret_cast<std::function<void()>*>(lParam));
+  if (fn && *fn) {
+    (*fn)();
+  }
+  if (skin_panel_) {
+    skin_panel_->DrainPendingUiCompletions();
+  }
+  if (!busy_.load() &&
+      (!skin_panel_ || !skin_panel_->HasPendingUiCompletions()) && m_hWnd) {
+    ::KillTimer(m_hWnd, kSkinFallbackTimerId);
+  }
+  return 0;
+}
+
 LRESULT SettingsPanel::OnTaskDone(UINT, WPARAM, LPARAM lParam, BOOL&) {
   std::unique_ptr<TaskResult> result(reinterpret_cast<TaskResult*>(lParam));
-  busy_ = false;
+  busy_.store(false);
   if (result->refresh)
     SendSettings();
   SendStatus(result->ok ? L"ok" : L"error", result->code,
              result->clear_password);
-  if (close_pending_) {
-    EnableWindow(TRUE);
-    DestroyWindow();
+  if (close_pending_.load() && m_hWnd) {
+    ::PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
   }
   return 0;
 }
@@ -511,15 +879,15 @@ LRESULT SettingsPanel::OnTaskDone(UINT, WPARAM, LPARAM lParam, BOOL&) {
 void SettingsPanel::RunAsync(const wchar_t* busy_code,
                              TaskResult failure,
                              std::function<TaskResult()> work) {
-  if (busy_)
+  if (busy_.load())
     return;
-  busy_ = true;
+  busy_.store(true);
   SendStatus(L"busy", busy_code, false);
 
   const HWND window = m_hWnd;
   try {
     auto result = std::make_unique<TaskResult>(failure);
-    std::thread([window, result = std::move(result),
+    std::thread([this, window, result = std::move(result),
                  work = std::move(work)]() mutable noexcept {
       try {
         *result = work();
@@ -530,15 +898,22 @@ void SettingsPanel::RunAsync(const wchar_t* busy_code,
       if (!::PostMessageW(window, kTaskDone, 0,
                           reinterpret_cast<LPARAM>(posted))) {
         delete posted;
+        busy_.store(false);
+        if (close_pending_.load() && window) {
+          ::PostMessageW(window, WM_CLOSE, 0, 0);
+        }
       }
     }).detach();
   } catch (...) {
     // Construction failed on the UI thread; report the same prepared outcome
     // directly because no worker exists to post kTaskDone.
-    busy_ = false;
+    busy_.store(false);
     if (failure.refresh)
       SendSettings();
     SendStatus(L"error", failure.code, failure.clear_password);
+    if (close_pending_.load() && m_hWnd) {
+      ::PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+    }
   }
 }
 
@@ -713,7 +1088,8 @@ void SettingsPanel::OnPageMessage(const std::wstring& message) {
 
 }  // namespace
 
-int ShowSettingsPanel(const std::function<int()>& run_sync) {
+int ShowSettingsPanel(const std::function<int()>& run_sync,
+                      const DeploySkinCallback& run_deploy_skin) {
   LPWSTR version = nullptr;
   if (FAILED(GetAvailableCoreWebView2BrowserVersionString(nullptr, &version)) ||
       !version) {
@@ -722,16 +1098,24 @@ int ShowSettingsPanel(const std::function<int()>& run_sync) {
   }
   CoTaskMemFree(version);
 
-  SettingsPanel panel(run_sync);
-  if (!panel.Open())
-    return 1;
+  bool init_failed = false;
+  {
+    SettingsPanel panel(run_sync, run_deploy_skin);
+    if (!panel.Open()) {
+      weasel::ResetPreviewGraphicsResources();
+      return 1;
+    }
 
-  MSG message = {0};
-  while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-    TranslateMessage(&message);
-    DispatchMessageW(&message);
+    MSG message = {0};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    init_failed = panel.InitializationFailed();
   }
-  if (panel.InitializationFailed()) {
+  weasel::ResetPreviewGraphicsResources();
+
+  if (init_failed) {
     MSG_BY_IDS(IDS_STR_SETTINGS_PANEL_FAILED, IDS_STR_WEASEL,
                MB_OK | MB_ICONERROR);
     return 1;

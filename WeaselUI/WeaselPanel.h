@@ -1,6 +1,9 @@
 #include <WeaselUI.h>
 
 #include "Layout.h"
+#include "SkinGeometry.h"
+#include "SkinScene.h"
+#include "SkinSource.h"
 #include "d2d.h"
 #include <WeaselUtility.h>
 
@@ -40,28 +43,15 @@ class WeaselPanel {
 
  private:
   void RedrawWindow() { InvalidateRect(m_hWnd, nullptr, true); }
+  void _PrepareSkinState();
+  void _UpdateSkinGeometry();
   void _CreateLayout();
-  bool _DrawPreedit(const Text& text, bool isPreedit);
-  bool _DrawCandidates();
   bool _ResizeWindow();
   void _Reposition(bool adj = false);
-  void _TextOut(CRect& rc,
-                const wstring& text,
-                size_t cch,
-                uint32_t color,
-                ComPtr<IDWriteTextFormat1>& pTextFormat);
-  void _HighlightRect(const RECT& rect,
-                      float radius,
-                      uint32_t border,
-                      uint32_t back_color,
-                      uint32_t shadow_color,
-                      uint32_t border_color,
-                      const IsToRoundStruct& roundInfo);
   CRect _GetInflatedCandRect(int i);
   void _CaptureRect(CRect& rect);
   void _UpdateHideCandidates();
-
-  void _UpdateOffsetY(CRect& arc, CRect& prc);
+  void _UpdateOffsetY();
 
   void DoPaint();
   void OnDestroy();
@@ -70,6 +60,7 @@ class WeaselPanel {
   LRESULT OnMouseActive(UINT uMsg, WPARAM wParam, LPARAM lParam);
   LRESULT OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam);
   LRESULT OnLeftClickDown(UINT uMsg, WPARAM wParam, LPARAM lParam);
+  LRESULT OnNcHitTest(UINT uMsg, WPARAM wParam, LPARAM lParam);
 
   LRESULT MsgHandler(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
   static LRESULT CALLBACK WindowProc(HWND hwnd,
@@ -81,6 +72,8 @@ class WeaselPanel {
   void _ClearTimers();
 
   RECT m_inputPos{0, 0, 0, 0};
+  bool m_hasLastPlacement = false;
+  int m_lastBodyY = 0;
   CPoint m_lastCursorPos = {-1, -1};
 
   Context& m_ctx;
@@ -88,16 +81,22 @@ class WeaselPanel {
   const bool& m_in_server;
   UIStyle& m_style;
   UIStyle& m_ostyle;
+  UIStyle m_effectiveStyle;
+
+  FileSkinAssetProvider m_skinAssetProvider;
+  SkinSource m_skinSource;
+  std::shared_ptr<const SkinFrame> m_activeSkinFrame;
+  SkinGeometry m_skinGeometry;
+  SkinPoint m_clientTranslation{0, 0};
+  int m_targetWindowWidth = 0;
+  int m_targetWindowHeight = 0;
 
   int m_candidateCount;
   int m_lastCandidateCount = 0;
   int m_hoverIndex = -1;
   bool hide_candidates;
 
-  int m_offsetys[MAX_CANDIDATES_COUNT];  // offset y for candidates when
-                                         // vertical layout over bottom
-  int m_offsety_preedit = 0;
-  int m_offsety_aux = 0;
+  WeaselReversedOffsets m_reversedOffsets;
   bool m_istorepos = false;
   bool m_sticky = false;
   float m_bar_scale = 1.0f;

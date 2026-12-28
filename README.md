@@ -6,7 +6,7 @@ Windows 平台的 Rime 输入法，[小狼毫（rime/weasel）](https://github.c
 
 ## 现状
 
-云同步已可用，图片皮肤尚未开始。
+云同步与静态图片皮肤（含皮肤面板）均已可用。
 
 | 功能 | 状态 |
 |---|---|
@@ -16,7 +16,7 @@ Windows 平台的 Rime 输入法，[小狼毫（rime/weasel）](https://github.c
 | 端到端加密 | 可用 |
 | 云同步设置面板 | 可用 |
 | 定时同步 | 可用 |
-| 图片皮肤与皮肤面板 | 未开始 |
+| 图片皮肤与皮肤面板 | 可用（静态图、九宫格、立绘、`.ssf` 导入与 WebView2 皮肤面板） |
 | 独立用户目录与数据导入 | 未开始，目前靠注册表 `RimeUserDir` 手工分开 |
 | 符号候选（序号、箭头、符号键） | 未开始 |
 | 配置与插件面板 | 未开始 |
@@ -60,6 +60,16 @@ S3 后端已在 Cloudflare R2 上验证；当前签名 region 固定为 R2 使�
 
 主密码要求最短 10 位，不强制字符类型组合——组合规则会把人推向可预测的替换写法，实测有效熵反而更低，这也是 NIST SP 800-63B 的现行建议。
 
+## 图片皮肤
+
+紫毫在候选窗既有的单窗口 Direct2D / DirectComposition 管线内支持静态图片皮肤，不引入额外叠加窗口：
+
+- **皮肤目录与配置**：每个皮肤位于 `skins/<id>/`，包含 `skin.yaml`（v1）与静态图片（PNG、JPEG、BMP），支持九宫格拉伸背景、可溢出候选窗边界的立绘与可选暗色覆盖（未声明字段逐项继承亮色）；用户目录同名皮肤完全遮蔽共享目录。`weasel.custom.yaml` 中的 `style/skin` 指定当前皮肤，并支持逐色覆盖。
+- **WebView2 皮肤面板**：与云同步并列于设置面板（`HareDeployer.exe /settings`），提供缩略图墙、拖放或文件选择导入（支持独立图片与搜狗 `.ssf` 仅图片提取，不解析搜狗私有布局坐标）、九宫格原图切边检视、立绘拖拽与锚点定位，以及保注释写回 `weasel.custom.yaml` 并校验部署。
+- **真实管线预览**：编辑器的实时预览由与候选窗共享同一套绘制流程的 Direct2D 离屏管线生成，保证调整出的切边与立绘位置与实际输入时一致。
+
+当前版本支持静态图；动图与过渡动画留作后续扩展。
+
 ## 与官方小狼毫的关系
 
 两者设计为可并存：TSF GUID、注册表路径、可执行文件名、安装目录、IPC 通道全部独立。
@@ -81,6 +91,7 @@ cmd  /c tools\build-boost.bat     # 编译 Boost 静态库
 cmd  /c tools\build-hare.bat      # 构建，产物在 output\
 cmd  /c tools\build-hare.bat installer   # 另外打 NSIS 安装包
 cmd  /c tools\test-cloud-sync.bat # 双架构云同步核心测试与 Deployer 编译
+cmd  /c tools\test-skins.bat      # 双架构皮肤核心与渲染测试
 ```
 
 需要 Visual Studio 的 C++ 桌面开发工作负载，含 ATL 与 MFC。**不要直接调用 `build.bat`**——它依赖包装脚本准备的环境。详情与几个环境陷阱见 [docs/BUILD.md](docs/BUILD.md)。
@@ -113,6 +124,8 @@ cmd  /c tools\test-cloud-sync.bat # 双架构云同步核心测试与 Deployer �
 - [librime](https://github.com/rime/librime) — BSD-3-Clause
 - [plum](https://github.com/rime/plum) — LGPL-3.0
 - [Argon2 参考实现](https://github.com/P-H-C/phc-winner-argon2)（`third_party/argon2/`） — CC0 1.0 / Apache-2.0 双授权
+- [libyaml](https://github.com/yaml/libyaml)（`third_party/libyaml/`） — MIT
+- [miniz](https://github.com/richgel999/miniz)（`third_party/miniz/`） — MIT
 
 上游其余依赖的许可见 [LICENSE.txt](LICENSE.txt)。
 

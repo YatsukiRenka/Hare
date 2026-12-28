@@ -5,6 +5,7 @@
 #include "ContextUpdater.h"
 #include "Configurator.h"
 #include "Styler.h"
+#include "SkinDeserializer.h"
 
 using namespace weasel;
 
@@ -21,6 +22,7 @@ void Deserializer::Initialize(ResponseParser* pTarget) {
     Define(L"status", StatusUpdater::Create);
     Define(L"config", Configurator::Create);
     Define(L"style", Styler::Create);
+    Define(L"skin", SkinDeserializer::Create);
   }
 
   // loaded by default

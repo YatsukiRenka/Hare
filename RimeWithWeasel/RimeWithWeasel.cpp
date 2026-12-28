@@ -4,6 +4,8 @@
 #include <WeaselConstants.h>
 #include <WeaselStyleColor.h>
 #include <WeaselUtility.h>
+#include <HareSkinWire.h>
+#include "SkinConfig.h"
 
 #include <filesystem>
 #include <map>
@@ -131,7 +133,13 @@ void RimeWithWeaselHandler::Initialize() {
           _UpdateUIStyleColor(&config, m_ui->style(), color_name);
         }
       }
+      m_ui->style().skin = ResolveSkinFromRimeConfig(
+          rime_api, &config, !!m_current_dark_mode, WeaselUserDataPath(),
+          WeaselSharedDataPath());
       m_base_style = m_ui->style();
+      for (auto& pair : m_session_status_map) {
+        pair.second.__synced = false;
+      }
       // Warm up UI resources with finalized style to avoid first-show latency.
       m_ui->Refresh();
       m_ui->Hide();
@@ -244,6 +252,9 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
           _UpdateUIStyleColor(&config, m_ui->style(), color_name);
         }
       }
+      m_ui->style().skin = ResolveSkinFromRimeConfig(
+          rime_api, &config, !!darkMode, WeaselUserDataPath(),
+          WeaselSharedDataPath());
       m_base_style = m_ui->style();
     }
     rime_api->config_close(&config);
@@ -595,6 +606,9 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
       m_current_dark_mode ? "style/color_scheme_dark" : "style/color_scheme";
   if (rime_api->config_get_string(&config, key, buffer, BUF_SIZE))
     update_color_scheme();
+  TryResolveSchemaSkinOverride(rime_api, &config, !!m_current_dark_mode,
+                               WeaselUserDataPath(), WeaselSharedDataPath(),
+                               &style.skin);
   // load schema icon start
   {
     const auto load_icon = [](RimeConfig& config, const char* key1,
@@ -910,6 +924,8 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
       .append(L"\n");
 
   // style
+  bool syncing_style = false;
+  bool skin_overflowed = false;
   if (!session_status.__synced) {
     std::wstringstream ss;
     boost::archive::text_woarchive oa(ss);
@@ -917,7 +933,11 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
 
     actions.push_back("style");
     body.append(L"style=").append(ss.str()).append(L"\n");
-    session_status.__synced = true;
+    const SkinResponseAppendResult skin_res =
+        TryAppendSkinResponseAction(actions, body, session_status.style.skin);
+    skin_overflowed = (session_status.style.skin != nullptr &&
+                       skin_res != SkinResponseAppendResult::kAppendedSkin);
+    syncing_style = true;
   }
 
   // summarize: send header first to avoid vector head-insert cost
@@ -940,6 +960,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
   body.append(L".\n");
   if (!eat(body))
     return false;
+
+  if (syncing_style && !skin_overflowed) {
+    session_status.__synced = true;
+  }
 
   return true;
 }

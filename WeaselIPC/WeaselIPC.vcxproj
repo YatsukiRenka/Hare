@@ -280,8 +280,10 @@
   <ItemGroup>
     <ClCompile Include="Configurator.cpp" />
     <ClCompile Include="Deserializer.cpp" />
+    <ClCompile Include="HareSkinWire.cpp" />
     <ClCompile Include="PipeChannel.cpp" />
     <ClCompile Include="ResponseParser.cpp" />
+    <ClCompile Include="SkinDeserializer.cpp" />
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">Create</PrecompiledHeader>
@@ -299,10 +301,13 @@
     <ClCompile Include="ContextUpdater.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\include\HareSkinStyle.h" />
+    <ClInclude Include="..\include\HareSkinWire.h" />
     <ClInclude Include="..\include\PipeChannel.h" />
     <ClInclude Include="Configurator.h" />
     <ClInclude Include="Deserializer.h" />
     <ClInclude Include="..\include\ResponseParser.h" />
+    <ClInclude Include="SkinDeserializer.h" />
     <ClInclude Include="stdafx.h" />
     <ClInclude Include="Styler.h" />
     <ClInclude Include="targetver.h" />

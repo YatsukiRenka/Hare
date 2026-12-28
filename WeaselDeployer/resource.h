@@ -40,6 +40,9 @@
 #define IDS_STR_HELP                    158
 #define IDS_STR_NO_WEBVIEW2             159
 #define IDR_SETTINGS_PAGE               200
+#define IDR_SKIN_PANEL_HTML             201
+#define IDR_SKIN_PANEL_CSS              202
+#define IDR_SKIN_PANEL_JS               203
 #define IDC_SCHEMA_LIST                 1000
 #define IDC_SCHEMA_DESCRIPTION          1001
 #define IDC_GET_SCHEMATA                1002

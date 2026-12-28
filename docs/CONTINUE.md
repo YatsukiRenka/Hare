@@ -96,6 +96,7 @@ pwsh tools\s3.ps1 list
 pwsh tools\s3.ps1 get hare/<id>/wanxiang.userdb.txt recovered.bin
 pwsh tools\s3.ps1 purge hare/   # 清空默认前缀，前缀外需要 -All
 cmd /c tools\test-cloud-sync.bat
+cmd /c tools\test-skins.bat
 ```
 
 **模拟另一台设备**——验证拉取、解密、合并的核心手法：
@@ -113,4 +114,4 @@ cmd /c tools\test-cloud-sync.bat
 
 进度见 [ROADMAP.md](ROADMAP.md)，设计取舍见 [DESIGN.md](DESIGN.md)，审查结论见 [REVIEW-NOTES.md](REVIEW-NOTES.md)——**动云同步代码之前先读第三份**，里面记着哪些「问题」是经实测判定为不成立的，以免重复修改。
 
-下一阶段是图片皮肤，连同与之配套的皮肤选择面板。它要碰的是 `WeaselUI/WeaselPanel.cpp` 的绘制路径——仓库里改动最频繁的文件，因此改动面要压到最小。另有一件小事悬着：阶段三的自动更新只把 feed 地址改到了本项目，签名密钥与发布流水线还没做。
+地基、身份改名、加密词库云同步、WebView2 设置面板、静态图片皮肤与皮肤面板均已可用。后续工作按 [ROADMAP.md](ROADMAP.md) 推进：阶段七（独立用户目录与数据导入）、阶段八（符号候选）、阶段九（配置与插件面板），以及阶段三自动更新签名与发布流水线、阶段四/五开放项。

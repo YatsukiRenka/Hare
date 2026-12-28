@@ -141,7 +141,12 @@ static int Run(int argc, wchar_t* argv[]) {
   // a command line is readable by every other process on the machine.
   if (IsOption(args.front(), L"/settings") && args.size() == 1) {
     return hare::ShowSettingsPanel(
-        [&configurator] { return configurator.SyncUserData(); });
+        [&configurator] { return configurator.SyncUserData(); },
+        [&configurator](const std::string& target_skin_id,
+                        const weasel::FileHashSnapshot& expected_custom_yaml) {
+          return configurator.DeploySkinConfiguration(target_skin_id,
+                                                      expected_custom_yaml);
+        });
   }
 
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {

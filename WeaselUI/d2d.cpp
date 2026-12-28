@@ -1,4 +1,5 @@
 #include "d2d.h"
+#include "SkinCompositor.h"
 #include <Dwmapi.h>
 #include <ShellScalingApi.h>
 #include <VersionHelpers.hpp>
@@ -53,7 +54,7 @@ DeviceResources& DeviceResources::Get() {
   return *instance;
 }
 
-DeviceResources::DeviceResources() : initialized(false) {}
+DeviceResources::DeviceResources() : initialized(false), generation_(1) {}
 
 HRESULT DeviceResources::EnsureInitialized() {
   if (IsLoaderLockHeld())
@@ -126,10 +127,14 @@ void DeviceResources::Reset() {
   SafeReleaseAll(direct3dDevice, dxgiDevice, dxFactory, d2Factory, d2Device,
                  dcompDevice, m_pWriteFactory, wicFactory);
   initialized = false;
+  ++generation_;
 }
 
 // implementation of D2D::ClearDeviceDependentCaches declared in header
 void D2D::ClearDeviceDependentCaches() {
+  if (m_skinCompositor) {
+    m_skinCompositor->Clear();
+  }
   std::lock_guard<std::mutex> lk(cacheMutex);
   // text formats created from IDWriteFactory are generally immutable and can
   // survive device reset; however if DWriteFactory is reset, clear cache
@@ -198,11 +203,83 @@ void D2D::AttachWindow(HWND hwnd) {
 }
 
 D2D::~D2D() {
+  if (m_skinCompositor) {
+    m_skinCompositor->Clear();
+    m_skinCompositor.reset();
+  }
   SafeReleaseAll(direct3dDevice, dxgiDevice, dxFactory, swapChain, d2Factory,
                  d2Device, dc, surface, bitmap, dcompDevice, target, visual,
                  pPreeditFormat, pLabelFormat, pTextFormat, pCommentFormat,
                  m_pWriteFactory, m_pBrush);
   textFormatCache.clear();
+}
+
+SkinCompositor& D2D::GetSkinCompositor() {
+  if (!m_skinCompositor) {
+    m_skinCompositor = std::make_unique<SkinCompositor>();
+  }
+  return *m_skinCompositor;
+}
+
+void D2D::SetExplicitDpi(float dpiX, float dpiY) {
+  if (dpiX <= 0.0f)
+    dpiX = 96.0f;
+  if (dpiY <= 0.0f)
+    dpiY = 96.0f;
+  m_hasExplicitDpi = true;
+  m_explicitDpiX = dpiX;
+  m_explicitDpiY = dpiY;
+  InitDpiInfo();
+}
+
+void D2D::ClearExplicitDpi() {
+  if (!m_hasExplicitDpi)
+    return;
+  m_hasExplicitDpi = false;
+  InitDpiInfo();
+}
+
+bool D2D::InitOffscreen() {
+  if (IsLoaderLockHeld())
+    return false;
+  ReleaseWindowResources();
+  dc.Reset();
+  m_pBrush.Reset();
+  ClearDeviceDependentCaches();
+  cachedIcon = nullptr;
+  cachedIconBitmap.Reset();
+
+  HRESULT hr = DeviceResources::Get().EnsureInitialized();
+  if (FAILED(hr)) {
+    DEBUG << "EnsureInitialized failed: " << HRESULTToString(hr);
+    return false;
+  }
+
+  direct3dDevice = DeviceResources::Get().direct3dDevice;
+  dxgiDevice = DeviceResources::Get().dxgiDevice;
+  dxFactory = DeviceResources::Get().dxFactory;
+  d2Factory = DeviceResources::Get().d2Factory;
+  d2Device = DeviceResources::Get().d2Device;
+  dcompDevice = DeviceResources::Get().dcompDevice;
+  m_pWriteFactory = DeviceResources::Get().m_pWriteFactory;
+
+  hr = d2Device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                     dc.ReleaseAndGetAddressOf());
+  if (FAILED(hr)) {
+    DEBUG << "CreateDeviceContext (offscreen) failed: " << HRESULTToString(hr);
+    return false;
+  }
+  dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  dc->SetTextAntialiasMode((D2D1_TEXT_ANTIALIAS_MODE)m_style.antialias_mode);
+
+  static const D2D1_COLOR_F brushColor = D2D1::ColorF(D2D1::ColorF::Black);
+  hr = dc->CreateSolidColorBrush(brushColor, m_pBrush.ReleaseAndGetAddressOf());
+  if (FAILED(hr)) {
+    DEBUG << "CreateSolidColorBrush (offscreen) failed: "
+          << HRESULTToString(hr);
+    return false;
+  }
+  return IsOffscreenReady();
 }
 
 void D2D::InitDirect2D() {
@@ -576,7 +653,10 @@ void D2D::SetBrushColor(uint32_t color) {
 void D2D::InitDpiInfo() {
   const auto oldDpiScaleFontPoint = m_dpiScaleFontPoint;
   const auto oldDpiScaleLayout = m_dpiScaleLayout;
-  if (m_hWnd) {
+  if (m_hasExplicitDpi) {
+    m_dpiX = m_explicitDpiX;
+    m_dpiY = m_explicitDpiY;
+  } else if (m_hWnd) {
     const UINT dpi = GetDpiForWindowCompat(m_hWnd);
     if (dpi > 0) {
       m_dpiX = static_cast<float>(dpi);
@@ -1024,7 +1104,10 @@ HRESULT D2D::FillGeometry(const CRect& rect,
       DEBUG << "CreateCompatibleRenderTarget failed: " << HRESULTToString(hr);
       return hr;
     }
+    D2D1_MATRIX_3X2_F prevTransform = D2D1::Matrix3x2F::Identity();
+    dc->GetTransform(&prevTransform);
     bitmapRenderTarget->BeginDraw();
+    bitmapRenderTarget->SetTransform(prevTransform);
     bitmapRenderTarget->Clear(D2D1::ColorF(0, 0.0f));
     bitmapRenderTarget->FillGeometry(pGeometry.Get(), m_pBrush.Get());
     bitmapRenderTarget->EndDraw();
@@ -1045,8 +1128,11 @@ HRESULT D2D::FillGeometry(const CRect& rect,
     blurEffect->SetInput(0, bitmap.Get());
     blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
                          (float)(m_dpiScaleLayout * m_style.shadow_radius));
-    // Draw the blurred rounded rectangle onto the main render target
+    // Draw the blurred rounded rectangle onto the main render target in client
+    // space (the offscreen bitmap already applied prevTransform).
+    dc->SetTransform(D2D1::Matrix3x2F::Identity());
     dc->DrawImage(blurEffect.Get());
+    dc->SetTransform(prevTransform);
   } else {
     hr = CreateRoundedRectanglePath(rect, radius, roundInfo, pGeometry);
     if (FAILED(hr)) {

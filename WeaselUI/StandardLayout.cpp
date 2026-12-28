@@ -209,13 +209,25 @@ bool StandardLayout::ShouldDisplayStatusIcon() const {
            !_context.aux.empty());
 }
 
+CRect StandardLayout::_GetEffectiveBackgroundRect() const {
+  CRect bg = _bgRect;
+  if (!IS_FULLSCREENLAYOUT(_style)) {
+    bg.left -= skin_padding_px.left;
+    bg.top -= skin_padding_px.top;
+    bg.right += skin_padding_px.right;
+    bg.bottom += skin_padding_px.bottom;
+  }
+  return bg;
+}
+
 bool StandardLayout::_IsHighlightOverCandidateWindow(const CRect& rc) {
   if (!_pD2D || !_pD2D->d2Factory)
     return false;
+  const CRect bgRect = _GetEffectiveBackgroundRect();
   ComPtr<ID2D1PathGeometry> bgPathGeometry;
-  HR(_pD2D->CreateRoundedRectanglePath(_bgRect, _style.round_corner_ex,
+  HR(_pD2D->CreateRoundedRectanglePath(bgRect, _style.round_corner_ex,
                                        IsToRoundStruct(), bgPathGeometry));
-  // check if the center of arcs is out of _bgRect
+  // check if the center of arcs is out of bgRect
   auto offset = _style.round_corner * 0.414213562f;
   D2D1_POINT_2F lt = D2D1::Point2F(rc.left + offset, rc.top + offset);
   D2D1_POINT_2F lb = D2D1::Point2F(rc.left + offset, rc.bottom - offset);
@@ -236,9 +248,9 @@ bool StandardLayout::_IsHighlightOverCandidateWindow(const CRect& rc) {
   bgPathGeometry->FillContainsPoint(rt, &wtf, flatteningTolerance, &inside);
   if (!inside)
     return true;
-  // check if the rc out of _bgRect
-  return (rc.left <= _bgRect.left || rc.right >= _bgRect.right ||
-          rc.top <= _bgRect.top || rc.bottom >= _bgRect.bottom);
+  // check if the rc out of bgRect
+  return (rc.left <= bgRect.left || rc.right >= bgRect.right ||
+          rc.top <= bgRect.top || rc.bottom >= bgRect.bottom);
 }
 
 void StandardLayout::_PrepareRoundInfo() {

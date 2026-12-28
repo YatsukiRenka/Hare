@@ -105,7 +105,7 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 ## 阶段五：WebView2 设置面板
 
-同步配置、连接测试、密钥建立、手动同步与同步计划都由设置面板提供。皮肤面板随阶段六一起做——皮肤功能尚不存在，先做面板等于对着空气设计。
+同步配置、连接测试、密钥建立、手动同步与同步计划都由设置面板提供。面板通过顶部标签承载「云同步」与「皮肤」两套视图（后者详见阶段六），共用同一套 WebView2 宿主、消息桥与串行忙碌锁。
 
 阶段五仍有一项开放工作：**zxcvbn 风格的弱密码检查**。`docs/DESIGN.md` 要求拦截可预测密码，宿主只执行最短 10 位校验；`HareDeployer.exe` 的依赖层允许把许可兼容的词频表作为纯数据放进 `third_party/`，因此该检查有符合依赖边界的落点。
 
@@ -130,13 +130,24 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 验收记录（对 Cloudflare R2 实测）：面板打开后正确显示注册表里已存的 S3 配置、凭证显示为「已保存」、设备标识与快照目录取自 `installation.yaml`；「测试连接」对 R2 返回成功；「保存」写回后 `DataKey` 保留、凭证二进制未变；切到本地目录后端并保存，`DataKey` 按预期被清除而 S3 各字段仍在；用错误的主密码「建立密钥」返回「密码不对」且云端密钥与本机缓存都未被改动；「立即同步」返回成功。定时器把间隔设为 1 分钟后，`HareServer` 在启动后约 25 秒拉起一次 `HareDeployer /sync`，此后每分钟一次，快照文件的时间戳随之推进。
 
-## 阶段六：图片皮肤与皮肤面板
+## 阶段六：图片皮肤与皮肤面板（完成）
 
-改 `WeaselUI/WeaselPanel.cpp`、`WeaselUI/d2d.cpp/.h` 的绘制路径与 `Layout` 的尺寸计算。把绘制拆成背景源、帧、合成三层，图片解码与九宫格逻辑放进新文件。附带一个 `.ssf` 解包器（ZIP 容器，`skin.ini` 为 UTF-16LE），只抽取图片资源。
+在保持单窗口 Direct2D / DirectComposition 管线与三级依赖边界的前提下，完成静态图片皮肤、`.ssf` 图片导入与 WebView2 皮肤面板的端到端落地：
 
-第一版全静态；动图与过渡动画在架构就位后接定时器实现。
+- **共享契约与 IPC 线协议**：`include/HareSkinStyle.h`、`include/HareSkinWire.h`、`WeaselIPC/HareSkinWire.cpp`、`WeaselIPC/SkinDeserializer.h/.cpp`（在上游 `Deserializer.cpp` 与 `Styler.cpp` 留单一调用点）。`UIStyle` 的 Boost 序列化归档字节布局保持不变，皮肤数据通过独立的可选版本化单行动作 `skin=<record>` / `skin=0` 在 64 KiB 管道响应剩余空间内传输，溢出时安全降级不截断候选。
+- **受限 YAML 与皮肤配置**：静态引入 `third_party/libyaml/`（`0.2.7`，MIT，仅编入 `RimeWithWeasel` 与 `TestSkinCore`），实现 `RimeWithWeasel/SkinYaml.h/.cpp`（严格字节/深度/标量上限、拒绝重复键/别名/标签/合并键并保留精确 UTF-8 字节跨度）与 `RimeWithWeasel/SkinConfig.h/.cpp`（`skins/<id>/skin.yaml` v1 解析、用户目录完全遮蔽共享目录、`dark:` 逐字段继承与 `weasel.custom.yaml` 颜色覆盖优先级）。
+- **单窗口静态渲染与共享离屏预览**（零第三方库，仅 Windows 系统原语）：`include/HareSkinPreview.h`、`WeaselUI/SkinGeometry.h/.cpp`、`WeaselUI/SkinSource.h/.cpp`、`WeaselUI/SkinCompositor.h/.cpp`、`WeaselUI/SkinScene.h/.cpp`、`WeaselUI/PreviewRenderer.h/.cpp`。实窗 `WeaselPanel` 与离屏 `PreviewRenderer` 共用 `SkinScene` 的 9 步场景绘制；支持九宫格半像素纹素中心钳制、81 组锚点×枢轴立绘溢出定位（以候选主体锚定光标、屏蔽溢出区命中与滚轮）、`FullScreenLayout` 字号拟合上限与回退，以及 `ResetPreviewGraphicsResources()` 退出清理。
+- **`.ssf` 导入、皮肤库与受检部署事务**：静态引入 `third_party/miniz/`（`3.1.2` 只读 ZIP 子集，MIT，仅编入 `WeaselDeployer` 与 `TestSkinCore`），实现 `WeaselDeployer/SkinImporter.h/.cpp`（中央目录全量预检、只抽静态图片并 WIC 重编码为规范 PNG、不解析搜狗布局参数）、`WeaselDeployer/SkinCatalog.h/.cpp`、`WeaselDeployer/SkinStore.h/.cpp`（不可变 GUID 资产文件名、原子目录发布、基于 `SkinYaml` 精确源跨度的保注释 `weasel.custom.yaml` 补丁、三态文件哈希并发冲突检测与失败回滚）及 `Configurator::DeploySkinConfiguration()`。
+- **WebView2 皮肤面板**：`WeaselDeployer/SkinPanel.h/.cpp` 与 `WeaselDeployer/skin-panel.{html,css,js}` 作为 `RCDATA`（`IDR_SKIN_PANEL_{HTML,CSS,JS}`）嵌入 `settings.html`，与「云同步」视图零回归共存；提供缩略图墙、受信任 `ICoreWebView2File` 拖放与原生文件选择、`.ssf` 素材画廊、九宫格原图切边检视、立绘拖拽与方向键微调、亮/暗覆盖继承标识、版本校验保存/应用，以及由 `PreviewRenderer` 渲染的实时 `blob:` PNG 预览。
 
-皮肤选择面板与阶段五的同步面板并列，复用同一套宿主与消息桥：缩略图墙、拖拽导入、九宫格边距与立绘位置编辑。**实时预览必须由真实的 Direct2D / DirectComposition 管线出图**再送进页面，用 HTML 画一个「差不多的候选窗」只会让调出来的位置在真实渲染下对不上。
+**测试与验收记录**：
+
+- `tools\test-skins.bat`（x64 与 Win32 Release `TestSkinCore` + `TestSkinRender`，严格校验精确退出码 `0`）与 `tools\test-cloud-sync.bat full` 全量通过。
+- `TestSkinCore` 覆盖安全路径与重解析点拒绝、manifest 与颜色覆盖优先级、Wire 编解码与 64 KiB 溢出降级、Boost `UIStyle` 字节级一致性、`.ssf` 防护极限、保注释 YAML 补丁与并发冲突/回滚，以及面板控制器的延迟关闭、异常与投递失败恢复和草稿版本校验。
+- `TestSkinRender`（WARP Direct2D）验证九宫格无跨缝渗透、实窗与离屏预览逐像素一致（`mismatched_pixels == 0`）、立绘溢出定位与滚轮隔离、全屏大内边距有限收敛，以及 10,000 帧普通样式与皮肤样式对比稳定性（GDI/USER 句柄无增长、工作集增量约 1 MiB）。
+- 依赖审计确认 `hare.dll` 与 `harex64.dll` 零 `libyaml`/`miniz`/`librime`/`WebView2` 依赖，`HareServer.exe` 零 `miniz`/`WebView2` 依赖；皮肤面板经多视口/DPI/暗色与实机 WebView2 截图评审及独立全量代码审查通过。
+
+第一版全静态；动图与过渡动画留待后续在既有三层结构上接入定时器实现。
 
 ## 阶段七：独立用户目录与数据导入
 
@@ -174,19 +185,17 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 写入一律 patch 进 `*.custom.yaml`。校验、备份、校验通过后自动部署这套机制与阶段四第 6 步是同一件事，两边共用。
 
-外观类设置的实时预览要等阶段六：预览必须由真实的 Direct2D / DirectComposition 管线出图，在 HTML 里画一个近似的候选窗只会让调出来的值在真实渲染下对不上。
+外观类设置的实时预览复用阶段六的 `PreviewRenderer` 与共享 `SkinScene` 管线，由真实的 Direct2D / DirectComposition 渲染出图，避免 HTML 近似预览与真实渲染产生偏差。
 
 ## 参考环境
 
-开发者机器上的既有安装，用于对照与取用共享数据：
+开发者机器上的本机安装环境：
 
 ```
-官方小狼毫程序   D:\App\Rime\weasel-0.17.4
-小狼毫用户目录   D:\App\Rime\UserData        （HKCU\Software\Rime\Weasel\RimeUserDir）
-紫毫程序         D:\App\Rime\hare-0.17.4
+紫毫程序         D:\App\Rime\hare-0.18.0
 紫毫用户目录     D:\App\Rime\HareUserData    （HKCU\Software\Rime\Hare\RimeUserDir）
 ```
 
-两个用户目录里跑的都是万象拼音 base 全拼方案，配 RIME-LMDG 语法模型，默认英文标点。紫毫这一份是从小狼毫那份复制过来的：方案、词典、`*.custom.yaml`、`custom_phrase.txt` 直接复制，`installation.yaml` 与 `build\` 由紫毫自己重新生成（设备标识因此是独立的），用户词库经 `sync\imported-from-weasel\` 下的 `*.userdb.txt` 快照导入而非复制 LevelDB 目录。这就是阶段七要做成功能的那套动作的手工版。
+用户目录中运行万象拼音 base 全拼方案（`v18.4.3`），配 RIME-LMDG 语法模型，默认英文标点。该目录最初是从原小狼毫用户目录迁移而来（官方小狼毫现已从本机卸载）：方案、词典、`*.custom.yaml`、`custom_phrase.txt` 直接复制，`installation.yaml` 与 `build\` 由紫毫自己重新生成（设备标识因此是独立的），用户词库经 `sync\imported-from-weasel\` 下的 `*.userdb.txt` 快照导入而非复制 LevelDB 目录。这就是阶段七要做成功能的那套动作的手工版。
 
 **Rime 只合并已经存在的用户词库**（`synchronizing 0 user dicts`）：新目录里 `*.userdb` 要等第一次真正用它输入时才创建，因此快照要在那之后再同步一次才会并进来。阶段七的导入功能得自己把这一步做掉，而不是留给用户猜。

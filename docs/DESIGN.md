@@ -51,7 +51,7 @@ GPL-3.0 第 13 条允许把 GPL-3.0 作品与 AGPL-3.0 作品组合分发，紫�
 
 **同一时刻只能有一个在运行。** 用户词库是 LevelDB，开启时持有排他锁；先启动的那个服务端占住 `*.userdb/LOCK` 之后，另一个连合并快照都做不到，日志里表现为 `failed synchronizing 6/6 user dicts`。Rime 的维护模式（`client.StartMaintenance()`）解决不了这件事——它只能让本发行版自己的服务端让路，管不到另一个发行版的进程。
 
-**每次切换发行版都会触发全量重建。** `installation.yaml` 只记得住一个发行版及其 librime 版本，紫毫用 1.17.0、小狼毫用 1.13.1，于是另一个启动时读到「上一个是对方」，判定 `modifications detected. workspace needs update` 并进入维护模式重建全部词典。重建期间**只能输入英文**，因为此时没有可用的词典。
+**每次切换发行版都会触发全量重建。** `installation.yaml` 只记得住一个发行版及其 librime 版本，紫毫用 1.19.0、小狼毫用 1.13.1，于是另一个启动时读到「上一个是对方」，判定 `modifications detected. workspace needs update` 并进入维护模式重建全部词典。重建期间**只能输入英文**，因为此时没有可用的词典。
 
 因此共用是过渡状态，不是终点：紫毫将自带用户目录，配置由导入功能带进来而不是共享（见 `docs/ROADMAP.md` 阶段七）。在那之前并存测试时，切换前先让另一个退出（`WeaselServer.exe /q` 或 `HareServer.exe /q`），并接受切换后的一次重建。
 
@@ -64,19 +64,21 @@ GPL-3.0 第 13 条允许把 GPL-3.0 作品与 AGPL-3.0 作品组合分发，紫�
 | 标识 | 位置 |
 |---|---|
 | TSF CLSID、profile GUID、语言栏按钮 GUID、显示属性 GUID | `WeaselTSF/Globals.cpp` |
-| **同一对 GUID 的第二份副本**，以及 `PSZTITLE_HANS` / `PSZTITLE_HANT` 里内嵌的 GUID 字符串 | `WeaselSetup/imesetup.cpp` |
+| **同一对 GUID 的第二份副本**（供 `profile_to_title()` 生成全部五种区域配置 TIP），以及配置注册表键 `PROFILE_KEY`（`Software\Rime\Hare`） | `WeaselSetup/imesetup.cpp` |
+| 旧版 IMM 布局迁移与清理仅匹配 `hare.ime`，不触碰 `weasel.ime` | `WeaselSetup/WeaselLanguageProfile.ps1` |
 | 单实例互斥体 `(HARE)Furandōru-Sukāretto-` | `WeaselIPCServer/WeaselServerImpl.cpp` |
-| Deployer 互斥体 `HareDeployerExclusiveMutex` | `WeaselDeployer/WeaselDeployer.cpp`、`WeaselTSF/WeaselTSF.cpp` |
+| Deployer 互斥体 `HareDeployerExclusiveMutex` 与 `HareDeployerMutex`（含 `/dict` CLI） | `WeaselDeployer/WeaselDeployer.cpp`、`WeaselDeployer/Configurator.cpp`、`WeaselTSF/WeaselTSF.cpp` |
 | IPC 管道名与 IPC 窗口类名 | `include/WeaselIPC.h` |
 | 服务名 `HareInputService` | `WeaselServer/WeaselService.h` |
 | 注册表根键 | `include/WeaselConstants.h`，另有 `WeaselSetup/WeaselSetup.cpp` 的 `KEY` 常量与 `Updates` 子键 |
 | WinSparkle 注册表路径 | `WeaselServer/WeaselServerApp.cpp` |
 | 复制进 `System32` 的 TSF DLL 文件名 | `WeaselSetup/imesetup.cpp` 的 `srcFileName` 与各 `destPath` |
 | Windows 错误报告 LocalDumps 键 | `WeaselSetup/imesetup.cpp` 的 `WEASEL_WER_KEY` |
-| 日志目录与 librime 的 `app_name` | `include/WeaselUtility.h`、`WeaselTSF/dllmain.cpp`、`RimeWithWeasel.cpp`、`Configurator.cpp` |
-| 托盘菜单调用的可执行文件名 | `WeaselServer/WeaselServerApp.cpp`、`WeaselSetup/WeaselSetup.cpp`、`WeaselTSF/WeaselTSF.cpp` |
+| 日志目录、librime 的 `app_name`、UI 语言键与诊断日志级别键（`Software\Rime\Hare`） | `include/WeaselUtility.h`、`WeaselTSF/dllmain.cpp`、`RimeWithWeasel/RimeWithWeasel.cpp`、`WeaselDeployer/Configurator.cpp` |
+| 托盘菜单调用的可执行文件名与隐藏窗口判定（`HareDeployer.exe`） | `WeaselServer/WeaselServerApp.cpp`、`WeaselServer/WeaselServerApp.h`、`WeaselSetup/WeaselSetup.cpp`、`WeaselTSF/WeaselTSF.cpp` |
+| 批处理安装/卸载脚本的可执行文件名与自启动项 `Run\HareServer` | `output/install.bat`、`output/uninstall.bat` |
 
-两个特征症状值得记住：**单实例互斥体重合**会让后启动的服务端立刻退出并返回 −1，因为 `ServerImpl::Start()` 认定自己是重复实例；**`imesetup.cpp` 里那份 GUID 副本没同步**则会让 `InstallLayoutOrTip` 把官方的配置文件加进语言列表，表现为注册成功但语言栏里始终看不到新输入法。
+两个特征症状值得记住：**单实例互斥体重合**会让后启动的服务端立刻退出并返回 −1，因为 `ServerImpl::Start()` 认定自己是重复实例；**`imesetup.cpp` 里那份 GUID 副本没同步**则会让语言配置脚本把官方的配置文件加进语言列表，表现为注册成功但语言栏里始终看不到新输入法。
 
 ## 图片皮肤
 
@@ -84,9 +86,9 @@ GPL-3.0 第 13 条允许把 GPL-3.0 作品与 AGPL-3.0 作品组合分发，紫�
 
 ### 渲染
 
-候选窗是 `WS_EX_LAYERED` 分层窗口，逐像素 alpha，形状与阴影用 GDI+、文字用 Direct2D + DirectWrite 画进内存 DC，最后一次 `UpdateLayeredWindow` 提交。这是输入热路径，每次按键都会重绘。
+候选窗是 `WS_EX_NOREDIRECTIONBITMAP` 窗口，使用 **Direct2D + DirectWrite** 绘制到 `IDXGISwapChain1`，再经 **DirectComposition** 以逐像素 alpha 提交合成；共享的 D3D11 / DXGI / Direct2D / DirectComposition / DirectWrite / WIC 设备资源位于 `WeaselUI/d2d.cpp` 与 `WeaselUI/d2d.h`。这是输入热路径，每次按键都会重绘。
 
-图片皮肤尚未进入这条管线：`DoPaint()` 当前只绘制纯色背景、文字与状态图标，`UIStyle` 和 `Layout` 也没有背景图、九宫格边距或立绘字段。设计要求背景图与立绘在同一管线中合成，**单窗口一次出图**。立绘允许溢出候选窗边界，窗口矩形因此需要按立绘扩大，`Layout` 的尺寸计算与屏幕边缘避让逻辑要一并处理。之所以不用第二个窗口画立绘，是因为快速跟随光标时两个分层窗口必然出现不同步的拖影。
+图片皮肤尚未进入这条管线：`DoPaint()` 当前只绘制纯色背景、文字与状态图标，`UIStyle` 和 `Layout` 也没有背景图、九宫格边距或立绘字段。设计要求背景图与立绘在同一 Direct2D / DirectComposition 管线中合成，**单窗口一次出图**。立绘允许溢出候选窗边界，窗口矩形因此需要按立绘扩大，`Layout` 的尺寸计算与屏幕边缘避让逻辑要一并处理。之所以不用第二个窗口画立绘，是因为快速跟随光标时两个独立窗口必然出现不同步的拖影。
 
 设计中的绘制路径分三层组织：**背景源 → 帧 → 合成**。首个落地版本只支持静态图，动图与过渡动画通过接入定时器实现，不改结构；当前绘制代码尚无这三层抽象。
 
@@ -165,7 +167,7 @@ R2 免费额度为 10 GB 存储、每月 100 万次 Class A、1000 万次 Class 
 
 ## 界面
 
-设置面板嵌在 `HareDeployer` 里，用 WebView2 实现，设计为紫毫全部图形配置的入口：同步配置（选后端、填凭证、同步间隔、启动时同步）、皮肤选择（缩略图墙、拖拽导入、九宫格边距与立绘位置编辑）、插件与开关、方案与部署、通用设置。当前 WebView2 页面只提供同步配置、连接测试、密钥建立、手动同步与同步计划；方案选择与配色方案由既有 Win32 对话框提供，重新部署由托盘入口提供，皮肤、插件与开关、方案与部署、通用配置页面均未接入。同步范围的多选留到同步范围真的不止词库时再加。
+设置面板嵌在 `HareDeployer` 里，用 WebView2 实现，设计为紫毫全部图形配置的入口：同步配置（选后端、填凭证、同步间隔、启动时同步）、皮肤选择（缩略图墙、拖拽导入、九宫格边距与立绘位置编辑）、插件与开关、方案与部署、通用设置。当前 WebView2 页面只提供同步配置、连接测试、密钥建立、手动同步与同步计划；方案选择、字体设置与配色方案由既有 Win32 对话框提供，重新部署由托盘入口提供，皮肤、插件与开关、方案与部署、通用配置页面均未接入。同步范围的多选留到同步范围真的不止词库时再加。
 
 ### 通用配置：描述驱动，不做树编辑器
 
@@ -182,7 +184,7 @@ R2 免费额度为 10 GB 存储、每月 100 万次 Class A、1000 万次 Class 
 
 设计中有两件外部工具做不到、只能由紫毫自己做的事：改完配置后用紫毫自己的部署器、对着紫毫自己的用户目录重新部署；以及在同一个窗口里与同步、皮肤设置并列。第三方 Rime 图形配置工具仍然有用，因此设计要求面板检测到就提供入口，并明确写出它编辑的是哪个用户目录；当前 WebView2 页面尚无这项检测与入口。
 
-候选窗本体当前**不受影响**，使用现有的 GDI+ / Direct2D 分层窗口管线。WebView2 只出现在设置面板：`HareDeployer` 是一次性进程，开窗那几十秒的启动开销与内存占用碰不到输入延迟；而候选窗是每次按键都要重绘的热路径，绝不能引入。皮肤面板尚未实现；其实时预览的设计要求是真实管线出图后送进页面，而不是在 HTML 里重画一个近似的候选窗——否则调出来的边距与立绘位置在真实渲染下对不上。
+候选窗本体当前**不受影响**，使用现有的 Direct2D / DirectComposition 渲染管线。WebView2 只出现在设置面板：`HareDeployer` 是一次性进程，开窗那几十秒的启动开销与内存占用碰不到输入延迟；而候选窗是每次按键都要重绘的热路径，绝不能引入。皮肤面板尚未实现；其实时预览的设计要求是真实 Direct2D / DirectComposition 管线出图后送进页面，而不是在 HTML 里重画一个近似的候选窗——否则调出来的边距与立绘位置在真实渲染下对不上。
 
 页面与宿主之间传的是一条扁平记录（单元分隔符隔开的 `key=value`，值百分号编码），不引入 JSON 库。**凭证只出宿主不入页面**：页面只知道某项「已保存」，留空即不改动。**面向用户的文案全在页面里**，宿主只回报状态码，因此 C++ 源码里没有非 ASCII 字面量，也不必在几份 `.rc` 语言块之间同步措辞。
 
@@ -192,7 +194,7 @@ R2 免费额度为 10 GB 存储、每月 100 万次 Class A、1000 万次 Class 
 
 设计沿用 WinSparkle，并为紫毫提供正式与测试两个 feed。当前 `HareServer` 在 `win_sparkle_init()` 前调用 `win_sparkle_set_appcast_url()` 显式设置紫毫正式 feed；显式 URL 的优先级高于资源，因此 `WeaselServer/WeaselServer.rc` 中仍指向上游的四条 `APPCAST` 资源不会成为运行时 feed。手动检查路径会读取 `Software\Rime\Hare` 下的 `UpdateChannel` 并选择正式或测试 URL，但它在初始化后再次调用配置接口，而仓内 WinSparkle 接口要求配置函数只在首次初始化前调用，测试通道尚无符合该接口约束的生效路径。WinSparkle 的注册表路径为 `Software\Rime\Hare\Updates`。
 
-更新包的设计使用 **EdDSA 签名**：自己生成密钥对，公钥编进可执行文件，私钥存 GitHub Secrets 由 Actions 签名，零成本，防止 feed 被劫持后推送恶意更新。当前捆绑的 WinSparkle 接口只提供 DSA 公钥验证，仓库中没有签名公钥、EdDSA 验证接入或 Actions 签名步骤，因此这条签名链尚未实现。这与 Authenticode 代码签名证书是两回事——后者用于消除 SmartScreen 警告，需要年费，不在本项目范围内。
+更新包的设计使用 **EdDSA 签名**：自己生成密钥对，公钥编进可执行文件，私钥存 GitHub Secrets 由 Actions 签名，零成本，防止 feed 被劫持后推送恶意更新。当前捆绑的 WinSparkle（0.8.1）只提供 DSA 公钥验证，上游 WinSparkle 0.9.x 支持 EdDSA（`win_sparkle_set_eddsa_public_key`）；紫毫尚未升级 WinSparkle，仓库中没有签名公钥、EdDSA 验证接入或 Actions 签名步骤，因此这条签名链尚未实现。这与 Authenticode 代码签名证书是两回事——后者用于消除 SmartScreen 警告，需要年费，不在本项目范围内。
 
 `update/` 目录下的 `appcast.xml`、`testing-appcast.xml`、`bump-version.ps1` 是可复用的上游发布工具链骨架；当前两个 appcast 仍指向小狼毫，脚本只维护版本而不签名。设计要求在紫毫 feed、产物名与签名链就绪后复用这套结构。
 

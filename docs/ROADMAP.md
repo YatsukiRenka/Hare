@@ -15,7 +15,7 @@
 
 ## 阶段一：地基（完成）
 
-- 克隆 rime/weasel，`origin` 改名 `upstream`，工作分支 `hare`，基点 `f9203ca`
+- 克隆 rime/weasel，`origin` 改名 `upstream`，工作分支 `main`（最初分叉基点 `f9203ca`，与 `upstream/master` 同步至 `3c7b5a5` / Weasel `0.18.0`）
 - 预编译 librime、Boost 1.91.0 静态库、`output\data` 就位
 - `env.bat` 与 `tools\` 下的包装脚本
 - 基线构建通过：x64 与 Win32，0 错误
@@ -88,7 +88,7 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 验收记录（加密）：上传后的对象不含任何可读词典标记；把 `installation.yaml` 的 `installation_id` 改成另一个值以模拟新设备后同步，另一台设备的密文快照被正确拉回、解密并合并。
 
-**deployer 侧的日志看不到**：`WeaselDeployer` 进程里的 `LOG()` 写不进日志文件，上游自己的 `LOG(INFO) << "WeaselDeployer reporting."` 同样不出现——初始化过文件 sink 的那个 glog 实例在 `rime.dll` 里。云同步的错误信息因此只能靠返回值和外部观察判断，诊断信息要面向用户展示时，得走 GUI 而不是日志。
+**deployer 侧的诊断日志默认关闭**：Weasel 侧的 `LOG()` / `DLOG()` 通过 `OutputDebugString` 输出，并受 `HKCU\Software\Rime\Hare` 下的诊断日志级别控制；`librime 1.19.0` 使用内置日志门面而非 glog。云同步的错误信息因此依靠返回值与外部观察判断，诊断信息要面向用户展示时，仍走 GUI 而不是调试日志。
 
 依赖上保持克制：HTTP 用 WinHTTP、加解密用 CNG，都是系统自带；不引入 OpenSSL 或 libcurl，每多一个第三方库就多一层上游合并的负担。
 
@@ -132,15 +132,15 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 ## 阶段六：图片皮肤与皮肤面板
 
-改 `WeaselUI/WeaselPanel.cpp` 的绘制路径与 `Layout` 的尺寸计算。把绘制拆成背景源、帧、合成三层，图片解码与九宫格逻辑放进新文件。附带一个 `.ssf` 解包器（ZIP 容器，`skin.ini` 为 UTF-16LE），只抽取图片资源。
+改 `WeaselUI/WeaselPanel.cpp`、`WeaselUI/d2d.cpp/.h` 的绘制路径与 `Layout` 的尺寸计算。把绘制拆成背景源、帧、合成三层，图片解码与九宫格逻辑放进新文件。附带一个 `.ssf` 解包器（ZIP 容器，`skin.ini` 为 UTF-16LE），只抽取图片资源。
 
 第一版全静态；动图与过渡动画在架构就位后接定时器实现。
 
-皮肤选择面板与阶段五的同步面板并列，复用同一套宿主与消息桥：缩略图墙、拖拽导入、九宫格边距与立绘位置编辑。**实时预览必须由真实的 D2D / GDI+ 管线出图**再送进页面，用 HTML 画一个「差不多的候选窗」只会让调出来的位置在真实渲染下对不上。
+皮肤选择面板与阶段五的同步面板并列，复用同一套宿主与消息桥：缩略图墙、拖拽导入、九宫格边距与立绘位置编辑。**实时预览必须由真实的 Direct2D / DirectComposition 管线出图**再送进页面，用 HTML 画一个「差不多的候选窗」只会让调出来的位置在真实渲染下对不上。
 
 ## 阶段七：独立用户目录与数据导入
 
-共用用户目录的代价已经实测出来了，比预期大：**两个发行版的 librime 版本不同**（紫毫 1.17.0，小狼毫 1.13.1），而 `installation.yaml` 只记得住一个。每切换一次发行版，另一个启动时都会读到「上一个发行版是对方」，判定 `modifications detected. workspace needs update`，随即进入维护模式重建全部词典——重建期间只能输入英文。加上用户词库是 LevelDB、开启时持排他锁，两者同时运行必然有一个拿不到词库。
+共用用户目录的代价已经实测出来了，比预期大：**两个发行版的 librime 版本不同**（紫毫 1.19.0，小狼毫 1.13.1），而 `installation.yaml` 只记得住一个。每切换一次发行版，另一个启动时都会读到「上一个发行版是对方」，判定 `modifications detected. workspace needs update`，随即进入维护模式重建全部词典——重建期间只能输入英文。加上用户词库是 LevelDB、开启时持排他锁，两者同时运行必然有一个拿不到词库。
 
 因此紫毫改为**自带用户目录**，默认不再指向小狼毫那一份；已经设过 `RimeUserDir` 的机器保持原样。
 
@@ -174,7 +174,7 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 写入一律 patch 进 `*.custom.yaml`。校验、备份、校验通过后自动部署这套机制与阶段四第 6 步是同一件事，两边共用。
 
-外观类设置的实时预览要等阶段六：预览必须由真实的 D2D / GDI+ 管线出图，在 HTML 里画一个近似的候选窗只会让调出来的值在真实渲染下对不上。
+外观类设置的实时预览要等阶段六：预览必须由真实的 Direct2D / DirectComposition 管线出图，在 HTML 里画一个近似的候选窗只会让调出来的值在真实渲染下对不上。
 
 ## 参考环境
 

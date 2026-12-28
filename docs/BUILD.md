@@ -15,7 +15,7 @@ cmd /c tools\build-hare.bat rebuild      # 全量重建
 cmd /c tools\build-hare.bat installer    # 另外打 NSIS 安装包
 ```
 
-产物落在 `output\`：`HareServer.exe`、`HareDeployer.exe`、`WeaselSetup.exe`、`hare.dll`（Win32 TSF）、`harex64.dll`（x64 TSF）。
+产物落在 `output\`：`HareServer.exe`、`HareDeployer.exe`、`HareSetup.exe`、`hare.dll`（Win32 TSF）、`harex64.dll`（x64 TSF），以及安装/卸载语言配置脚本 `WeaselLanguageProfile.ps1`。
 
 **不要直接调用 `build.bat`**，它需要包装脚本准备的环境，见下。
 
@@ -36,7 +36,7 @@ cmd /c tools\test-cloud-sync.bat full   # 另加完整 x64、Win32 Release solut
 | 平台工具集 | **v145**（MSVC 14.51） | 见下方「工具集命名」 |
 | Windows SDK | 10.0.26100.0 | |
 | Boost | 1.91.0，静态，`vc145` 标签 | 只编 serialization 与 thread |
-| librime | 预编译，`rime-33e7814` | 不从源码构建 |
+| librime | 预编译，librime 1.19.0 | 不从源码构建 |
 | WebView2 SDK | 1.0.4129.50，`deps\webview2` | 由 `install-deps.ps1` 从 nuget.org 取，只留头文件与静态加载器 |
 
 VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + **C++ MFC**（组件 ID `Microsoft.VisualStudio.Component.VC.ATLMFC`）。ATL 供 C++ 代码使用，MFC 只为资源脚本提供 `afxres.h`。
@@ -73,7 +73,7 @@ VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + *
 
 ### MSBuild 文件跟踪
 
-Visual Studio 2026 18.9 的 `Tracker.exe` 在这台机器上会在启动编译器后退出，留下唯一线程处于 `Suspended` 的 `CL.exe`，MSBuild 随后永久等待。`tools\test-cloud-sync.bat` 显式设置 `TrackFileAccess=false` 绕过该跟踪器；这只关闭增量构建的文件访问日志，不改变编译、链接或测试内容。
+Visual Studio 2026 18.9 的 `Tracker.exe` 在这台机器上会在启动编译器后退出，留下唯一线程处于 `Suspended` 的 `CL.exe`，MSBuild 随后永久等待。`tools\build-hare.bat` 与 `tools\test-cloud-sync.bat` 均显式设置 `TrackFileAccess=false` 绕过该跟踪器；这只关闭增量构建的文件访问日志，不改变编译、链接或测试内容。
 
 ### 批处理文件必须是纯 ASCII
 
@@ -83,7 +83,7 @@ Visual Studio 2026 18.9 的 `Tracker.exe` 在这台机器上会在启动编译�
 
 ### librime
 
-`get-rime.ps1 -use dev` 下载预编译包并铺好 `include\rime_*.h`、`lib\rime.lib`、`lib64\rime.lib`、`output\rime.dll`、`output\Win32\rime.dll`、`output\data\opencc\`。整条 CMake 链因此可以绕开——本项目不修改 librime。
+`get-rime.ps1 -use dev` 下载版本命名的预编译发布包（`rime-<版本>-Windows-msvc-*.7z` 与 `rime-deps-<版本>-Windows-msvc-*.7z`）并铺好 `include\rime_*.h`、`lib\rime.lib`、`lib64\rime.lib`、`output\rime.dll`、`output\Win32\rime.dll`、`output\data\opencc\`。整条 CMake 链因此可以绕开——本项目不修改 librime。
 
 **副作用**：该脚本会杀掉正在运行的 `WeaselServer`。如果机器上装着小狼毫并正在使用，输入法会中断，需要手动重启它。
 
@@ -110,9 +110,9 @@ weasel 直接使用 `boost::serialization`（`text_oarchive` / `text_woarchive`�
 ## 上游同步
 
 ```
-upstream  https://github.com/rime/weasel.git
-分支      hare
-基点      f9203ca
+upstream    https://github.com/rime/weasel.git
+分支        main
+上游同步点  3c7b5a5（rime/weasel 0.18.0 及后续修复）
 ```
 
 用 **merge 而非 rebase**，保留改动历史，冲突时只需处理紫毫碰过的那几处。

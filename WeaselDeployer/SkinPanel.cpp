@@ -1208,6 +1208,10 @@ void SkinPanelController::Shutdown() {
     std::lock_guard<std::mutex> lock(pending_ui_fallbacks_mu_);
     pending_ui_fallbacks_.clear();
   }
+  InvalidateQueuedRenderTicks();
+}
+
+void SkinPanelController::InvalidateQueuedRenderTicks() {
   pending_preview_.reset();
   preview_tick_scheduled_ = false;
   ++catalog_generation_;
@@ -1325,29 +1329,27 @@ void SkinPanelController::RunWorker(
     const wchar_t* op_name,
     const wchar_t* fallback_error_code,
     std::function<std::function<void()>()> worker_fn) {
-  if (callbacks_.set_host_busy)
-    callbacks_.set_host_busy(true);
-  if (callbacks_.post_message && busy_code && *busy_code) {
-    SkinFields f;
-    f[L"level"] = L"busy";
-    f[L"code"] = busy_code;
-    callbacks_.post_message(EncodeSkinMessage(L"skin.status", f));
-  }
-
   auto alive = alive_;
   auto post_ui = callbacks_.post_ui_task;
   auto set_busy = callbacks_.set_host_busy;
 
-  auto invoke_on_worker = [this, alive, post_ui, set_busy, request_id, op_name,
-                           fallback_error_code,
-                           fn = std::move(worker_fn)]() mutable {
+  if (callbacks_.synchronous_workers_for_test) {
+    if (callbacks_.set_host_busy)
+      callbacks_.set_host_busy(true);
+    if (callbacks_.post_message && busy_code && *busy_code) {
+      SkinFields f;
+      f[L"level"] = L"busy";
+      f[L"code"] = busy_code;
+      callbacks_.post_message(EncodeSkinMessage(L"skin.status", f));
+    }
+
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const bool com_ok = SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE;
     std::function<void()> ui_completion;
     bool worker_failed = !com_ok;
     if (com_ok) {
       try {
-        ui_completion = fn();
+        ui_completion = worker_fn();
       } catch (...) {
         ui_completion = nullptr;
         worker_failed = true;
@@ -1364,8 +1366,6 @@ void SkinPanelController::RunWorker(
                            done = std::move(ui_completion)]() mutable {
       if (!alive->load())
         return;
-      // Release busy_ strictly LAST after all state updates & messages finish,
-      // even if set_busy(false) synchronously destroys this controller.
       BusyReleaseGuard release_busy{set_busy};
       if (!worker_failed && done) {
         done();
@@ -1376,12 +1376,6 @@ void SkinPanelController::RunWorker(
 
     if (post_ui) {
       if (!post_ui(std::move(finalize_on_ui))) {
-        // UI dispatch failed (e.g. PostMessageW failure): enqueue a fallback
-        // UI completion into pending_ui_fallbacks_ (single source of truth).
-        // Do NOT clear busy_ on the worker thread: keeping busy_ set until the
-        // UI thread drains this closure guarantees the host's fallback timer
-        // cannot cancel prematurely before delivering skin.result & releasing
-        // busy_ on the UI thread.
         if (alive->load()) {
           std::lock_guard<std::mutex> lock(pending_ui_fallbacks_mu_);
           pending_ui_fallbacks_.push_back(
@@ -1397,19 +1391,49 @@ void SkinPanelController::RunWorker(
     } else {
       finalize_on_ui();
     }
-  };
-
-  if (callbacks_.synchronous_workers_for_test) {
-    invoke_on_worker();
     return;
   }
 
-  try {
-    std::thread(std::move(invoke_on_worker)).detach();
-  } catch (...) {
-    BusyReleaseGuard release_busy{set_busy};
+  if (!callbacks_.submit_worker_job) {
     SendResult(request_id, op_name, false, fallback_error_code);
+    return;
   }
+
+  auto ui_action = std::make_shared<std::function<void()>>();
+  const SkinWorkerSubmitStatus status = callbacks_.submit_worker_job(
+      [ui_action, fn = std::move(worker_fn)]() mutable {
+        *ui_action = fn();
+      },
+      [this, alive, set_busy, request_id, op_name, fallback_error_code,
+       ui_action](bool work_ok) mutable {
+        if (!alive->load())
+          return;
+        BusyReleaseGuard release_busy{set_busy};
+        if (work_ok && ui_action && *ui_action) {
+          (*ui_action)();
+        } else {
+          SendResult(request_id, op_name, false, fallback_error_code);
+        }
+      });
+
+  if (status == SkinWorkerSubmitStatus::kAccepted) {
+    if (callbacks_.set_host_busy)
+      callbacks_.set_host_busy(true);
+    if (callbacks_.post_message && busy_code && *busy_code) {
+      SkinFields f;
+      f[L"level"] = L"busy";
+      f[L"code"] = busy_code;
+      callbacks_.post_message(EncodeSkinMessage(L"skin.status", f));
+    }
+    return;
+  }
+
+  if (status == SkinWorkerSubmitStatus::kBusy) {
+    SendResult(request_id, op_name, false, L"skin_busy");
+    return;
+  }
+
+  SendResult(request_id, op_name, false, fallback_error_code);
 }
 
 void SkinPanelController::HandleList(uint64_t request_id,
@@ -2465,6 +2489,9 @@ void SkinPanelController::HandleSave(uint64_t request_id,
   const weasel::SkinDraft draft_copy = *active_draft_;
   const fs::path user_dir = callbacks_.user_dir;
   const std::string expected_draft_id = draft_copy.draft_id;
+  ++catalog_generation_;
+  pending_thumb_entries_.clear();
+  pending_thumb_index_ = 0;
 
   RunWorker(
       L"busy_skin_save", request_id, L"save", L"skin_save_failed",
@@ -2556,6 +2583,9 @@ void SkinPanelController::HandleApply(uint64_t request_id,
     const fs::path user_dir = callbacks_.user_dir;
     const std::string expected_draft_id = draft_copy.draft_id;
     auto deploy_fn = callbacks_.run_deploy_skin;
+    ++catalog_generation_;
+    pending_thumb_entries_.clear();
+    pending_thumb_index_ = 0;
 
     RunWorker(
         L"busy_skin_apply", request_id, L"apply", L"skin_deploy_failed",
@@ -2672,6 +2702,9 @@ void SkinPanelController::HandleApply(uint64_t request_id,
 
   const uint64_t target_saved_rev = validated_entry.saved_revision;
   auto deploy_fn = callbacks_.run_deploy_skin;
+  ++catalog_generation_;
+  pending_thumb_entries_.clear();
+  pending_thumb_index_ = 0;
   RunWorker(
       L"busy_skin_apply", request_id, L"apply", L"skin_deploy_failed",
       [this, request_id, target_id, target_saved_rev, expected_yaml,
@@ -2740,6 +2773,9 @@ void SkinPanelController::HandleClear(uint64_t request_id,
 
   const weasel::FileHashSnapshot expected_yaml = latest_custom_yaml_snapshot_;
   auto deploy_fn = callbacks_.run_deploy_skin;
+  ++catalog_generation_;
+  pending_thumb_entries_.clear();
+  pending_thumb_index_ = 0;
 
   RunWorker(
       L"busy_skin_clear", request_id, L"clear", L"skin_deploy_failed",

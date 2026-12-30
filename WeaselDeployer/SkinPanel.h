@@ -99,11 +99,24 @@ bool DownsamplePngToThumbnail(const std::vector<uint8_t>& src_png,
                               uint32_t max_h,
                               std::vector<uint8_t>* out_png);
 
+enum class SkinWorkerSubmitStatus {
+  kAccepted,
+  kBusy,
+  kUnavailable,
+};
+
 struct SkinPanelHostCallbacks {
   std::filesystem::path user_dir;
   std::filesystem::path shared_dir;
   std::function<void(const std::wstring&)> post_message;
   std::function<bool(std::function<void()>)> post_ui_task;
+  // Optional production worker submission hook (backed by SettingsWorker).
+  // Runs `work` on the serialized worker thread and `on_done(work_ok)` on the
+  // UI thread. Replaces detached threads in production while preserving
+  // synchronous_workers_for_test for unit tests.
+  std::function<SkinWorkerSubmitStatus(std::function<void()> work,
+                                       std::function<void(bool)> on_done)>
+      submit_worker_job;
   std::function<bool()> is_host_busy;
   std::function<void(bool)> set_host_busy;
   std::function<bool(bool dark_theme, weasel::UIStyle* out_style)>
@@ -147,6 +160,10 @@ class SkinPanelController {
   // Cancels pending thumbnail/preview ticks and marks controller inactive so
   // late worker completions are safely dropped during teardown.
   void Shutdown();
+
+  // Invalidates queued catalog thumbnail and preview render ticks so they do
+  // not read files while a commit or deployment is in flight.
+  void InvalidateQueuedRenderTicks();
 
   // Drains any fallback UI completions queued when post_ui_task returned false
   // from a worker thread, ensuring the page receives a failure skin.result and

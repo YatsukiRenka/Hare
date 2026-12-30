@@ -78,6 +78,8 @@ class InstallOptionsDialog : public CDialogDpiAware<InstallOptionsDialog> {
   bool installed;
   std::wstring profile;
   std::wstring user_dir;
+  std::wstring initial_user_dir;
+  DWORD initial_user_dir_type;
 
  protected:
   BEGIN_MSG_MAP(InstallOptionsDialog)

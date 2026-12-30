@@ -130,11 +130,13 @@ std::unique_ptr<SyncBackend> MakeBackend(const SyncConfig& config);
 
 // The directory Rime writes its snapshots to, honouring sync_dir in
 // installation.yaml and falling back to <user dir>\sync.
-std::filesystem::path SyncDirectory();
+std::filesystem::path SyncDirectory(
+    const std::filesystem::path& user_dir_override = {});
 
 // This machine's installation_id, as recorded in installation.yaml. Empty if
 // the file has not been written yet, which happens before the first deploy.
-std::wstring InstallationId();
+std::wstring InstallationId(
+    const std::filesystem::path& user_dir_override = {});
 
 // The most recent pull/push result on this thread. Existing callers still use
 // the boolean result, while diagnostics can distinguish malformed or oversized
@@ -176,7 +178,15 @@ KeySetupResult SetUpDataKey(const std::string& password);
 // Both return true when there was nothing to do. Push refuses to publish unless
 // the preceding pull in this thread succeeded, while the local Rime merge still
 // runs and the failed cloud round remains visible to the caller.
-bool PullBeforeSync();
-bool PushAfterSync();
+bool PullBeforeSync(const std::filesystem::path& user_dir_override = {},
+                    const SyncConfig* config_override = nullptr);
+bool PushAfterSync(const std::filesystem::path& user_dir_override = {},
+                   const SyncConfig* config_override = nullptr);
+
+// Test-only atomic observer hook notified when PullBeforeSync, PushAfterSync,
+// SetUpDataKey, or MakeBackend are entered. Used to prove local import invokes
+// zero cloud sync operations.
+using CloudSyncActivityObserver = void (*)(const char* operation);
+void SetCloudSyncActivityObserverForTest(CloudSyncActivityObserver observer);
 
 }  // namespace hare

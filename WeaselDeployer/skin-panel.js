@@ -200,47 +200,54 @@
   }
 
   // -------------------------------------------------------------------------
-  // Global Tab Navigation (Cloud Sync <-> Skin)
+  // Global Shell Tab Integration (via window.HareShell)
   // -------------------------------------------------------------------------
-  function switchTab(target) {
-    state.activeTab = target;
-    const isSkin = target === 'skin';
-    const tabCloud = el('tab-cloud');
-    const tabSkin = el('tab-skin');
-    tabCloud.setAttribute('aria-selected', isSkin ? 'false' : 'true');
-    tabCloud.tabIndex = isSkin ? -1 : 0;
-    tabSkin.setAttribute('aria-selected', isSkin ? 'true' : 'false');
-    tabSkin.tabIndex = isSkin ? 0 : -1;
-    el('view-cloud').hidden = isSkin;
-    el('view-skin').hidden = !isSkin;
-    document.title = isSkin ? '皮肤设置' : '云同步设置';
+  function notifyDirty() {
+    if (window.HareShell) {
+      window.HareShell.notifyDirtyChange('skin', !!(state.draft && state.dirty));
+    }
+  }
 
-    if (isSkin && !state.catalogLoaded) {
+  function setDirty(on) {
+    state.dirty = Boolean(on);
+    const badge = el('skin-dirty-badge');
+    if (badge) badge.hidden = !state.dirty;
+    notifyDirty();
+  }
+
+  function activateSkinWorkspace() {
+    state.activeTab = 'skin';
+    if (!state.catalogLoaded) {
       state.catalogLoaded = true;
       requestCatalog(1);
     }
   }
 
-  el('tab-cloud').addEventListener('click', () => switchTab('cloud'));
-  el('tab-skin').addEventListener('click', () => switchTab('skin'));
-  document.querySelector('#app-nav [role="tablist"]').addEventListener('keydown', (e) => {
-    const tabs = [el('tab-cloud'), el('tab-skin')];
-    const cur = tabs.indexOf(document.activeElement);
-    if (cur < 0) return;
-    let next = -1;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      next = (cur + 1) % tabs.length;
-    } else if (e.key === 'Home') {
-      next = 0;
-    } else if (e.key === 'End') {
-      next = tabs.length - 1;
+  function deactivateSkinWorkspace() {
+    if (state.activeTab === 'skin') {
+      state.activeTab = 'appearance';
     }
-    if (next >= 0) {
-      e.preventDefault();
-      tabs[next].focus();
-      switchTab(next === 0 ? 'cloud' : 'skin');
+  }
+
+  window.HareSkinWorkspace = {
+    activate: activateSkinWorkspace,
+    deactivate: deactivateSkinWorkspace,
+    triggerClear() {
+      const btn = el('skin-btn-clear');
+      if (btn && !btn.disabled) btn.click();
     }
-  });
+  };
+
+  if (window.HareShell) {
+    window.HareShell.onTabActivate('__any__', (tab) => {
+      if (tab !== 'appearance') {
+        state.activeTab = tab;
+      }
+    });
+    window.HareShell.onTabActivate('skin', activateSkinWorkspace);
+    window.HareShell.registerDirtyGuard('skin', () => !!(state.draft && state.dirty));
+    window.HareShell.onGlobalBusy((on) => setBusy(on));
+  }
 
   // -------------------------------------------------------------------------
   // Window-wide File Drop Protection & Designated Drop Zones
@@ -696,8 +703,7 @@
   function markDraftEdited(immediatePreview) {
     if (!state.draft || state.draft.readonly) return;
     state.draft.revision += 1;
-    state.dirty = true;
-    el('skin-dirty-badge').hidden = false;
+    setDirty(true);
     renderEditorControls();
     requestPreview(immediatePreview !== false);
   }
@@ -1204,7 +1210,7 @@
         }
         setVariantField('bgSlice', slice);
         state.draft.revision += 1;
-        state.dirty = true;
+        setDirty(true);
         renderEditorControls();
         requestPreview(false);
       });
@@ -1245,7 +1251,7 @@
       postSkin('skin.discard', { draft: state.draft.draftId, revision: state.draft.revision });
     }
     state.draft = null;
-    state.dirty = false;
+    setDirty(false);
     clearAssetUrls();
     clearPreviewUrl();
     showCatalogView();
@@ -1314,8 +1320,7 @@
     if (!state.draft || state.draft.readonly) return;
     state.draft.name = e.target.value;
     state.draft.revision += 1;
-    state.dirty = true;
-    el('skin-dirty-badge').hidden = false;
+    setDirty(true);
     el('skin-editor-title').textContent = (state.draft.isNew ? '新建皮肤：' : '编辑皮肤：') + (state.draft.name || state.draft.skinId);
     syncEditorInteractivity();
   });
@@ -1323,8 +1328,7 @@
     if (!state.draft || state.draft.readonly) return;
     state.draft.author = e.target.value;
     state.draft.revision += 1;
-    state.dirty = true;
-    el('skin-dirty-badge').hidden = false;
+    setDirty(true);
     syncEditorInteractivity();
   });
 
@@ -1452,7 +1456,7 @@
     if (!state.draft) return;
     postSkin('skin.discard', { draft: state.draft.draftId, revision: state.draft.revision });
     state.draft = null;
-    state.dirty = false;
+    setDirty(false);
     clearAssetUrls();
     clearPreviewUrl();
     showCatalogView();
@@ -1498,6 +1502,15 @@
     if (verb === 'skin.status') {
       setBusy(values.level === 'busy');
       setStatus(values.level, values.code);
+      return;
+    }
+
+    if (verb === 'skin.invalidate') {
+      state.catalogLoaded = false;
+      if (state.activeTab === 'skin' && state.view === 'catalog' && !state.busy) {
+        state.catalogLoaded = true;
+        requestCatalog(1);
+      }
       return;
     }
 
@@ -1569,7 +1582,7 @@
             else prev.light.spAsset = impAsset;
           }
         }
-        state.dirty = true;
+        setDirty(true);
       } else {
         clearAssetUrls();
         clearPreviewUrl();
@@ -1629,7 +1642,7 @@
           dark: dark,
           assets: assets
         };
-        state.dirty = state.draft.isNew || values.dirty === '1';
+        setDirty(state.draft.isNew || values.dirty === '1');
       }
       if (!state.busy) {
         const curStatus = el('skin-status').textContent;
@@ -1772,7 +1785,7 @@
           state.draft.needsApply = state.draft.savedRevision !== state.draft.appliedRevision;
         }
         if (values.revision !== undefined && values.revision === String(state.draft.revision)) {
-          state.dirty = false;
+          setDirty(false);
         }
         renderEditorControls();
       } else if (values.op === 'apply' && values.ok === '1') {
@@ -1788,7 +1801,7 @@
           if (values.saved_revision) state.draft.savedRevision = values.saved_revision;
           if (values.applied_revision !== undefined) state.draft.appliedRevision = values.applied_revision;
           if (values.revision === undefined || values.revision === String(state.draft.revision)) {
-            state.dirty = false;
+            setDirty(false);
           }
           renderEditorControls();
         }

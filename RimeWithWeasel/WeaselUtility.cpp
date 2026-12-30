@@ -1,27 +1,18 @@
 #include "stdafx.h"
 #include <filesystem>
 #include <string>
+#include <HareUserDirectory.h>
 #include <WeaselUtility.h>
 
 fs::path WeaselUserDataPath() {
-  WCHAR _path[MAX_PATH] = {0};
-  const WCHAR KEY[] = L"Software\\Rime\\Hare";
-  HKEY hKey;
-  LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
-  if (ret == ERROR_SUCCESS) {
-    DWORD len = sizeof(_path);
-    DWORD type = 0;
-    DWORD data = 0;
-    ret =
-        RegQueryValueEx(hKey, L"RimeUserDir", NULL, &type, (LPBYTE)_path, &len);
-    RegCloseKey(hKey);
-    if (ret == ERROR_SUCCESS && type == REG_SZ && _path[0]) {
-      return fs::path(_path);
-    }
+  const hare::UserDirectoryResolution resolved =
+      hare::ResolveHareUserDirectory();
+  if (!resolved.ok()) {
+    LOG(ERROR) << "Failed to resolve Hare user directory (error="
+               << static_cast<int>(resolved.error) << ").";
+    return fs::path();
   }
-  // default location
-  ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
-  return fs::path(_path);
+  return resolved.path;
 }
 
 fs::path WeaselSharedDataPath() {

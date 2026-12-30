@@ -105,11 +105,11 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 ## 阶段五：WebView2 设置面板
 
-同步配置、连接测试、密钥建立、手动同步与同步计划都由设置面板提供。面板通过顶部标签承载「云同步」与「皮肤」两套视图（后者详见阶段六），共用同一套 WebView2 宿主、消息桥与串行忙碌锁。
+同步配置、连接测试、密钥建立、手动同步与同步计划都由设置面板提供。面板通过通用多标签外壳（`window.HareShell`）承载「云同步」「外观」「方案与部署」「插件与开关」「通用设置」「数据导入」六套视图，共用同一套防白屏 WebView2 宿主（`SettingsAppearance`、`panel.ready` 与 4s/15s 受限显窗、`SW_HIDE` 显窗复核）、`U+001F` 消息桥，以及单线程可 `Join()` 的 `SettingsWorker` + 惰性 `SettingsRime`（默认打开「云同步」不阻塞在 `librime` 初始化上）。
 
 阶段五仍有一项开放工作：**zxcvbn 风格的弱密码检查**。`docs/DESIGN.md` 要求拦截可预测密码，宿主只执行最短 10 位校验；`HareDeployer.exe` 的依赖层允许把许可兼容的词频表作为纯数据放进 `third_party/`，因此该检查有符合依赖边界的落点。
 
-入口：托盘菜单「云同步设置」，或 `HareDeployer.exe /settings`。面板本体在 `WeaselDeployer/SettingsPanel.h/.cpp` 与 `WeaselDeployer/settings.html`，配置的写入侧在 `CloudSync.cpp`（`SyncConfig::Save`、`SaveSyncSchedule`、`TestBackend`），上游文件里只有 `WeaselDeployer.cpp` 的一个分支和 `WeaselServerApp.cpp` 的两处调用。
+入口：托盘菜单「紫毫设置」，开始菜单「【紫毫】紫毫设置」，或 `HareDeployer.exe /settings`。面板本体在 `WeaselDeployer/SettingsPanel.h/.cpp`、`SettingsAppearance.h/.cpp`、`SettingsWorker.h/.cpp`、`SettingsRime.h/.cpp` 与 `WeaselDeployer/settings.html`，配置的写入侧在 `CloudSync.cpp`（`SyncConfig::Save`、`SaveSyncSchedule`、`TestBackend`），上游文件里只有 `WeaselDeployer.cpp` 的一个优先分发分支和 `WeaselServerApp.cpp` 的两处调用。
 
 **主密码只经面板的密码框进入进程。** `/cloudkey:<密码>` 不是受支持的入口，避免命令行向同机其他进程暴露密码。
 
@@ -149,43 +149,52 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 
 第一版全静态；动图与过渡动画留待后续在既有三层结构上接入定时器实现。
 
-## 阶段七：独立用户目录与数据导入
+## 阶段七：独立用户目录与数据导入（完成）
 
-共用用户目录的代价已经实测出来了，比预期大：**两个发行版的 librime 版本不同**（紫毫 1.19.0，小狼毫 1.13.1），而 `installation.yaml` 只记得住一个。每切换一次发行版，另一个启动时都会读到「上一个发行版是对方」，判定 `modifications detected. workspace needs update`，随即进入维护模式重建全部词典——重建期间只能输入英文。加上用户词库是 LevelDB、开启时持排他锁，两者同时运行必然有一个拿不到词库。
+共用用户目录的代价已经实测验证：**两个发行版的 librime 版本不同**（紫毫 1.19.0，小狼毫 1.13.1），`installation.yaml` 每次切换都会触发全量词典重建；用户词库 LevelDB 持排他锁，两者无法同时工作。
 
-因此紫毫改为**自带用户目录**，默认不再指向小狼毫那一份；已经设过 `RimeUserDir` 的机器保持原样。
+紫毫现已全面切换为**默认独立用户目录 `%APPDATA%\Hare`**，并提供端到端本地数据迁移与词库快照恢复：
 
-代价是拿不到现成配置了，由**导入功能**补回来，落在设置面板的新页：选择另一个 Rime 发行版的用户目录（或一份备份），复制方案、词典、`*.custom.yaml`、`custom_phrase.txt`。
+- **统一目录解析（零第三方依赖）**：`include/HareUserDirectory.h` 统一服务 `WeaselSetup`、`WeaselServer`、`WeaselDeployer`、`RimeWithWeasel`、`WeaselUI/SkinSource.cpp`、`WeaselTSF/LanguageBar.cpp` 与 `output/rime-install-config.bat`（含延迟展开下 `!` 路径防护与 `SwitcherSettingsDialog` 启动预检）。缺失或空注册表值解析为 `%APPDATA%\Hare`，已有 `RimeUserDir` 覆盖（含 `REG_EXPAND_SZ`）在运行与升级中保持原样；设置会话绑定单一目录并在导入、皮肤部署与手动同步前拦截外部目录漂移。
+- **受信任发现与安全扫描**：`WeaselDeployer/UserDataImport.h/.cpp` 与共享 `WeaselDeployer/UserDictionarySnapshot.h/.cpp` 支持自动探测小狼毫目录与原生文件夹选择器（`IFileOpenDialog` `FOS_PICKFOLDERS`），拒绝重解析点/硬链接/双向目录重叠/与官方共享目录直接导入；硬排除（`build/`、`trash/`、`*.userdb/`、`installation.yaml`、`weasel.yaml`、`default.yaml`、日志/备份等）在全部深度优先于白名单；Lua 与 `.gram` 需显式勾选；`libyaml` 校验配置并解析依赖。
+- **原子文件事务与受检快照恢复**：`WeaselDeployer/ImportFileTransaction.h/.cpp` 在 `<HareUserDir>\.hare-import\<UTC>-<GUID>\` 维护暂存、按目标真实尺寸校验的保留备份与三态恢复日志，发布与回滚均持非共享写/删句柄核对 `FileIdentity` + SHA-256 后安全换出再非替换落位，发现并发外部修改时保留双方版本并返回 `recovery_required`。`WeaselDeployer/ImportDeployment.h/.cpp` 通过重叠 I/O 超时受检命名管道维护握手（先释锁再结束维护）、`installation_update`、`workspace_update` + `deploy_config_file` 校验，以及 `RimeLeversApi::restore_user_dict` 将校验锁定后的 `*.userdb.txt` 快照直接恢复合并进全新无 `.userdb` 目录（无需手工先打字），严格零云同步调用。
+- **WebView2「数据导入」页与通用多标签外壳**：`WeaselDeployer/ImportPanel.h/.cpp`、`WeaselDeployer/import-panel.{html,css,js}`（`IDR_IMPORT_PANEL_{HTML,CSS,JS}` = `204–206`）接入 `settings.html` 的可扩展 `window.HareShell` 与 `U+001F` 严格白名单协议（会话不透明令牌、10 条/页明细分页、皮肤脏草稿阻断与协作取消）。
 
-**用户词库只能经文本快照导入，绝不复制 LevelDB 目录**。`*.userdb` 的磁盘格式与 librime 版本绑定，跨版本复制正是丢词库的经典方式；Rime 自己的导出格式（`*.userdb.txt`）是版本无关的，导入即合并，与云同步用的是同一条路径。
+**测试与验收记录**：
 
-## 阶段八：符号候选
+- `tools\test-settings-import.bat`（x64 & Win32 Release `TestSettingsCore` + `TestUserDataImport` `[1]`–`[8]`）、`tools\test-skins.bat` 与 `tools\test-cloud-sync.bat full` 全部以精确退出码 `0` 通过。
+- `TestUserDataImport` 含独立子进程真实 `librime 1.19.0` 集成测试（`backup_user_dict` 实测快照 + 合成 1.13.1 快照导入全新空目录 + 重复导入不翻倍词频 + 逐行 TSV 精确词频与元数据核验）、无网本地 `CloudSync` 5 项观察器正对照与零调用断言、Plum 延迟展开 9 项批处理测试，以及发布/回滚并发抢占、纯新增回滚重部署、管道超时与日志写入失败故障注入。
+- 19 张多视口/暗色/150% DPI 与实机 WebView2 截图通过设计师视觉评审（`pass`），M1 + 阶段七全量变更通过独立代码审查（`approve`），`hare.dll`/`harex64.dll` 零新增非系统依赖。
 
-目标行为，参照搜狗：
+## 阶段八：符号候选（完成）
 
-1. 输入中文数字的拼音时，首页末位给出序号符号（①②③⋯）
-2. 输入能联想到符号的词时，首页末位给出该符号（右 → `→`，上 → `↑`，圆 → `○`，方 → `□`）
-3. 一个专门的键，把与当前词相关的符号一次列全（`yi` + 符号键 → `①Ⅰ⑴⒈ⅰ❶㈠`）
+在 Rime Lua 5.4 层以独立模块 `*hare.symbols` 实现搜狗风格的三类符号候选行为，不修改 `hare.dll`、渲染器或万象源码，兼容万象、朙月拼音、双拼等常见方案：
 
-**这件事不在前端这一层。** 候选的产生属于 librime 与方案（含 Lua），紫毫和小狼毫一样只负责渲染 librime 给出的候选；在 C++ 里插候选是改错了地方，且换方案就失效。
+- **独立 Lua 组件与数据表**：`share/lua/hare/symbols.lua`（`P` 处理器与 `F` 滤镜，零万象或根 `rime.lua` 依赖）与 `share/lua/hare/symbols_data.lua`（0–20 序数 + 49 组联想符号与繁简/拼音别名，支持 `<HareUserDir>\lua\hare\symbols_data.lua` 用户覆盖并在损坏时单次告警透传）。普通态支持全拼与双拼/形码候选文本匹配，将主符号插在首页末位且不挤占第 1 候选（带原始候选缓冲上限与终端 `uniquifier` / `uniquifier@namespace` 兼容），使用非学习型 `hare_symbol` 候选不污染用户词库；按下可配展开键（默认 `F8`，可选 `F6`–`F9`）展开整组符号，支持翻页、选词、保留已确认前缀及 `Esc`/`Backspace`/复按展开键无损返回，展开期无关修饰组合键透传不失步。
+- **构建暂存与安装打包**：`tools/stage-hare-data.bat` 将资产逐字节校验暂存至 `output\data\lua\hare\`（已接入 `build.bat`、`xbuild.bat` 并在 `.gitignore` 忽略生成目录）；`output/install.nsi` 强制打包并按所有权清理，升级恢复备份时检验目录与复制错误，失败保留 `$TEMP\hare-backup` 并中止安装。
+- **按方案托管补丁与「插件与开关」初始页**：`WeaselDeployer/SymbolSettings.h/.cpp` 提供 Stage 9 兼容描述符 `hare.symbols`、管线与键位冲突检查、带 SHA-256 指纹与已部署键一致性校验的可逆 `<schema>.custom.yaml` 相对补丁、锁句柄换出非覆盖发布/回滚（首次启用失败完整恢复 `kAbsent`）、带环保护的传递依赖方案重部署与 `ImportMaintenanceGuard::Release()` 失败独立报告（`reload_failed`）。`WeaselDeployer/SymbolPanel.h/.cpp` 与 `plugins-panel.{html,css,js}`（`IDR_PLUGINS_PANEL_{HTML,CSS,JS}` = `207–209`）接入第四个标签页。
 
-正确的落点是方案数据与 Lua 过滤器，紫毫负责随发行版携带这份数据、并在设置面板给出开关。动手前先确认现成的部分：万象已经带了 `lua_processor@*wanxiang.super_symbols*P`（选「（字符分类）」候选时展开该分类全部条目）与 `super_tips`（提示区显示符号等对应关系），`wanxiang_symbols.yaml` 就是它的数据。第一步是查清上面三条里哪几条只是配置问题，剩下的才需要自己写过滤器。
+**测试与验收记录**：
 
-## 阶段九：配置与插件面板
+- `tools\test-symbols.bat`（x64 & Win32 Release 真实 `librime 1.19.0` + Lua 5.4，全部 7 组独立子进程用例）、`tools\test-settings-import.bat`、`tools\test-skins.bat`、`tools\test-cloud-sync.bat full` 均以精确退出码 `0` 通过。
+- `TestSymbolCandidates` 覆盖三类核心行为、已确认前缀保留（`你①`）、`page_size = 2` 与大量重复候选缓冲上限、展开期 `Ctrl+F8`/`Shift+F8` 透传、真实 `luna_pinyin` 与双拼禁用/启用对照、非学习型零词库污染（配 `你好` 阳性对照）、用户覆盖与损坏数据回退、三级传递继承启用/禁用/回滚、合法快捷键手工篡改指纹冲突、锁句柄换出并发竞态与 `symbols.*` 桥接/资源组装负例；6 张界面截图通过设计师评审（`pass`），全量代码通过独立审查（`approve`），`hare.dll`/`harex64.dll` 零新增依赖。
+- 独立环境验收说明：真实万象完整方案包、固定版本 Rime Ice 与一次性沙箱 NSIS 升级/恢复演练按规格留作独立安装验收项。
 
-紫毫的图形配置收进阶段五那个 WebView2 壳里。设计与理由见 [DESIGN.md](DESIGN.md) 的「通用配置：描述驱动，不做树编辑器」；这里只记落地次序。
+## 阶段九：配置、插件与旧设置现代化面板（完成）
 
-推动它的是阶段七：用户目录独立之后，第三方 Rime 图形工具默认按小狼毫的注册表键或 `%APPDATA%\Rime` 找目录，改的不是紫毫这一份，改完的重新部署也不是紫毫来做。**外部工具仍然有用，面板检测到就给入口，并写明它编辑的是哪个目录。**
+紫毫的全部日常图形配置统一收进六标签现代 WebView2 设置面板（`云同步 · 外观 · 方案与部署 · 插件与开关 · 通用设置 · 数据导入`），托盘与开始菜单主入口统一导向 `HareDeployer.exe /settings`，上游五对传统对话框源码（`SwitcherSettingsDialog`、`UIStyleSettingsDialog`、`FontSettingDialog`、`DictManagementDialog`、`UIStyleSettings`）完整保留可编译作为兼容与命令行后备，保持上游合并零冲突。
 
-三片交付，每片单独可用：
+- **共享配置与部署事务基础设施**：`WeaselDeployer/SettingsResources.h/.cpp`（22 份 `RCDATA` 资源装配与 `1.5 MiB` UTF-16LE 硬上限校验）、`SettingsConfiguration.h/.cpp`、`CustomYamlPatch.h/.cpp`（基于 `libyaml` 精确源跨度的保注释修补，完整保留块级与流式序列行尾注释、单元素块序列与无关注释，遇未归属空行注释安全拒绝 `unsupported_yaml`）、`SettingsDeployment.h/.cpp`（64 KiB 分块流式 CNG SHA-256、锁句柄非共享换出发布/回滚、锁内目录与方案成员/业务依赖双重复验、发布后外部修改检测与目标级恢复锁定）及 `ConfigurationPanel.h/.cpp`（统一协议路由、每目标版本槽位淘汰保护、分页与跨页目标级失效协调）。
+- **9.1 插件与开关**：`WeaselDeployer/PluginSettings.h/.cpp`、`PluginPanel.h/.cpp` 与 `plugin-catalog.{html,css,js}`（`IDR_PLUGIN_CATALOG_{HTML,CSS,JS}` = `210–212`）嵌入「插件与开关」页，与 Stage 8 `hare.symbols` 共存；实时枚举当前方案全部 `lua_processor`/`lua_filter`/`lua_translator`（含星号模块与子组件）及二元/多选 `switches`，经真库验证的原位索引置空（`engine/<pipeline>/@N: null`）实现精确可逆启停并与 Stage 8 任意顺序互操作；解耦开关与 Lua 列表分页渲染，跨目标失效完整保留未保存符号与插件草稿。
+- **9.2 方案、部署与维护**：`WeaselDeployer/SwitcherSettings.h/.cpp`、`SchemasPanel.h/.cpp`、`ExternalRimeTools.h/.cpp`、`SettingsHandoff.h/.cpp` 与 `schemas-panel.{html,css,js}`（`IDR_SCHEMAS_PANEL_{HTML,CSS,JS}` = `213–215`），提供基于 `RimeLeversApi` 的方案发现/启用/排序/热键/每页候选数编辑、含未编译基础方案叠加与锁内漂移复验的 Stage 8 展开键冲突检测、零源文件写入的一键受检重新部署、释放排他互斥锁后的 `/dict` 词典管理弹窗交接，以及白名单外部 Rime 工具探测与目录证据说明；同步更新 `WeaselServer/WeaselServerApp.cpp`、`WeaselServer.rc` 与 `output/install.nsi` 本地化主入口。
+- **9.3 统一外观**：`WeaselDeployer/FontCatalog.h/.cpp`、`AppearanceSettings.h/.cpp`、`AppearancePreview.h/.cpp`、`AppearancePanel.h/.cpp` 与 `appearance-panel.{html,css,js}`（`IDR_APPEARANCE_PANEL_{HTML,CSS,JS}` = `216–218`），整合纯色配色方案（亮/暗独立选择与回退）、DirectWrite 系统字体分页搜索与复合字体表达式保留、候选窗布局参数及内嵌的 Stage 6「图片皮肤」子视图；纯色外观与皮肤均经离屏 Direct2D `PreviewRenderer` / `SkinScene` 实时出图，避免 HTML 近似偏差。
+- **9.4 描述驱动通用设置、搜索与高级编辑器**：`WeaselDeployer/SettingsDescriptors.h/.cpp`、`AdvancedSettings.h/.cpp`、`GeneralPanel.h/.cpp` 与 `general-panel.{html,css,js}`（`IDR_GENERAL_PANEL_{HTML,CSS,JS}` = `219–221`），内置 24 项可编辑描述符与 10 项专页跳转、支持有界 `hare-settings.yaml` v1 方案扩展（规范见 [HARE-SETTINGS.md](HARE-SETTINGS.md)，同步接入 Stage 7 本地数据导入）、确定性无正则跨页搜索（`繁`/`字号`/`候选`/`皮肤`/`符号`/`super_symbols`/`Shift` 精准直达），以及严格限定三目标的 3,072 字节 Base64URL 分片高级 YAML 编辑器（语法高亮、行号、IME 组合期防抖、`libyaml` 行/列校验、部署后标量与序列顺序递归回读、单目标 `reconcileTarget` 恢复解锁与跨方案草稿保护）。
 
-1. **插件与开关页**。列出方案实际加载的 Lua 模块与它声明的 switches，可开关。这些能力现在完全是隐形的——万象带着二十多个 Lua 模块（计算器、时间日期、超级符号、预测联想、输入统计），没有任何界面告诉用户它们存在，「插件自由度低」的错觉由此而来。数据来源是方案配置里的 `lua_processor@` / `lua_filter@` 声明与 `switches` 段。
-2. **方案与部署页**。方案启用与排序走 librime 的 levers API（上游 `SwitcherSettingsDialog` 有现成用法），外加一个重新部署按钮。做完这片，日常配置不再需要离开紫毫。
-3. **描述驱动的通用设置 + 高级文本页**。描述表先覆盖 `weasel.yaml` 与 `default.yaml` 的常用项；方案自带的 `hare-settings.yaml` 由方案作者提供。描述之外的键落到高级页的文本编辑，带语法高亮、保存前校验与时间戳备份。
+**测试与验收记录**：
 
-写入一律 patch 进 `*.custom.yaml`。校验、备份、校验通过后自动部署这套机制与阶段四第 6 步是同一件事，两边共用。
-
-外观类设置的实时预览复用阶段六的 `PreviewRenderer` 与共享 `SkinScene` 管线，由真实的 Direct2D / DirectComposition 渲染出图，避免 HTML 近似预览与真实渲染产生偏差。
+- `tools\test-stage9.bat`（x64 & Win32 Release `TestStage9Core` 全部 11 组用例 + 双架构 `HareDeployer`）、`tools\test-symbols.bat`、`tools\test-settings-import.bat`、`tools\test-skins.bat`、`tools\test-cloud-sync.bat full` 与 `tools\build-hare.bat` 均以精确退出码 `0` 通过；22 份嵌入式资源组装后 UTF-16LE 体积约 `0.93 MiB`（低于 `1.5 MiB` 硬上限）。
+- `TestStage9Core` 在独立子进程实测 `librime 1.19.0` + Lua 5.4：验证原位索引置空可逆启停、真实方案排序与热键生效、3 组 WARP Direct2D 样式预览与部署后配置逐像素一致（`mismatched_pixels == 0`）、`hare-settings.yaml` v1 发现与边界拒绝、分片编辑器边界与序列回读，以及全部并发/恢复/跨方案草稿保护回归用例。
+- 四个子阶段共 20 张多视口（680/920/1280）、暗色、150% DPI 及 6 标签实机 WebView2 截图全部通过设计师视觉评审（`pass`）；全量代码通过独立审查（`approve`）；`hare.dll`/`harex64.dll` 零新增非系统依赖，`HareServer.exe` 零 WebView2/miniz/编辑器依赖。
 
 ## 参考环境
 
@@ -196,6 +205,6 @@ c_guidDisplayAttributeInput {E17A8C85-D946-468B-8606-07F7C0BD179A}
 紫毫用户目录     D:\App\Rime\HareUserData    （HKCU\Software\Rime\Hare\RimeUserDir）
 ```
 
-用户目录中运行万象拼音 base 全拼方案（`v18.4.3`），配 RIME-LMDG 语法模型，默认英文标点。该目录最初是从原小狼毫用户目录迁移而来（官方小狼毫现已从本机卸载）：方案、词典、`*.custom.yaml`、`custom_phrase.txt` 直接复制，`installation.yaml` 与 `build\` 由紫毫自己重新生成（设备标识因此是独立的），用户词库经 `sync\imported-from-weasel\` 下的 `*.userdb.txt` 快照导入而非复制 LevelDB 目录。这就是阶段七要做成功能的那套动作的手工版。
+用户目录中运行万象拼音 base 全拼方案（`v18.4.3`），配 RIME-LMDG 语法模型，默认英文标点。该目录从原小狼毫用户目录迁移而来（官方小狼毫已卸载）：方案、词典、`*.custom.yaml`、`custom_phrase.txt` 保持独立副本，`installation.yaml` 与 `build\` 由紫毫生成（设备标识独立），用户词库通过 `*.userdb.txt` 快照恢复合并而非复制 LevelDB 目录。
 
-**Rime 只合并已经存在的用户词库**（`synchronizing 0 user dicts`）：新目录里 `*.userdb` 要等第一次真正用它输入时才创建，因此快照要在那之后再同步一次才会并进来。阶段七的导入功能得自己把这一步做掉，而不是留给用户猜。
+**Rime 默认只同步已经存在的用户词库**（`synchronizing 0 user dicts`）：新目录里 `*.userdb` 在未输入前尚未创建；设置面板的「数据导入」功能通过 `RimeLeversApi::restore_user_dict` 直接将校验后的 `*.userdb.txt` 快照恢复合并进全新目录，无需手工先打字。

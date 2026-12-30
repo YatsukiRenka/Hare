@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Yatsuki Renka
 
 #include "SkinSource.h"
+
+#include <HareUserDirectory.h>
 #include "d2d.h"
 
 #include <WeaselStyleColor.h>
@@ -294,18 +296,9 @@ bool DecodeStaticImageBytes(const std::vector<uint8_t>& bytes,
 }  // namespace
 
 fs::path ResolveSkinUserRootDir() {
-  std::wstring dir;
-  if (QueryRegString(HKEY_CURRENT_USER, L"Software\\Rime\\Hare",
-                     L"RimeUserDir", 0, &dir)) {
-    return fs::path(dir);
-  }
-  wchar_t expanded[MAX_PATH] = {};
-  const DWORD len =
-      ExpandEnvironmentStringsW(L"%AppData%\\Rime", expanded, _countof(expanded));
-  if (len > 0 && len < _countof(expanded)) {
-    return fs::path(expanded);
-  }
-  return fs::path();
+  const hare::UserDirectoryResolution resolved =
+      hare::ResolveHareUserDirectory();
+  return resolved.ok() ? resolved.path : fs::path();
 }
 
 fs::path ResolveSkinSharedRootDir() {

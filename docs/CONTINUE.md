@@ -51,14 +51,14 @@ New-Item -Path 'HKLM:\SOFTWARE\WOW6432Node\Rime\Hare' -Force
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Rime\Hare' -Name InstallDir -Value 'D:\App\Rime'
 ```
 
-让紫毫与既有配置共用用户目录：
+紫毫默认使用独立用户目录 `%APPDATA%\Hare`（不与官方小狼毫共用目录）；若需要指定自定义路径，可设置注册表 `RimeUserDir`：
 
 ```powershell
 New-Item -Path 'HKCU:\Software\Rime\Hare' -Force
-Set-ItemProperty -Path 'HKCU:\Software\Rime\Hare' -Name RimeUserDir -Value '<你的 Rime 用户目录>'
+Set-ItemProperty -Path 'HKCU:\Software\Rime\Hare' -Name RimeUserDir -Value '<你的紫毫用户目录>'
 ```
 
-**同一时刻只能运行一个发行版**。用户词库是 LevelDB，持有排他锁；共用用户目录时另一个会连快照都合并不了，日志里是 `failed synchronizing 6/6 user dicts`。切换前先 `WeaselServer.exe /q` 或 `HareServer.exe /q`。
+若要从官方小狼毫或其他 Rime 备份迁入配置、词典与 `*.userdb.txt` 快照，直接打开 `HareDeployer.exe /settings` 切到「数据导入」页即可安全导入。不要把两个发行版指向同一个用户目录（LevelDB 持排他锁且跨版本会触发全量词典重建）。
 
 开发期只替换二进制而不重装：
 
@@ -74,7 +74,7 @@ Copy-Item output\Hare*.exe, output\hare*.dll <安装目录> -Force
 & '<安装目录>\HareDeployer.exe' /settings
 ```
 
-托盘菜单的「云同步设置」是同一个入口。填好后端、按「测试连接」确认可达、再按「建立密钥」输入主密码——首台设备生成数据密钥并发布到存储，其余设备用同一个密码把它取回来。密钥随后以 DPAPI 缓存在本机，之后的自动同步不再需要密码。
+托盘菜单的「紫毫设置」是同一个入口。填好后端、按「测试连接」确认可达、再按「建立密钥」输入主密码——首台设备生成数据密钥并发布到存储，其余设备用同一个密码把它取回来。密钥随后以 DPAPI 缓存在本机，之后的自动同步不再需要密码。
 
 **每套存储有各自独立的数据密钥。** 换了存储（换后端、换桶、换前缀）就要重新建立密钥；面板在检测到存储变了时会自动清掉本机缓存的旧密钥。换凭证不算换存储，密钥保留。
 
@@ -97,6 +97,9 @@ pwsh tools\s3.ps1 get hare/<id>/wanxiang.userdb.txt recovered.bin
 pwsh tools\s3.ps1 purge hare/   # 清空默认前缀，前缀外需要 -All
 cmd /c tools\test-cloud-sync.bat
 cmd /c tools\test-skins.bat
+cmd /c tools\test-settings-import.bat
+cmd /c tools\test-symbols.bat
+cmd /c tools\test-stage9.bat
 ```
 
 **模拟另一台设备**——验证拉取、解密、合并的核心手法：
@@ -112,6 +115,6 @@ cmd /c tools\test-skins.bat
 
 ## 六、当前进度与下一步
 
-进度见 [ROADMAP.md](ROADMAP.md)，设计取舍见 [DESIGN.md](DESIGN.md)，审查结论见 [REVIEW-NOTES.md](REVIEW-NOTES.md)——**动云同步代码之前先读第三份**，里面记着哪些「问题」是经实测判定为不成立的，以免重复修改。
+进度见 [ROADMAP.md](ROADMAP.md)，设计取舍见 [DESIGN.md](DESIGN.md)，方案扩展设置描述见 [HARE-SETTINGS.md](HARE-SETTINGS.md)，审查结论见 [REVIEW-NOTES.md](REVIEW-NOTES.md)——**动云同步代码之前先读第四份**，里面记着哪些「问题」是经实测判定为不成立的，以免重复修改。
 
-地基、身份改名、加密词库云同步、WebView2 设置面板、静态图片皮肤与皮肤面板均已可用。后续工作按 [ROADMAP.md](ROADMAP.md) 推进：阶段七（独立用户目录与数据导入）、阶段八（符号候选）、阶段九（配置与插件面板），以及阶段三自动更新签名与发布流水线、阶段四/五开放项。
+地基、身份改名、加密词库云同步、防白屏六标签现代 WebView2 设置面板、静态图片皮肤、独立默认用户目录与本地数据导入、符号候选，以及配置/插件/方案/外观/通用设置与高级编辑器均已可用。后续待办按 [ROADMAP.md](ROADMAP.md) 推进：阶段三（WinSparkle 升级、EdDSA 自动更新签名与 GitHub Actions 发布流水线）、阶段四开放项（配置与皮肤云同步、主密码轮换、自定义 S3 Region）与阶段五开放项（zxcvbn 风格弱密码检查）。

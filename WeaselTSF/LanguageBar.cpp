@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include <HareUserDirectory.h>
 #include <resource.h>
 #include <thread>
 #include <shellapi.h>
@@ -309,20 +310,17 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
           open(dir);
       }
       break;
-    case ID_WEASELTRAY_USERCONFIG:
-      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Hare",
-                                   L"RimeUserDir", dir)) ||
-          dir.empty()) {
-        WCHAR _path[MAX_PATH] = {0};
-        ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
-        dir = std::wstring(_path);
-      }
+    case ID_WEASELTRAY_USERCONFIG: {
+      const hare::UserDirectoryResolution resolved =
+          hare::ResolveHareUserDirectory();
+      dir = resolved.ok() ? resolved.path.wstring() : L"";
       if (!dir.empty() && fs::exists(dir))
         open(dir);
       else
         MessageBoxW(NULL, (L"Not found: " + dir).c_str(), L"RimeUserDir",
                     MB_ICONERROR | MB_OK);
       break;
+    }
     case ID_WEASELTRAY_LOGDIR:
       open(WeaselLogPath().wstring());
       break;

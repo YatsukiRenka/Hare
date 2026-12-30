@@ -2,76 +2,16 @@
 /* Copyright (C) 2026 Yatsuki Renka */
 
 :root {
-  --surface: #f6f5f9;
-  --warn: #8a5300;
   --guide-alt: #0f6cbd;
   --checker-a: #edecef;
   --checker-b: #ffffff;
-  --hover-bg: rgba(28, 27, 31, 0.04);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --surface: #222028;
-    --warn: #f0c46c;
     --guide-alt: #6cb8f6;
     --checker-a: #26242d;
     --checker-b: #1f1d24;
-    --hover-bg: rgba(232, 228, 238, 0.06);
   }
-}
-
-/* Band 0: Sticky top navigation */
-#app-nav {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  height: 48px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
-}
-.app-nav-inner {
-  max-width: 1200px;
-  height: 100%;
-  margin: 0 auto;
-  padding: 0 28px;
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-.app-tab {
-  position: relative;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-  padding: 0 12px;
-  height: 100%;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-  transition: color 120ms ease-out, background-color 120ms ease-out;
-}
-.app-tab:hover {
-  color: var(--fg);
-  background: var(--hover-bg);
-}
-.app-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.app-tab[aria-selected="true"] {
-  color: var(--fg);
-}
-.app-tab[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--accent);
 }
 
 /* Shared skin workspace container */

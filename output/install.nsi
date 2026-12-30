@@ -62,10 +62,10 @@ RequestExecutionLevel admin
 !insertmacro MUI_LANGUAGE "TradChinese"
 LangString DISPLAYNAME ${LANG_TRADCHINESE} "紫毫輸入法"
 LangString LNKFORMANUAL ${LANG_TRADCHINESE} "【紫毫】說明書"
-LangString LNKFORSETTING ${LANG_TRADCHINESE} "【紫毫】輸入法設定"
+LangString LNKFORSETTING ${LANG_TRADCHINESE} "【紫毫】紫毫設定"
 LangString LNKFORDICT ${LANG_TRADCHINESE} "【紫毫】用戶詞典管理"
 LangString LNKFORSYNC ${LANG_TRADCHINESE} "【紫毫】用戶資料同步"
-LangString LNKFORCLOUDSYNC ${LANG_TRADCHINESE} "【紫毫】雲同步設定"
+LangString LNKFORCLOUDSYNC ${LANG_TRADCHINESE} "【紫毫】紫毫設定"
 LangString LNKFORDEPLOY ${LANG_TRADCHINESE} "【紫毫】重新部署"
 LangString LNKFORSERVER ${LANG_TRADCHINESE} "紫毫算法服務"
 LangString LNKFORUSERFOLDER ${LANG_TRADCHINESE} "【紫毫】用戶文件夾"
@@ -76,14 +76,15 @@ LangString LNKFORUNINSTALL ${LANG_TRADCHINESE} "卸載紫毫"
 LangString CONFIRMATION ${LANG_TRADCHINESE} "安裝前，請先卸載舊版本的紫毫。$\n$\n按下「確定」移除舊版本，按下「取消」放棄本次安裝。"
 LangString SYSTEMVERSIONNOTOK ${LANG_TRADCHINESE} "您的系统不被支持，最低系統要求:Windows 8.1!"
 LangString AUTOCHKUPDATE ${LANG_TRADCHINESE} "自動檢查版本更新？"
+LangString RESTORE_BACKUP_FAILED ${LANG_TRADCHINESE} "恢復舊版共享資料失敗。原備份已完整保留在 $TEMP\hare-backup，安裝已中止以避免資料遺失。"
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 LangString DISPLAYNAME ${LANG_SIMPCHINESE} "紫毫输入法"
 LangString LNKFORMANUAL ${LANG_SIMPCHINESE} "【紫毫】说明书"
-LangString LNKFORSETTING ${LANG_SIMPCHINESE} "【紫毫】输入法设定"
+LangString LNKFORSETTING ${LANG_SIMPCHINESE} "【紫毫】紫毫设置"
 LangString LNKFORDICT ${LANG_SIMPCHINESE} "【紫毫】用户词典管理"
 LangString LNKFORSYNC ${LANG_SIMPCHINESE} "【紫毫】用户资料同步"
-LangString LNKFORCLOUDSYNC ${LANG_SIMPCHINESE} "【紫毫】云同步设置"
+LangString LNKFORCLOUDSYNC ${LANG_SIMPCHINESE} "【紫毫】紫毫设置"
 LangString LNKFORDEPLOY ${LANG_SIMPCHINESE} "【紫毫】重新部署"
 LangString LNKFORSERVER ${LANG_SIMPCHINESE} "紫毫算法服务"
 LangString LNKFORUSERFOLDER ${LANG_SIMPCHINESE} "【紫毫】用户文件夹"
@@ -94,6 +95,7 @@ LangString LNKFORUNINSTALL ${LANG_SIMPCHINESE} "卸载紫毫"
 LangString CONFIRMATION ${LANG_SIMPCHINESE} '安装前，请先卸载旧版本的紫毫。$\n$\n点击 "确定" 移除旧版本，或点击 "取消" 放弃本次安装。'
 LangString SYSTEMVERSIONNOTOK ${LANG_SIMPCHINESE} "您的系統不被支持，最低系统要求:Windows 8.1!"
 LangString AUTOCHKUPDATE ${LANG_SIMPCHINESE} "自动检查版本更新？"
+LangString RESTORE_BACKUP_FAILED ${LANG_SIMPCHINESE} "恢复旧版共享数据失败。原备份已完整保留在 $TEMP\hare-backup，安装已中止以避免数据丢失。"
 
 !insertmacro MUI_LANGUAGE "English"
 LangString DISPLAYNAME ${LANG_ENGLISH} "Hare"
@@ -101,7 +103,7 @@ LangString LNKFORMANUAL ${LANG_ENGLISH} "Hare Manual"
 LangString LNKFORSETTING ${LANG_ENGLISH} "Hare Settings"
 LangString LNKFORDICT ${LANG_ENGLISH} "Hare Dictionary Manager"
 LangString LNKFORSYNC ${LANG_ENGLISH} "Hare Sync User Profile"
-LangString LNKFORCLOUDSYNC ${LANG_ENGLISH} "Hare Cloud Sync Settings"
+LangString LNKFORCLOUDSYNC ${LANG_ENGLISH} "Hare Settings"
 LangString LNKFORDEPLOY ${LANG_ENGLISH} "Hare Deploy"
 LangString LNKFORSERVER ${LANG_ENGLISH} "Hare Server"
 LangString LNKFORUSERFOLDER ${LANG_ENGLISH} "Hare User Folder"
@@ -112,6 +114,7 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Hare"
 LangString CONFIRMATION ${LANG_ENGLISH} "Before installation, please uninstall the old version of Hare.$\n$\nPress 'OK' to remove the old version, or 'Cancel' to abort installation."
 LangString SYSTEMVERSIONNOTOK ${LANG_ENGLISH} "Your system not supported, minimium system required: Windows 8.1!"
 LangString AUTOCHKUPDATE ${LANG_ENGLISH} "Automatically check for updates?"
+LangString RESTORE_BACKUP_FAILED ${LANG_ENGLISH} "Failed to restore previous shared data. Your backup remains intact at $TEMP\hare-backup. Installation aborted to prevent data loss."
 
 ;--------------------------------
 
@@ -160,8 +163,11 @@ uninst:
   ReadRegStr $R1 HKLM SOFTWARE\Rime\Hare "WeaselRoot"
   StrCmp $R1 "" call_uninstaller
   IfFileExists $R1\data\*.* 0 call_uninstaller
+  ClearErrors
   CreateDirectory $TEMP\hare-backup
-  CopyFiles $R1\data\*.* $TEMP\hare-backup
+  CopyFiles /SILENT $R1\data\*.* $TEMP\hare-backup
+  IfErrors 0 call_uninstaller
+  Abort
 
 call_uninstaller:
   ExecWait '"$R1\HareServer.exe" /quit'
@@ -183,10 +189,14 @@ call_uninstaller:
   ; recover back to 32bit view
   SetRegView 32
   ; Remove files and uninstaller
+  Delete  "$R1\data\lua\hare\symbols.lua"
+  Delete  "$R1\data\lua\hare\symbols_data.lua"
   Delete  "$R1\data\opencc\*.*"
   Delete  "$R1\data\preview\*.*"
   Delete  "$R1\data\*.*"
   Delete  "$R1\*.*"
+  RMDir   "$R1\data\lua\hare"
+  RMDir   "$R1\data\lua"
   RMDir   "$R1\data\opencc"
   RMDir   "$R1\data\preview"
   RMDir   "$R1\data"
@@ -229,9 +239,18 @@ Section "Hare"
   SetOutPath $INSTDIR
 
   IfFileExists $TEMP\hare-backup\*.* 0 program_files
+  ClearErrors
   CreateDirectory $INSTDIR\data
+  IfErrors backup_restore_failed
   CopyFiles $TEMP\hare-backup\*.* $INSTDIR\data
+  IfErrors backup_restore_failed
   RMDir /r $TEMP\hare-backup
+  Goto program_files
+
+backup_restore_failed:
+  IfSilent +2
+  MessageBox MB_OK|MB_ICONSTOP "$(RESTORE_BACKUP_FAILED)"
+  Abort
 
 program_files:
   File "LICENSE.txt"
@@ -299,6 +318,12 @@ program_files:
   SetOutPath $INSTDIR\data\opencc
   File "data\opencc\*.json"
   File "data\opencc\*.ocd*"
+  ; Hare built-in Lua modules (mandatory)
+  SetOutPath $INSTDIR\data\lua\hare
+  SetOverwrite on
+  File "data\lua\hare\symbols.lua"
+  File "data\lua\hare\symbols_data.lua"
+  SetOverwrite try
 
   SetOutPath $INSTDIR
 
@@ -368,10 +393,9 @@ Section "Start Menu Shortcuts"
   SetShellVarContext all
   CreateDirectory "$SMPROGRAMS\$(DISPLAYNAME)"
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORMANUAL).lnk" "$INSTDIR\README.txt"
-  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSETTING).lnk" "$INSTDIR\HareDeployer.exe" "" "$SYSDIR\shell32.dll" 21
+  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSETTING).lnk" "$INSTDIR\HareDeployer.exe" "/settings" "$SYSDIR\shell32.dll" 21
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDICT).lnk" "$INSTDIR\HareDeployer.exe" "/dict" "$SYSDIR\shell32.dll" 6
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSYNC).lnk" "$INSTDIR\HareDeployer.exe" "/sync" "$SYSDIR\shell32.dll" 26
-  CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORCLOUDSYNC).lnk" "$INSTDIR\HareDeployer.exe" "/settings" "$SYSDIR\shell32.dll" 165
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDEPLOY).lnk" "$INSTDIR\HareDeployer.exe" "/deploy" "$SYSDIR\shell32.dll" 144
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSERVER).lnk" "$INSTDIR\HareServer.exe" "" "$INSTDIR\HareServer.exe" 0
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUSERFOLDER).lnk" "$INSTDIR\HareServer.exe" "/userdir" "$SYSDIR\shell32.dll" 126
@@ -409,10 +433,14 @@ Section "Uninstall"
 
   ; Remove files and uninstaller
   SetOutPath $TEMP
+  Delete  "$INSTDIR\data\lua\hare\symbols.lua"
+  Delete  "$INSTDIR\data\lua\hare\symbols_data.lua"
   Delete  "$INSTDIR\data\opencc\*.*"
   Delete  "$INSTDIR\data\preview\*.*"
   Delete  "$INSTDIR\data\*.*"
   Delete  "$INSTDIR\*.*"
+  RMDir   "$INSTDIR\data\lua\hare"
+  RMDir   "$INSTDIR\data\lua"
   RMDir   "$INSTDIR\data\opencc"
   RMDir   "$INSTDIR\data\preview"
   RMDir   "$INSTDIR\data"

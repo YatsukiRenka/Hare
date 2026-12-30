@@ -1,0 +1,164 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Yatsuki Renka -->
+<div id="schemas-root" class="cfg-view">
+  <header class="sc-header">
+    <div class="sc-header-text">
+      <h1>方案与部署</h1>
+      <p class="lede">管理已启用输入方案及顺序、全局切换快捷键与候选数量；修改写入 <code>default.custom.yaml</code> 并经部署校验后生效。</p>
+    </div>
+    <div class="sc-header-actions">
+      <button type="button" id="sc-redeploy-btn">仅重新部署</button>
+    </div>
+  </header>
+
+  <div id="sc-redeploy-guard" class="cfg-conflict-banner" hidden>
+    <div class="cfg-banner-title">当前存在未保存的方案或选项修改</div>
+    <p class="cfg-banner-desc">“仅重新部署”不会写入未保存的草稿。你可以先保存并部署这些改动，或仅基于当前磁盘配置执行重新部署。</p>
+    <div class="cfg-banner-actions">
+      <button type="button" id="sc-redeploy-save-btn" class="primary">保存并部署当前修改</button>
+      <button type="button" id="sc-redeploy-only-btn">仅重新部署已保存配置</button>
+      <button type="button" id="sc-redeploy-cancel-btn">取消</button>
+    </div>
+  </div>
+
+  <div id="sc-alert" class="cfg-banner" role="alert" hidden>
+    <div id="sc-alert-title" class="cfg-banner-title"></div>
+    <p id="sc-alert-desc" class="cfg-banner-desc"></p>
+    <div id="sc-alert-path" class="cfg-path-box sc-mt-8" hidden></div>
+    <div class="cfg-banner-actions">
+      <button type="button" id="sc-alert-reload-btn" hidden>重新载入状态</button>
+      <button type="button" id="sc-alert-dismiss-btn">知道了</button>
+    </div>
+  </div>
+
+  <div class="cfg-grid-12 sc-mb-16">
+    <section class="cfg-span-6 sc-card" aria-labelledby="sc-enabled-heading">
+      <div class="sc-card-head">
+        <div>
+          <h2 id="sc-enabled-heading" class="sc-card-title">已启用方案</h2>
+          <p class="hint sc-mt-2">按从上到下的顺序出现在方案选单中，支持 <code>Alt+↑/↓</code> 调整顺序。</p>
+        </div>
+        <span id="sc-enabled-count" class="cfg-badge cfg-tabular">0 项</span>
+      </div>
+      <div id="sc-fix-order-note" class="sc-inline-note" hidden>当前已启用固定方案顺序（<code>switcher/fix_schema_list_order</code>）。</div>
+      <div id="sc-enabled-list" class="cfg-row-list sc-list" role="list" aria-label="已启用输入方案列表"></div>
+      <div id="sc-enabled-empty" class="cfg-empty" hidden>尚未加载已启用方案。</div>
+    </section>
+
+    <section class="cfg-span-6 sc-card" aria-labelledby="sc-avail-heading">
+      <div class="sc-card-head">
+        <div>
+          <h2 id="sc-avail-heading" class="sc-card-title">可用方案</h2>
+          <p class="hint sc-mt-2">浏览并启用当前用户目录与共享目录中发现的 Rime 输入方案。</p>
+        </div>
+        <span id="sc-avail-count" class="cfg-badge cfg-tabular">0 项</span>
+      </div>
+      <div class="sc-search-row">
+        <input type="text" id="sc-search" placeholder="搜索方案名称、ID 或说明…" aria-label="搜索可用方案">
+      </div>
+      <div id="sc-avail-list" class="cfg-row-list sc-list" role="list" aria-label="可用输入方案列表"></div>
+      <div id="sc-avail-empty" class="cfg-empty" hidden>未找到匹配的可用方案。</div>
+      <div id="sc-detail-box" class="sc-detail-box" hidden>
+        <div class="sc-detail-head">
+          <strong id="sc-detail-name"></strong>
+          <button type="button" id="sc-detail-close" class="sc-btn-sm">收起</button>
+        </div>
+        <div id="sc-detail-meta" class="sc-detail-meta"></div>
+        <p id="sc-detail-desc" class="sc-detail-desc"></p>
+      </div>
+      <div id="sc-pager" class="cfg-pager" hidden>
+        <span id="sc-pager-info" class="cfg-tabular"></span>
+        <div class="cfg-pager-btns">
+          <button type="button" id="sc-prev-page" class="sc-btn-sm">上一页</button>
+          <button type="button" id="sc-next-page" class="sc-btn-sm">下一页</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="cfg-grid-12 sc-mb-16">
+    <section class="cfg-span-7 sc-card" aria-labelledby="sc-hk-heading">
+      <div class="sc-card-head">
+        <div>
+          <h2 id="sc-hk-heading" class="sc-card-title">全局切换快捷键</h2>
+          <p class="hint sc-mt-2">写入 <code>switcher/hotkeys</code>（1–8 项），点击输入框后直接按下组合键即可捕获。</p>
+        </div>
+        <button type="button" id="sc-hk-reset-btn" class="sc-btn-sm">恢复默认</button>
+      </div>
+      <div id="sc-hk-pills" class="sc-pill-list" role="list" aria-label="已配置的切换快捷键"></div>
+      <div class="sc-hk-controls">
+        <input type="text" id="sc-hk-input" class="sc-mono" placeholder="按下组合键，或输入如 Control+grave" aria-label="快捷键输入与捕获">
+        <button type="button" id="sc-hk-add-btn" class="sc-btn-sm">添加</button>
+      </div>
+      <div class="sc-hk-presets">
+        <span class="hint sc-preset-label">常用：</span>
+        <button type="button" class="sc-btn-xs sc-preset-btn" data-hk="Control+grave">Control+grave</button>
+        <button type="button" class="sc-btn-xs sc-preset-btn" data-hk="Control+Shift+grave">Control+Shift+grave</button>
+        <button type="button" class="sc-btn-xs sc-preset-btn" data-hk="F4">F4</button>
+      </div>
+      <p id="sc-hk-error" class="sc-field-error" role="alert" hidden></p>
+      <p id="sc-stage8-hint" class="hint sc-mt-8" hidden></p>
+    </section>
+
+    <section class="cfg-span-5 sc-card" aria-labelledby="sc-ps-heading">
+      <div class="sc-card-head">
+        <div>
+          <h2 id="sc-ps-heading" class="sc-card-title">全局候选数量</h2>
+          <p class="hint sc-mt-2">写入 <code>menu/page_size</code>，允许范围 1–10。</p>
+        </div>
+      </div>
+      <div class="sc-stepper-row">
+        <button type="button" id="sc-ps-dec" class="sc-btn-sm" aria-label="减少候选数">−</button>
+        <input type="number" id="sc-page-size" class="cfg-tabular sc-ps-input" min="1" max="10" step="1" value="5" aria-label="全局候选数量">
+        <button type="button" id="sc-ps-inc" class="sc-btn-sm" aria-label="增加候选数">+</button>
+        <span class="hint">个候选词 / 页</span>
+      </div>
+      <p id="sc-ps-override-note" class="sc-inline-note sc-mt-12" hidden></p>
+    </section>
+  </div>
+
+  <div class="cfg-grid-12">
+    <section class="cfg-span-5 sc-card" aria-labelledby="sc-dict-heading">
+      <div class="sc-card-head">
+        <div>
+          <h2 id="sc-dict-heading" class="sc-card-title">用户词典管理</h2>
+          <p class="hint sc-mt-2">备份、恢复、导入或导出用户词典快照。</p>
+        </div>
+      </div>
+      <p class="sc-card-body-text">词典管理工具以独立窗口（<code>HareDeployer.exe /dict</code>）运行；点击后将先关闭当前设置窗口并释放独占锁，随后自动启动词典管理。</p>
+      <div id="sc-dict-guard" class="sc-warn-box sc-mt-8" hidden>
+        <p class="sc-warn-text">检测到存在未保存的设置修改。打开用户词典管理将关闭设置窗口并放弃这些未保存的草稿。</p>
+        <div class="sc-row-actions sc-mt-8">
+          <button type="button" id="sc-dict-confirm-btn" class="sc-btn-sm">放弃草稿并打开</button>
+          <button type="button" id="sc-dict-cancel-btn" class="sc-btn-sm">取消</button>
+        </div>
+      </div>
+      <div class="sc-mt-12">
+        <button type="button" id="sc-dict-btn">打开用户词典管理</button>
+      </div>
+    </section>
+
+    <section class="cfg-span-7 sc-card" aria-labelledby="sc-tools-heading">
+      <div class="sc-card-head">
+        <div>
+          <h2 id="sc-tools-heading" class="sc-card-title">外部 Rime 配置工具</h2>
+          <p class="hint sc-mt-2">仅探测已安装的白名单外部工具并透明展示目标目录差异，不会隐式假定它们直接修改紫毫目录。</p>
+        </div>
+        <button type="button" id="sc-tools-refresh-btn" class="sc-btn-sm">刷新检测</button>
+      </div>
+      <div class="sc-dir-compare">
+        <span class="sc-dir-label">紫毫当前用户目录</span>
+        <div id="sc-hare-dir" class="cfg-path-box">—</div>
+      </div>
+      <div id="sc-tools-list" class="cfg-row-list sc-list sc-mt-8" role="list" aria-label="检测到的外部 Rime 工具"></div>
+      <div id="sc-tools-empty" class="cfg-empty sc-mt-8" hidden>未在已知安装位置检测到外部 Rime 配置工具（如小狼毫部署器、WeaselTune 或 weasel-gpui）。</div>
+    </section>
+  </div>
+</div>
+
+<footer id="schemas-footer" class="cfg-footer">
+  <span id="sc-status" class="sc-status" role="status" aria-live="polite"></span>
+  <button type="button" id="sc-refresh-btn">刷新状态</button>
+  <button type="button" id="sc-discard-btn" disabled>放弃修改</button>
+  <button type="button" id="sc-apply-btn" class="primary" disabled>保存并部署</button>
+</footer>

@@ -28,6 +28,7 @@ compile_commands.json
 /output/*.bat
 /output/data/essay.txt
 /output/data/opencc/
+/output/data/lua/hare/
 /output/data/*.yaml
 /output/archives
 /include/glog

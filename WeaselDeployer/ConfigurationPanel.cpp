@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+#include "ConfigurationPanel.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+namespace hare {
+
+PageSlice ComputePageSlice(size_t total_items,
+                           uint64_t requested_page,
+                           size_t page_size) {
+  PageSlice slice;
+  slice.total_items = total_items;
+  const size_t effective_size = page_size == 0 ? 1u : page_size;
+  slice.total_pages =
+      total_items == 0 ? 1u
+                       : ((total_items + effective_size - 1u) / effective_size);
+  const uint64_t req = requested_page == 0 ? 1u : requested_page;
+  slice.page = static_cast<size_t>((std::min<uint64_t>)(req, slice.total_pages));
+  slice.start = (slice.page - 1u) * effective_size;
+  slice.end = (std::min)(slice.start + effective_size, total_items);
+  return slice;
+}
+
+void ConfigurationCoordinator::AddInvalidateListener(InvalidateCallback cb) {
+  if (cb)
+    invalidate_listeners_.push_back(std::move(cb));
+}
+
+bool ConfigurationCoordinator::IssueRevision(
+    const ConfigTarget& target,
+    const weasel::FileHashSnapshot& file_snapshot,
+    const std::string& sha256,
+    uint64_t dependency_fingerprint,
+    DocumentRevision* out_revision) {
+  if (!IsAllowedConfigTarget(target))
+    return false;
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  std::string token;
+  if (!GenerateCsprngSessionToken("rev_", fail_rng_for_test_, &token)) {
+    revisions_.erase(canon);
+    return false;
+  }
+
+  auto& bucket = revisions_[canon];
+  // H4: Read-only browsing by another workspace on the same unchanged on-disk
+  // file MUST NOT revoke an active draft's revision token. Only prune entries
+  // whose on-disk snapshot/sha256 differs from the newly observed snapshot.
+  auto snapshots_match = [&](const DocumentRevision& r) {
+    if (r.file_snapshot.state != file_snapshot.state)
+      return false;
+    if (r.file_snapshot.state == weasel::FileHashState::kPresent &&
+        r.file_snapshot.hash != file_snapshot.hash) {
+      return false;
+    }
+    return r.sha256 == sha256;
+  };
+  bucket.erase(
+      std::remove_if(bucket.begin(), bucket.end(),
+                     [&](const DocumentRevision& r) {
+                       return !snapshots_match(r);
+                     }),
+      bucket.end());
+
+  DocumentRevision rev;
+  rev.token = token;
+  rev.target = canon;
+  rev.file_snapshot = file_snapshot;
+  rev.sha256 = sha256;
+  rev.deployed_generation = generation_;
+  rev.dependency_fingerprint = dependency_fingerprint;
+
+  if (bucket.size() >= kMaxValidRevisionsPerTarget) {
+    // Evict the oldest revision NOT currently referenced by an active draft.
+    std::string pinned_rev;
+    const auto dit = draft_token_by_target_.find(canon);
+    if (dit != draft_token_by_target_.end()) {
+      const auto d = drafts_by_token_.find(dit->second);
+      if (d != drafts_by_token_.end()) {
+        pinned_rev = d->second.revision_token;
+      }
+    }
+    auto evict_it = bucket.begin();
+    for (auto it = bucket.begin(); it != bucket.end(); ++it) {
+      if (it->token != pinned_rev) {
+        evict_it = it;
+        break;
+      }
+    }
+    bucket.erase(evict_it);
+  }
+  bucket.push_back(rev);
+  if (out_revision)
+    *out_revision = std::move(rev);
+  return true;
+}
+
+bool ConfigurationCoordinator::ValidateRevision(
+    const ConfigTarget& target,
+    const std::string& revision_token,
+    DocumentRevision* out_revision) const {
+  if (!IsValidOpaqueSessionToken(revision_token))
+    return false;
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  const auto it = revisions_.find(canon);
+  if (it == revisions_.end())
+    return false;
+  for (const auto& rev : it->second) {
+    if (rev.token == revision_token) {
+      if (out_revision)
+        *out_revision = rev;
+      return true;
+    }
+  }
+  return false;
+}
+
+void ConfigurationCoordinator::InvalidateTarget(const ConfigTarget& target) {
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  ++generation_;
+  revisions_.erase(canon);
+  const auto dit = draft_token_by_target_.find(canon);
+  if (dit != draft_token_by_target_.end()) {
+    drafts_by_token_.erase(dit->second);
+    draft_token_by_target_.erase(dit);
+  }
+  const std::vector<ConfigTarget> changed = {canon};
+  for (const auto& cb : invalidate_listeners_) {
+    cb(changed, generation_);
+  }
+}
+
+void ConfigurationCoordinator::InvalidateAll(
+    const std::vector<ConfigTarget>& changed_targets) {
+  ++generation_;
+  revisions_.clear();
+  drafts_by_token_.clear();
+  draft_token_by_target_.clear();
+  for (const auto& cb : invalidate_listeners_) {
+    cb(changed_targets, generation_);
+  }
+}
+
+void ConfigurationCoordinator::MarkRecoveryRequired(
+    const ConfigTarget& target,
+    const std::wstring& backup_display) {
+  if (!IsAllowedConfigTarget(target))
+    return;
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  recovery_required_targets_[canon] = backup_display;
+  InvalidateTarget(canon);
+}
+
+bool ConfigurationCoordinator::IsRecoveryRequired(
+    const ConfigTarget& target,
+    std::wstring* out_backup_display) const {
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  const auto it = recovery_required_targets_.find(canon);
+  if (it == recovery_required_targets_.end())
+    return false;
+  if (out_backup_display)
+    *out_backup_display = it->second;
+  return true;
+}
+
+void ConfigurationCoordinator::ClearRecoveryRequired(
+    const ConfigTarget& target) {
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  recovery_required_targets_.erase(canon);
+}
+
+void ConfigurationCoordinator::SetSelectedSchemaId(
+    const std::string& schema_id) {
+  if (schema_id.empty() ||
+      IsAllowedConfigTarget(ConfigTarget{ConfigTargetKind::kSchema, schema_id})) {
+    selected_schema_id_ = schema_id;
+  }
+}
+
+bool ConfigurationCoordinator::HasAnyDirtyDraft() const {
+  for (const auto& [tok, draft] : drafts_by_token_) {
+    if (draft.dirty)
+      return true;
+  }
+  return false;
+}
+
+void ConfigurationCoordinator::RegisterExternalDirtyChecker(
+    const std::string& workspace_name,
+    std::function<bool(const ConfigTarget&)> checker) {
+  if (checker) {
+    external_dirty_checkers_.emplace_back(workspace_name, std::move(checker));
+  }
+}
+
+bool ConfigurationCoordinator::IsTargetLockedByOtherWorkspace(
+    const ConfigTarget& target,
+    const std::string& requesting_workspace,
+    std::string* out_owner_workspace) const {
+  const auto dit = draft_token_by_target_.find(target);
+  if (dit != draft_token_by_target_.end()) {
+    const auto it = drafts_by_token_.find(dit->second);
+    if (it != drafts_by_token_.end() &&
+        it->second.owner_workspace != requesting_workspace &&
+        it->second.dirty) {
+      if (out_owner_workspace)
+        *out_owner_workspace = it->second.owner_workspace;
+      return true;
+    }
+  }
+  for (const auto& [ws, fn] : external_dirty_checkers_) {
+    if (ws != requesting_workspace && fn && fn(target)) {
+      if (out_owner_workspace)
+        *out_owner_workspace = ws;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ConfigurationCoordinator::BeginDraft(
+    const std::string& owner_workspace,
+    const ConfigTarget& target,
+    const std::string& revision_token,
+    std::string* out_draft_token,
+    std::string* out_conflicting_workspace) {
+  if (out_draft_token)
+    out_draft_token->clear();
+  if (out_conflicting_workspace)
+    out_conflicting_workspace->clear();
+
+  if (!ValidateRevision(target, revision_token))
+    return false;
+
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  if (IsRecoveryRequired(canon))
+    return false;
+
+  if (IsTargetLockedByOtherWorkspace(canon, owner_workspace,
+                                     out_conflicting_workspace)) {
+    return false;
+  }
+
+  // Replace any prior non-dirty or same-workspace draft for this target.
+  const auto existing_it = draft_token_by_target_.find(canon);
+  if (existing_it != draft_token_by_target_.end()) {
+    drafts_by_token_.erase(existing_it->second);
+    draft_token_by_target_.erase(existing_it);
+  }
+
+  std::string token;
+  if (!GenerateCsprngSessionToken("dft_", fail_rng_for_test_, &token)) {
+    return false;
+  }
+
+  ActiveTargetDraft draft;
+  draft.draft_token = token;
+  draft.owner_workspace = owner_workspace;
+  draft.target = canon;
+  draft.revision_token = revision_token;
+  draft.sequence = 1;
+  draft.dirty = false;
+
+  drafts_by_token_[token] = draft;
+  draft_token_by_target_[canon] = token;
+  if (out_draft_token)
+    *out_draft_token = std::move(token);
+  return true;
+}
+
+bool ConfigurationCoordinator::MarkDraftDirty(const std::string& draft_token,
+                                              bool dirty) {
+  const auto it = drafts_by_token_.find(draft_token);
+  if (it == drafts_by_token_.end())
+    return false;
+  it->second.dirty = dirty;
+  ++it->second.sequence;
+  return true;
+}
+
+bool ConfigurationCoordinator::DiscardDraft(const std::string& draft_token) {
+  const auto it = drafts_by_token_.find(draft_token);
+  if (it == drafts_by_token_.end())
+    return false;
+  draft_token_by_target_.erase(it->second.target);
+  drafts_by_token_.erase(it);
+  return true;
+}
+
+void ConfigurationCoordinator::DiscardWorkspaceDrafts(
+    const std::string& owner_workspace) {
+  for (auto it = drafts_by_token_.begin(); it != drafts_by_token_.end();) {
+    if (it->second.owner_workspace == owner_workspace) {
+      draft_token_by_target_.erase(it->second.target);
+      it = drafts_by_token_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+std::optional<ActiveTargetDraft> ConfigurationCoordinator::FindDraft(
+    const std::string& draft_token) const {
+  const auto it = drafts_by_token_.find(draft_token);
+  if (it == drafts_by_token_.end())
+    return std::nullopt;
+  return it->second;
+}
+
+std::optional<ActiveTargetDraft> ConfigurationCoordinator::FindDraftForTarget(
+    const ConfigTarget& target) const {
+  const auto dit = draft_token_by_target_.find(target);
+  if (dit == draft_token_by_target_.end())
+    return std::nullopt;
+  return FindDraft(dit->second);
+}
+
+bool ConfigurationCoordinator::ParsePositiveUint64(const std::wstring& text,
+                                                   uint64_t* out) {
+  if (!out || text.empty() || text.size() > 20u)
+    return false;
+  uint64_t value = 0;
+  for (wchar_t ch : text) {
+    if (ch < L'0' || ch > L'9')
+      return false;
+    const uint64_t digit = static_cast<uint64_t>(ch - L'0');
+    if (value > ((std::numeric_limits<uint64_t>::max)() - digit) / 10u)
+      return false;
+    value = value * 10u + digit;
+  }
+  if (value == 0)
+    return false;
+  *out = value;
+  return true;
+}
+
+bool ConfigurationCoordinator::WideToAsciiStrict(const std::wstring& w,
+                                                 std::string* out,
+                                                 size_t max_len) {
+  if (!out)
+    return false;
+  out->clear();
+  if (w.empty() || w.size() > max_len)
+    return false;
+  for (wchar_t ch : w) {
+    if (ch < 0x20 || ch >= 0x7F)
+      return false;
+    out->push_back(static_cast<char>(ch));
+  }
+  return true;
+}
+
+std::wstring ConfigurationCoordinator::Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty())
+    return {};
+  const int n = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                      static_cast<int>(utf8.size()), nullptr, 0);
+  if (n <= 0)
+    return {};
+  std::wstring out(static_cast<size_t>(n), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                        &out[0], n);
+  return out;
+}
+
+std::string ConfigurationCoordinator::WideToUtf8(const std::wstring& w) {
+  if (w.empty())
+    return {};
+  const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(),
+                                      static_cast<int>(w.size()), nullptr, 0,
+                                      nullptr, nullptr);
+  if (n <= 0)
+    return {};
+  std::string out(static_cast<size_t>(n), '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                        &out[0], n, nullptr, nullptr);
+  return out;
+}
+
+std::wstring ConfigurationCoordinator::AsciiToWide(const std::string& s) {
+  std::wstring out;
+  out.reserve(s.size());
+  for (unsigned char c : s) {
+    out.push_back(c < 128u ? static_cast<wchar_t>(c) : L'?');
+  }
+  return out;
+}
+
+}  // namespace hare

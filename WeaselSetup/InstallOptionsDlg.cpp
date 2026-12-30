@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "InstallOptionsDlg.h"
+#include <HareUserDirectory.h>
 #include <atlstr.h>
 #include <ShlObj.h>
 #pragma comment(lib, "Shell32.lib")
@@ -7,7 +8,11 @@
 int uninstall(bool silent);
 
 InstallOptionsDialog::InstallOptionsDialog()
-    : installed(false), profile(L"hans"), user_dir() {}
+    : installed(false),
+      profile(L"hans"),
+      user_dir(),
+      initial_user_dir(),
+      initial_user_dir_type(REG_NONE) {}
 
 InstallOptionsDialog::~InstallOptionsDialog() {}
 
@@ -110,7 +115,15 @@ LRESULT InstallOptionsDialog::OnOK(WORD, WORD code, HWND, BOOL&) {
   if (IsDlgButtonChecked(IDC_RADIO_CUSTOM_DIR) == BST_CHECKED) {
     CStringW text;
     dir_.GetWindowTextW(text);
-    user_dir = text;
+    const std::wstring custom_dir(text.GetString(), text.GetLength());
+    if (!hare::AcceptCustomUserDirectoryInput(custom_dir, initial_user_dir,
+                                              initial_user_dir_type)) {
+      MessageBeep(MB_ICONWARNING);
+      dir_.SetFocus();
+      dir_.SetSel(0, -1);
+      return 0;
+    }
+    user_dir = custom_dir;
   } else {
     user_dir.clear();
   }

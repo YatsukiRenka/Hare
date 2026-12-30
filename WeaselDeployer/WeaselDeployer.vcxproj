@@ -191,12 +191,40 @@
     <ClInclude Include="CloudSnapshot.h" />
     <ClInclude Include="CloudStorage.h" />
     <ClInclude Include="CloudSync.h" />
+    <ClInclude Include="ImportDeployment.h" />
+    <ClInclude Include="ImportFileTransaction.h" />
+    <ClInclude Include="ImportPanel.h" />
     <ClInclude Include="S3Backend.h" />
+    <ClInclude Include="SettingsAppearance.h" />
     <ClInclude Include="SettingsPanel.h" />
+    <ClInclude Include="AppearancePanel.h" />
+    <ClInclude Include="AppearancePreview.h" />
+    <ClInclude Include="AppearanceSettings.h" />
+    <ClInclude Include="AdvancedSettings.h" />
+    <ClInclude Include="ConfigurationPanel.h" />
+    <ClInclude Include="CustomYamlPatch.h" />
+    <ClInclude Include="FontCatalog.h" />
+    <ClInclude Include="GeneralPanel.h" />
+    <ClInclude Include="PluginPanel.h" />
+    <ClInclude Include="PluginSettings.h" />
+    <ClInclude Include="ExternalRimeTools.h" />
+    <ClInclude Include="SchemasPanel.h" />
+    <ClInclude Include="SettingsConfiguration.h" />
+    <ClInclude Include="SettingsDeployment.h" />
+    <ClInclude Include="SettingsDescriptors.h" />
+    <ClInclude Include="SettingsHandoff.h" />
+    <ClInclude Include="SettingsResources.h" />
+    <ClInclude Include="SettingsRime.h" />
+    <ClInclude Include="SettingsWorker.h" />
     <ClInclude Include="SkinCatalog.h" />
     <ClInclude Include="SkinImporter.h" />
     <ClInclude Include="SkinPanel.h" />
     <ClInclude Include="SkinStore.h" />
+    <ClInclude Include="SwitcherSettings.h" />
+    <ClInclude Include="SymbolPanel.h" />
+    <ClInclude Include="SymbolSettings.h" />
+    <ClInclude Include="UserDataImport.h" />
+    <ClInclude Include="UserDictionarySnapshot.h" />
     <ClInclude Include="WebDavBackend.h" />
     <ClInclude Include="WorkerBackend.h" />
     <ClInclude Include="Configurator.h" />
@@ -247,8 +275,77 @@
     <ClCompile Include="CloudSnapshot.cpp" />
     <ClCompile Include="CloudStorage.cpp" />
     <ClCompile Include="CloudSync.cpp" />
+    <ClCompile Include="ImportDeployment.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ImportFileTransaction.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ImportPanel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="S3Backend.cpp" />
+    <ClCompile Include="AppearancePanel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AppearancePreview.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AppearanceSettings.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AdvancedSettings.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ConfigurationPanel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="CustomYamlPatch.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="FontCatalog.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="GeneralPanel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="PluginPanel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="PluginSettings.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ExternalRimeTools.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SchemasPanel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SettingsAppearance.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SettingsConfiguration.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SettingsDeployment.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SettingsDescriptors.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SettingsHandoff.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="SettingsPanel.cpp" />
+    <ClCompile Include="SettingsResources.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SettingsRime.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SettingsWorker.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="SkinCatalog.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -259,6 +356,21 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="SkinStore.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SwitcherSettings.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SymbolPanel.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="SymbolSettings.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="UserDataImport.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="UserDictionarySnapshot.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="WebDavBackend.cpp" />
@@ -300,6 +412,24 @@
     <None Include="skin-panel.html" />
     <None Include="skin-panel.css" />
     <None Include="skin-panel.js" />
+    <None Include="import-panel.html" />
+    <None Include="import-panel.css" />
+    <None Include="import-panel.js" />
+    <None Include="plugins-panel.html" />
+    <None Include="plugins-panel.css" />
+    <None Include="plugins-panel.js" />
+    <None Include="plugin-catalog.html" />
+    <None Include="plugin-catalog.css" />
+    <None Include="plugin-catalog.js" />
+    <None Include="schemas-panel.html" />
+    <None Include="schemas-panel.css" />
+    <None Include="schemas-panel.js" />
+    <None Include="appearance-panel.html" />
+    <None Include="appearance-panel.css" />
+    <None Include="appearance-panel.js" />
+    <None Include="general-panel.html" />
+    <None Include="general-panel.css" />
+    <None Include="general-panel.js" />
   </ItemGroup>
   <PropertyGroup>
     <TargetName>HareDeployer</TargetName>

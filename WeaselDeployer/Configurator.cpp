@@ -53,7 +53,10 @@ std::filesystem::path UserDataSyncDir(RimeApi* rime) {
 }  // namespace
 
 static void CreateFileIfNotExist(std::string filename) {
-  std::filesystem::path file_path = WeaselUserDataPath() / u8tow(filename);
+  const std::filesystem::path user_dir = WeaselUserDataPath();
+  if (user_dir.empty())
+    return;
+  std::filesystem::path file_path = user_dir / u8tow(filename);
   DWORD dwAttrib = GetFileAttributes(file_path.c_str());
   if (!(INVALID_FILE_ATTRIBUTES != dwAttrib &&
         0 == (dwAttrib & FILE_ATTRIBUTE_DIRECTORY))) {
@@ -61,15 +64,20 @@ static void CreateFileIfNotExist(std::string filename) {
     o.close();
   }
 }
-Configurator::Configurator() {
-  CreateFileIfNotExist("default.custom.yaml");
-  CreateFileIfNotExist("weasel.custom.yaml");
+Configurator::Configurator(bool create_placeholders) {
+  if (create_placeholders) {
+    CreateFileIfNotExist("default.custom.yaml");
+    CreateFileIfNotExist("weasel.custom.yaml");
+  }
 }
 
-void Configurator::Initialize() {
+void Configurator::Initialize(const std::filesystem::path& user_dir_override) {
+  bound_user_dir_ = user_dir_override;
   RIME_STRUCT(RimeTraits, weasel_traits);
   std::string shared_dir = wtou8(WeaselSharedDataPath().wstring());
-  std::string user_dir = wtou8(WeaselUserDataPath().wstring());
+  const std::filesystem::path resolved_user_dir =
+      bound_user_dir_.empty() ? WeaselUserDataPath() : bound_user_dir_;
+  std::string user_dir = wtou8(resolved_user_dir.wstring());
   weasel_traits.shared_data_dir = shared_dir.c_str();
   weasel_traits.user_data_dir = user_dir.c_str();
   weasel_traits.prebuilt_data_dir = weasel_traits.shared_data_dir;
@@ -210,9 +218,11 @@ weasel::SkinDeployResult Configurator::DeploySkinConfiguration(
       client.EndMaintenance();
     }
   };
+  const std::filesystem::path deploy_user_dir =
+      bound_user_dir_.empty() ? WeaselUserDataPath() : bound_user_dir_;
   return weasel::ExecuteSkinDeployTransaction(
-      WeaselUserDataPath(), target_skin_id, expected_custom_yaml,
-      rime_get_api(), hooks);
+      deploy_user_dir, target_skin_id, expected_custom_yaml, rime_get_api(),
+      hooks);
 }
 
 int Configurator::DictManagement() {
@@ -367,7 +377,7 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
   return result;
 }
 
-int Configurator::SyncUserData() {
+int Configurator::SyncUserData(bool show_dialogs) {
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"HareDeployerMutex");
   if (!hMutex) {
     LOG(ERROR) << "Error creating HareDeployerMutex.";
@@ -376,42 +386,61 @@ int Configurator::SyncUserData() {
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     LOG(WARNING) << "another deployer process is running; aborting operation.";
     CloseHandle(hMutex);
-    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【小狼毫】",
-    // MB_OK | MB_ICONINFORMATION);
-    MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
-               MB_OK | MB_ICONINFORMATION);
+    if (show_dialogs) {
+      // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【小狼毫】",
+      // MB_OK | MB_ICONINFORMATION);
+      MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
+                 MB_OK | MB_ICONINFORMATION);
+    }
     return 1;
   }
 
   weasel::Client client;
+  bool maintenance_started = false;
   if (client.Connect()) {
     LOG(INFO) << "Turning WeaselServer into maintenance mode.";
     client.StartMaintenance();
+    maintenance_started = true;
   }
+
+  // M9: Always close mutex BEFORE ending maintenance on every exit/exception.
+  struct SyncMaintenanceGuard {
+    HANDLE& mutex;
+    weasel::Client& ipc_client;
+    bool& started;
+    ~SyncMaintenanceGuard() {
+      if (mutex) {
+        CloseHandle(mutex);
+        mutex = NULL;
+      }
+      if (started && ipc_client.Connect()) {
+        LOG(INFO) << "Resuming service.";
+        ipc_client.EndMaintenance();
+        started = false;
+      }
+    }
+  } sync_guard{hMutex, client, maintenance_started};
 
   // Remote snapshots have to land before the merge, or the entries coming from
   // other machines would miss this round. A failure does not stop the local
   // synchronisation, which is worth doing on its own, but it is reported: a
   // cloud round that silently did nothing looks exactly like one that worked.
-  bool cloud_ok = hare::PullBeforeSync();
+  int result = 0;
+  bool cloud_ok = hare::PullBeforeSync(bound_user_dir_);
 
   {
     RimeApi* rime = rime_get_api();
-    if (!rime->sync_user_data()) {
+    if (!rime || !rime->sync_user_data || !rime->sync_user_data()) {
       LOG(ERROR) << "Error synching user data.";
-      CloseHandle(hMutex);
-      return 1;
+      result = 1;
+    } else {
+      if (rime->join_maintenance_thread) {
+        rime->join_maintenance_thread();
+      }
+      cloud_ok = hare::PushAfterSync(bound_user_dir_) && cloud_ok;
+      result = cloud_ok ? 0 : kCloudSyncFailed;
     }
-    rime->join_maintenance_thread();
   }
 
-  cloud_ok = hare::PushAfterSync() && cloud_ok;
-
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
-  }
-  return cloud_ok ? 0 : kCloudSyncFailed;
+  return result;
 }

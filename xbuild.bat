@@ -163,6 +163,14 @@ if not defined SDKVER set build_sdk_option=
 
 rem if to clean
 if %build_clean% == 1 ( goto clean )
+set stage_hare_lua=0
+if %build_data% == 1 set stage_hare_lua=1
+if %build_weasel% == 1 set stage_hare_lua=1
+if %build_installer% == 1 set stage_hare_lua=1
+if %stage_hare_lua% == 1 (
+  call "%WEASEL_ROOT%\tools\stage-hare-data.bat"
+  if errorlevel 1 goto error
+)
 if %build_weasel% == 0 ( goto end )
 
 if %build_arm64% == 1 (

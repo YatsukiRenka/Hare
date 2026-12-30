@@ -4,6 +4,7 @@
 #include "stdafx.h"
 
 #include "resource.h"
+#include <HareUserDirectory.h>
 #include "WeaselUtility.h"
 #include <thread>
 
@@ -58,7 +59,17 @@ static std::wstring install_dir() {
 static int CustomInstall(bool installing) {
   std::wstring profile = L"hans";
   bool silent = false;
-  std::wstring user_dir;
+  const hare::UserDirectoryResolution existing_dir =
+      hare::ResolveHareUserDirectory();
+  if (!existing_dir.ok()) {
+    MSG_BY_IDS(IDS_STR_ERR_WRITE_USER_DIR, IDS_STR_INSTALL_FAILED,
+               MB_ICONERROR | MB_OK);
+    return 1;
+  }
+  std::wstring user_dir =
+      (existing_dir.origin == hare::UserDirectoryOrigin::kExplicit)
+          ? existing_dir.raw_registry_value
+          : std::wstring();
 
   const WCHAR KEY[] = L"Software\\Rime\\Hare";
   HKEY hKey;
@@ -68,12 +79,6 @@ static int CustomInstall(bool installing) {
     DWORD len = sizeof(value);
     DWORD type = 0;
     DWORD data = 0;
-    ret =
-        RegQueryValueEx(hKey, L"RimeUserDir", NULL, &type, (LPBYTE)value, &len);
-    if (ret == ERROR_SUCCESS && type == REG_SZ) {
-      user_dir = value;
-    }
-    len = sizeof(value);
     ret = RegQueryValueEx(hKey, L"Profile", NULL, &type, (LPBYTE)value, &len);
     if (ret == ERROR_SUCCESS && type == REG_SZ && value[0] != L'\0') {
       profile = value;
@@ -91,17 +96,23 @@ static int CustomInstall(bool installing) {
     RegCloseKey(hKey);
   }
   bool _has_installed = !installing && has_installed();
+  bool user_dir_modified = false;
   if (!silent) {
     InstallOptionsDialog dlg;
     dlg.installed = _has_installed;
     dlg.profile = profile;
     dlg.user_dir = user_dir;
+    dlg.initial_user_dir = user_dir;
+    dlg.initial_user_dir_type = existing_dir.raw_registry_type;
     if (IDOK != dlg.DoModal()) {
       if (!installing)
         return 1;  // aborted by user
     } else {
       profile = dlg.profile;
-      user_dir = dlg.user_dir;
+      if (dlg.user_dir != user_dir) {
+        user_dir = dlg.user_dir;
+        user_dir_modified = true;
+      }
       _has_installed = dlg.installed;
     }
   }
@@ -109,18 +120,27 @@ static int CustomInstall(bool installing) {
     if (0 != install(profile, silent))
       return 1;
 
-  if (user_dir.empty()) {
-    // default user dir %APPDATA%\Rime
-    WCHAR _path[MAX_PATH] = {0};
-    ExpandEnvironmentStringsW(L"%APPDATA%\\Rime", _path, _countof(_path));
-    user_dir = std::wstring(_path);
-  }
-  ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"RimeUserDir", user_dir.c_str(),
-                       REG_SZ, false);
-  if (FAILED(HRESULT_FROM_WIN32(ret))) {
-    MSG_BY_IDS(IDS_STR_ERR_WRITE_USER_DIR, IDS_STR_INSTALL_FAILED,
-               MB_ICONERROR | MB_OK);
-    return 1;
+  // Preserve existing overrides (including REG_EXPAND_SZ) on silent and
+  // unmodified upgrades, and avoid writing an elevated account's default path
+  // into HKCU when Default Location is selected.
+  if (user_dir_modified) {
+    if (user_dir.empty()) {
+      ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"RimeUserDir", L"", REG_SZ,
+                           false);
+    } else {
+      if (!hare::IsValidCustomUserDirectoryInput(user_dir)) {
+        MSG_BY_IDS(IDS_STR_ERR_WRITE_USER_DIR, IDS_STR_INSTALL_FAILED,
+                   MB_ICONERROR | MB_OK);
+        return 1;
+      }
+      ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"RimeUserDir",
+                           user_dir.c_str(), REG_SZ, false);
+    }
+    if (FAILED(HRESULT_FROM_WIN32(ret))) {
+      MSG_BY_IDS(IDS_STR_ERR_WRITE_USER_DIR, IDS_STR_INSTALL_FAILED,
+                 MB_ICONERROR | MB_OK);
+      return 1;
+    }
   }
   ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"Profile", profile.c_str(),
                        REG_SZ, false);
@@ -206,6 +226,10 @@ static int Run(LPTSTR lpCmdLine) {
   }
 
   if (auto res = GetParamByPrefix(lpCmdLine, L"/userdir:")) {
+    const std::wstring dir_arg(res);
+    if (!dir_arg.empty() && !hare::IsValidCustomUserDirectoryInput(dir_arg)) {
+      return ERROR_INVALID_PARAMETER;
+    }
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\Hare",
                           L"RimeUserDir", res, REG_SZ);
   }

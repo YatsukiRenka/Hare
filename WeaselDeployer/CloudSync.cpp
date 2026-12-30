@@ -9,6 +9,7 @@
 #include <winhttp.h>
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -22,6 +23,7 @@
 #include "CloudHttp.h"
 #include "CloudSnapshot.h"
 #include "CloudStorage.h"
+#include "UserDictionarySnapshot.h"
 #include "S3Backend.h"
 #include "WebDavBackend.h"
 #include "WorkerBackend.h"
@@ -166,10 +168,21 @@ bool IsValidS3Endpoint(const std::string& endpoint) {
          (parts.dwUrlPathLength == 1 && parts.lpszUrlPath[0] == L'/');
 }
 
+std::atomic<CloudSyncActivityObserver> g_cloud_activity_observer{nullptr};
+
+void NotifyCloudActivity(const char* op) {
+  if (auto fn = g_cloud_activity_observer.load(std::memory_order_acquire)) {
+    fn(op);
+  }
+}
+
 // installation.yaml is written by Rime and is a flat mapping, so a line scan
 // is enough; pulling in a YAML parser for two keys would not pay for itself.
-std::wstring ReadInstallationSetting(const std::string& key) {
-  const fs::path path = WeaselUserDataPath() / L"installation.yaml";
+std::wstring ReadInstallationSetting(const std::string& key,
+                                     const fs::path& user_dir_override) {
+  const fs::path base =
+      user_dir_override.empty() ? WeaselUserDataPath() : user_dir_override;
+  const fs::path path = base / L"installation.yaml";
   std::ifstream in(path);
   if (!in)
     return {};
@@ -219,143 +232,6 @@ FileReadResult ReadFileBytes(const fs::path& path,
     if (!in)
       return FileReadResult::kError;
   }
-}
-
-template <typename Integer>
-bool IsInteger(std::string_view value) {
-  Integer parsed = 0;
-  const char* begin = value.data();
-  const char* end = begin + value.size();
-  const auto result = std::from_chars(begin, end, parsed);
-  return result.ec == std::errc() && result.ptr == end;
-}
-
-bool IsFiniteNumber(std::string_view value) {
-  double parsed = 0;
-  const char* begin = value.data();
-  const char* end = begin + value.size();
-  const auto result =
-      std::from_chars(begin, end, parsed, std::chars_format::general);
-  return result.ec == std::errc() && result.ptr == end && std::isfinite(parsed);
-}
-
-// UserDbValue::Pack writes exactly "c=<int> d=<double> t=<uint64>". Parsing
-// that structure catches a truncated row instead of relying on Rime's TSV
-// reader, which deliberately skips malformed rows and continues.
-bool IsUserDbValue(std::string_view value) {
-  if (value.rfind("c=", 0) != 0)
-    return false;
-  const size_t dee = value.find(" d=", 2);
-  if (dee == std::string_view::npos)
-    return false;
-  const size_t tick = value.find(" t=", dee + 3);
-  if (tick == std::string_view::npos)
-    return false;
-  return IsInteger<int>(value.substr(2, dee - 2)) &&
-         IsFiniteNumber(value.substr(dee + 3, tick - dee - 3)) &&
-         IsInteger<uint64_t>(value.substr(tick + 3));
-}
-
-// Mirrors the plain-userdb format emitted by librime's TsvWriter and
-// userdb_entry_formatter. Unknown metadata is allowed because schemes add their
-// own fields; LF and CRLF are both accepted so snapshots remain cross-platform.
-bool IsUserDictionarySnapshot(const std::string& data) {
-  if (data.empty() || data.size() > kMaxSnapshotPlaintextBytes ||
-      data.back() != '\n' || data.find('\0') != std::string::npos) {
-    return false;
-  }
-  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data.data(),
-                          static_cast<int>(data.size()), nullptr, 0) == 0) {
-    return false;
-  }
-
-  bool saw_header = false;
-  bool saw_entry = false;
-  bool saw_db_name = false;
-  bool saw_db_type = false;
-  bool saw_rime_version = false;
-  bool saw_tick = false;
-  bool saw_user_id = false;
-
-  size_t offset = 0;
-  while (offset < data.size()) {
-    const size_t newline = data.find('\n', offset);
-    if (newline == std::string::npos)
-      return false;
-    size_t end = newline;
-    if (end != offset && data[end - 1] == '\r')
-      --end;
-    const std::string_view line(data.data() + offset, end - offset);
-    if (line.find('\r') != std::string_view::npos)
-      return false;
-    offset = newline + 1;
-
-    if (!saw_header) {
-      if (line != "# Rime user dictionary")
-        return false;
-      saw_header = true;
-      continue;
-    }
-
-    if (!saw_entry && line.rfind("#@/", 0) == 0) {
-      const size_t tab = line.find('\t', 3);
-      if (tab == std::string_view::npos || tab <= 3)
-        return false;
-      const std::string_view key = line.substr(2, tab - 2);
-      const std::string_view value = line.substr(tab + 1);
-      if (key == "/db_name") {
-        if (saw_db_name || value.empty() ||
-            value.find('\t') != std::string_view::npos) {
-          return false;
-        }
-        saw_db_name = true;
-      } else if (key == "/db_type") {
-        if (saw_db_type || value != "userdb")
-          return false;
-        saw_db_type = true;
-      } else if (key == "/rime_version") {
-        if (saw_rime_version || value.empty() ||
-            value.find('\t') != std::string_view::npos) {
-          return false;
-        }
-        saw_rime_version = true;
-      } else if (key == "/tick") {
-        if (saw_tick || !IsInteger<uint64_t>(value))
-          return false;
-        saw_tick = true;
-      } else if (key == "/user_id") {
-        if (saw_user_id || value.empty() ||
-            value.find('\t') != std::string_view::npos) {
-          return false;
-        }
-        saw_user_id = true;
-      }
-      continue;
-    }
-
-    saw_entry = true;
-    if (line.empty() || line.front() == '#')
-      return false;
-    const size_t first_tab = line.find('\t');
-    if (first_tab == std::string_view::npos)
-      return false;
-    const size_t second_tab = line.find('\t', first_tab + 1);
-    if (second_tab == std::string_view::npos ||
-        line.find('\t', second_tab + 1) != std::string_view::npos) {
-      return false;
-    }
-    const std::string_view code = line.substr(0, first_tab);
-    const std::string_view phrase =
-        line.substr(first_tab + 1, second_tab - first_tab - 1);
-    const std::string_view value = line.substr(second_tab + 1);
-    if (code.empty() || code.back() != ' ' || phrase.empty() ||
-        !IsUserDbValue(value)) {
-      return false;
-    }
-  }
-
-  return saw_header && saw_db_name && saw_db_type && saw_rime_version &&
-         saw_tick && saw_user_id;
 }
 
 class LocalDirBackend : public SyncBackend {
@@ -1074,6 +950,7 @@ BackendTestResult TestBackend(const SyncConfig& config) {
 }
 
 std::unique_ptr<SyncBackend> MakeBackend(const SyncConfig& config) {
+  NotifyCloudActivity("MakeBackend");
   if (!config.valid())
     return nullptr;
   switch (config.backend) {
@@ -1114,18 +991,22 @@ std::unique_ptr<SyncBackend> MakeBackend(const SyncConfig& config) {
   }
 }
 
-fs::path SyncDirectory() {
-  const std::wstring configured = ReadInstallationSetting("sync_dir");
+fs::path SyncDirectory(const fs::path& user_dir_override) {
+  const std::wstring configured =
+      ReadInstallationSetting("sync_dir", user_dir_override);
   if (!configured.empty())
     return fs::path(configured);
-  return WeaselUserDataPath() / L"sync";
+  const fs::path base =
+      user_dir_override.empty() ? WeaselUserDataPath() : user_dir_override;
+  return base / L"sync";
 }
 
-std::wstring InstallationId() {
-  return ReadInstallationSetting("installation_id");
+std::wstring InstallationId(const fs::path& user_dir_override) {
+  return ReadInstallationSetting("installation_id", user_dir_override);
 }
 
 KeySetupResult SetUpDataKey(const std::string& password) {
+  NotifyCloudActivity("SetUpDataKey");
   if (password.size() < kMinPasswordLength)
     return KeySetupResult::kPasswordTooShort;
 
@@ -1194,11 +1075,14 @@ KeySetupResult SetUpDataKey(const std::string& password) {
                                                  : KeySetupResult::kCacheFailed;
 }
 
-bool PullBeforeSync() {
+bool PullBeforeSync(const fs::path& user_dir_override,
+                    const SyncConfig* config_override) {
+  NotifyCloudActivity("PullBeforeSync");
   g_pull_succeeded = false;
   g_last_sync_error = CloudSyncError::kFailed;
 
-  const SyncConfig config = SyncConfig::Load();
+  const SyncConfig config =
+      config_override ? *config_override : SyncConfig::Load();
   if (!config.enabled()) {
     g_pull_succeeded = true;
     g_last_sync_error = CloudSyncError::kNone;
@@ -1237,7 +1121,7 @@ bool PullBeforeSync() {
   if (!SelectRemoteSnapshots(names, &snapshots))
     return false;
 
-  const fs::path sync_dir = SyncDirectory();
+  const fs::path sync_dir = SyncDirectory(user_dir_override);
   std::error_code ec;
   fs::create_directories(sync_dir, ec);
   if (ec)
@@ -1294,13 +1178,16 @@ bool PullBeforeSync() {
   return true;
 }
 
-bool PushAfterSync() {
+bool PushAfterSync(const fs::path& user_dir_override,
+                   const SyncConfig* config_override) {
+  NotifyCloudActivity("PushAfterSync");
   if (!g_pull_succeeded)
     return false;
   g_pull_succeeded = false;
   g_last_sync_error = CloudSyncError::kFailed;
 
-  const SyncConfig config = SyncConfig::Load();
+  const SyncConfig config =
+      config_override ? *config_override : SyncConfig::Load();
   if (!config.enabled()) {
     g_last_sync_error = CloudSyncError::kNone;
     return true;
@@ -1316,13 +1203,13 @@ bool PushAfterSync() {
   if (dek.empty())
     return false;
 
-  const std::wstring installation_id = InstallationId();
+  const std::wstring installation_id = InstallationId(user_dir_override);
   const std::string installation = wtou8(installation_id);
   if (!IsPlainComponent(installation))
     return false;
 
   std::error_code ec;
-  const fs::path dir = SyncDirectory() / installation_id;
+  const fs::path dir = SyncDirectory(user_dir_override) / installation_id;
   const bool exists = fs::exists(dir, ec);
   if (ec)
     return false;
@@ -1380,6 +1267,10 @@ bool PushAfterSync() {
   }
   g_last_sync_error = CloudSyncError::kNone;
   return true;
+}
+
+void SetCloudSyncActivityObserverForTest(CloudSyncActivityObserver observer) {
+  g_cloud_activity_observer.store(observer, std::memory_order_release);
 }
 
 }  // namespace hare

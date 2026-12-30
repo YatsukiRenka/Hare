@@ -8,6 +8,7 @@
 #include <WeaselIPC.h>
 #include <WeaselUI.h>
 #include <RimeWithWeasel.h>
+#include <HareUserDirectory.h>
 #include <WeaselUtility.h>
 #include <winsparkle.h>
 #include <functional>
@@ -64,8 +65,15 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
   ATLASSERT(SUCCEEDED(hRes));
 
   if (!wcscmp(L"/userdir", lpstrCmdLine)) {
-    CreateDirectory(WeaselUserDataPath().c_str(), NULL);
-    WeaselServerApp::explore(WeaselUserDataPath());
+    const hare::UserDirectoryResolution resolved =
+        hare::ResolveHareUserDirectory();
+    const hare::DirectoryStatus dir_status =
+        hare::EnsureHareUserDirectory(resolved);
+    if (!dir_status.ok) {
+      LOG(ERROR) << "Failed to prepare Hare user directory for /userdir.";
+      return 1;
+    }
+    WeaselServerApp::explore(resolved.path);
     return 0;
   }
   if (!wcscmp(L"/weaseldir", lpstrCmdLine)) {
@@ -112,7 +120,14 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     WeaselServerApp::check_update();
   }
 
-  CreateDirectory(WeaselUserDataPath().c_str(), NULL);
+  const hare::UserDirectoryResolution user_dir =
+      hare::ResolveHareUserDirectory();
+  if (!hare::EnsureHareUserDirectory(user_dir).ok) {
+    LOG(ERROR) << "Failed to prepare Hare user directory at server startup.";
+    _Module.Term();
+    ::CoUninitialize();
+    return 1;
+  }
 
   int nRet = 0;
   try {

@@ -1,6 +1,6 @@
 # 紫毫 / Hare
 
-[rime/weasel](https://github.com/rime/weasel) 的分支，在小狼毫基础上加**图片皮肤**与**云同步**。Windows 桌面端，自用为主、顺手开源。
+[rime/weasel](https://github.com/rime/weasel) 的分支，在小狼毫基础上加**图片皮肤**、**端到端加密云同步**、**符号候选**与**现代 WebView2 配置与插件面板**。Windows 桌面端，自用为主、顺手开源。
 
 被要求「继续开发」时，按此顺序读，然后接着 `docs/ROADMAP.md` 里下一个未完成的阶段做：
 
@@ -9,6 +9,7 @@
 3. `docs/DESIGN.md` — 需求与设计决策，以及每个决策背后的取舍
 4. `docs/REVIEW-NOTES.md` — **动云同步代码前必读**，记着哪些「缺陷」经实测判定为不成立，以及反复出现的缺陷模式
 5. `docs/BUILD.md` — 工具链与环境陷阱
+6. `docs/HARE-SETTINGS.md` — 方案扩展设置描述（`hare-settings.yaml` v1）格式与约束
 
 ## 铁律
 
@@ -26,15 +27,18 @@
 cmd /c tools\build-hare.bat
 cmd /c tools\test-cloud-sync.bat
 cmd /c tools\test-skins.bat
+cmd /c tools\test-settings-import.bat
+cmd /c tools\test-symbols.bat
+cmd /c tools\test-stage9.bat
 ```
 
-**不要直接调用 `build.bat`。** 它需要包装脚本准备的环境，尤其是清除 `NoDefaultCurrentDirectoryInExePath`——这个变量会让 cmd 拒绝从当前目录解析批处理，导致 `call env.bat` 失败，报错信息极具误导性。`test-cloud-sync.bat` 与 `test-skins.bat` 不调用上游构建脚本，也不删除构建日志。首次构建的准备步骤见 `docs/BUILD.md`。
+**不要直接调用 `build.bat`。** 它需要包装脚本准备的环境，尤其是清除 `NoDefaultCurrentDirectoryInExePath`——这个变量会让 cmd 拒绝从当前目录解析批处理，导致 `call env.bat` 失败，报错信息极具误导性。`test-cloud-sync.bat`、`test-skins.bat`、`test-settings-import.bat`、`test-symbols.bat` 与 `test-stage9.bat` 均不调用上游构建脚本，也不删除构建日志。首次构建的准备步骤见 `docs/BUILD.md`。
 
 ## 与官方小狼毫的关系
 
 两者设计为可并存：TSF GUID、注册表路径、可执行文件名、安装目录全部独立。
 
-但**用户目录与配置文件名刻意保持一致**（`weasel.yaml`、`weasel.custom.yaml`、`%APPDATA%\Rime` 语义），这样万象拼音等现成配置可以直接使用。改这部分等于把自己踢出 Rime 的配置生态。
+但**配置文件名刻意保持一致**（`weasel.yaml`、`weasel.custom.yaml`、`default.custom.yaml`），这样万象拼音等现成配置可以直接使用；默认用户目录独立为 `%APPDATA%\Hare`（已有 `HKCU\Software\Rime\Hare\RimeUserDir` 覆盖时原样保留），避免与官方小狼毫共用目录导致 LevelDB 锁冲突与跨版本全量重建。
 
 ## 许可
 

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "SwitcherSettingsDialog.h"
 #include "Configurator.h"
+#include <HareUserDirectory.h>
 #include <algorithm>
 #include <set>
 #include <rime_levers_api.h>
@@ -112,6 +113,24 @@ LRESULT SwitcherSettingsDialog::OnClose(UINT, WPARAM, LPARAM, BOOL&) {
 }
 
 LRESULT SwitcherSettingsDialog::OnGetSchemata(WORD, WORD, HWND hWndCtl, BOOL&) {
+  const hare::UserDirectoryResolution user_dir =
+      hare::ResolveHareUserDirectory();
+  if (!user_dir.ok()) {
+    LOG(ERROR) << "Refusing to launch rime-install.bat: failed to resolve Hare "
+                  "user directory (error="
+               << static_cast<int>(user_dir.error) << ").";
+    MessageBeep(MB_ICONERROR);
+    return 0;
+  }
+  const std::wstring& user_dir_str = user_dir.path.native();
+  if (user_dir_str.find(L'!') != std::wstring::npos ||
+      user_dir_str.find(L'"') != std::wstring::npos) {
+    LOG(ERROR) << "Refusing to launch rime-install.bat: Hare user directory "
+                  "contains characters incompatible with Plum batch scripts.";
+    MessageBeep(MB_ICONERROR);
+    return 0;
+  }
+
   HKEY hKey;
   std::wstring hPath;
   if (is_wow64())
@@ -152,8 +171,8 @@ LRESULT SwitcherSettingsDialog::OnGetSchemata(WORD, WORD, HWND hWndCtl, BOOL&) {
       api_->load_settings(reinterpret_cast<RimeCustomSettings*>(settings_));
       Populate();
     }
+    RegCloseKey(hKey);
   }
-  RegCloseKey(hKey);
   return 0;
 }
 

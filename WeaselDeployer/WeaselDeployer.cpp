@@ -1,18 +1,22 @@
 // WeaselDeployer.cpp : Defines the entry point for the application.
 //
 #include "stdafx.h"
+#include <HareUserDirectory.h>
 #include <WeaselUtility.h>
 #include <fstream>
 #include <vector>
 #include "WeaselDeployer.h"
 #include "Configurator.h"
 #include "CloudSync.h"
+#include "SettingsHandoff.h"
 #include "SettingsPanel.h"
 #include <ShellScalingApi.h>
 
 CAppModule _Module;
 
-static int Run(int argc, wchar_t* argv[]);
+static int Run(int argc,
+               wchar_t* argv[],
+               hare::SettingsExitAction* out_exit_action);
 
 static bool IsOption(const std::wstring& value, const wchar_t* option) {
   return _wcsicmp(value.c_str(), option) == 0;
@@ -43,7 +47,7 @@ static int ShowHelp() {
                L"/dict export <dict> <file>\t- Export a user dictionary\n"
                L"/dict import <dict> <file>\t- Import a user dictionary\n"
                L"/sync\t\t- Sync user data\n"
-               L"/settings\t\t- Cloud sync settings\n"
+               L"/settings\t\t- Hare settings\n"
                L"/install\t\t- Install Hare (Initial deployment)",
                L"Hare Deployer", MB_ICONINFORMATION | MB_OK);
   }
@@ -97,28 +101,57 @@ int wmain(int argc, wchar_t* argv[]) {
   hRes = _Module.Init(NULL, hInstance);
   ATLASSERT(SUCCEEDED(hRes));
 
-  CreateDirectory(WeaselUserDataPath().c_str(), NULL);
-
   int ret = 0;
+  hare::SettingsExitAction exit_action = hare::SettingsExitAction::kNone;
+  bool owns_mutex = false;
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"HareDeployerExclusiveMutex");
   if (!hMutex) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
     ret = 1;
   } else {
-    ret = Run(argc, argv);
+    owns_mutex = true;
+    ret = Run(argc, argv, &exit_action);
   }
 
   if (hMutex) {
+    if (owns_mutex) {
+      ReleaseMutex(hMutex);
+    }
     CloseHandle(hMutex);
+    hMutex = nullptr;
   }
+
+  // Post-shutdown handoff executes strictly after releasing
+  // HareDeployerExclusiveMutex so the child `/dict` instance can acquire it.
+  if (ret == 0 &&
+      exit_action == hare::SettingsExitAction::kOpenDictionaryManager) {
+    const hare::SettingsHandoffResult handoff =
+        hare::ExecuteSettingsExitHandoff(exit_action);
+    if (!handoff.ok) {
+      const LANGID ui_lang = get_language_id();
+      const wchar_t* msg =
+          (ui_lang == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
+              ? L"\u65E0\u6CD5\u542F\u52A8\u7528\u6237\u8BCD\u5178\u7BA1\u7406\uFF08HareDeployer.exe /dict\uFF09\u3002"
+          : (ui_lang == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
+              ? L"\u7121\u6CD5\u555F\u52D5\u7528\u6236\u8A5E\u5178\u7BA1\u7406\uFF08HareDeployer.exe /dict\uFF09\u3002"
+              : L"Failed to launch User Dictionary Manager (HareDeployer.exe /dict).";
+      MessageBoxW(NULL, msg, L"Hare Deployer", MB_ICONERROR | MB_OK);
+      ret = 1;
+    }
+  }
+
   _Module.Term();
   ::CoUninitialize();
 
   return ret;
 }
 
-static int Run(int argc, wchar_t* argv[]) {
+static int Run(int argc,
+               wchar_t* argv[],
+               hare::SettingsExitAction* out_exit_action) {
+  if (out_exit_action)
+    *out_exit_action = hare::SettingsExitAction::kNone;
   std::vector<std::wstring> args;
   for (int i = 1; i < argc; ++i) {
     args.emplace_back(argv[i]);
@@ -129,24 +162,28 @@ static int Run(int argc, wchar_t* argv[]) {
     return ShowHelp();
   }
 
+  // Cloud sync is configured here, master password included. Taking the
+  // password through a window rather than a command line argument is the point:
+  // a command line is readable by every other process on the machine.
+  // Dispatch before creating the user directory or initializing librime so the
+  // default Cloud Sync view starts immediately and Rime stays owned by the
+  // settings worker.
+  if (args.size() == 1 && IsOption(args.front(), L"/settings")) {
+    return hare::ShowSettingsPanel(out_exit_action);
+  }
+
+  const hare::UserDirectoryResolution user_dir =
+      hare::ResolveHareUserDirectory();
+  if (!hare::EnsureHareUserDirectory(user_dir).ok) {
+    LOG(ERROR) << "Failed to prepare Hare user directory.";
+    return 1;
+  }
+
   Configurator configurator;
   configurator.Initialize();
 
   if (args.empty()) {
     return configurator.Run(false);
-  }
-
-  // Cloud sync is configured here, master password included. Taking the
-  // password through a window rather than a command line argument is the point:
-  // a command line is readable by every other process on the machine.
-  if (IsOption(args.front(), L"/settings") && args.size() == 1) {
-    return hare::ShowSettingsPanel(
-        [&configurator] { return configurator.SyncUserData(); },
-        [&configurator](const std::string& target_skin_id,
-                        const weasel::FileHashSnapshot& expected_custom_yaml) {
-          return configurator.DeploySkinConfiguration(target_skin_id,
-                                                      expected_custom_yaml);
-        });
   }
 
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {

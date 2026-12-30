@@ -1,0 +1,179 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Yatsuki Renka -->
+<div id="general-root" class="cfg-view">
+  <header class="gn-header">
+    <div class="gn-header-text">
+      <h1>通用设置</h1>
+      <p class="lede">全文检索所有内置设置、方案开关、Lua 插件与扩展描述符，或直接编辑受保护的自定义 YAML。</p>
+    </div>
+    <div class="cfg-subnav" role="tablist" aria-label="通用设置工作区">
+      <button id="gn-subtab-search" type="button" role="tab"
+              aria-selected="true" aria-controls="general-subpanel-search"
+              data-subtab="search" tabindex="0">常用与搜索</button>
+      <button id="gn-subtab-text" type="button" role="tab"
+              aria-selected="false" aria-controls="general-subpanel-text"
+              data-subtab="text" tabindex="-1">高级文本</button>
+    </div>
+  </header>
+
+  <div id="gn-conflict-banner" class="cfg-conflict-banner" hidden>
+    <div id="gn-conflict-title" class="cfg-banner-title"></div>
+    <p id="gn-conflict-desc" class="cfg-banner-desc"></p>
+    <div class="cfg-banner-actions">
+      <button type="button" id="gn-conflict-goto" class="primary gn-btn-sm">前往占用标签查看</button>
+      <button type="button" id="gn-conflict-refresh" class="gn-btn-sm">刷新状态</button>
+    </div>
+  </div>
+
+  <div id="gn-alert" class="cfg-banner" role="alert" hidden>
+    <div id="gn-alert-title" class="cfg-banner-title"></div>
+    <p id="gn-alert-desc" class="cfg-banner-desc"></p>
+    <div id="gn-alert-path" class="cfg-path-box gn-mt-8" hidden></div>
+    <div class="cfg-banner-actions">
+      <button type="button" id="gn-alert-reload" class="gn-btn-sm" hidden>重新载入磁盘状态</button>
+      <button type="button" id="gn-alert-dismiss" class="gn-btn-sm">知道了</button>
+    </div>
+  </div>
+
+  <!-- Sub-tab 1: 常用与搜索 -->
+  <div id="general-subpanel-search" role="tabpanel" aria-labelledby="gn-subtab-search">
+    <section class="gn-card gn-search-card" aria-label="设置检索与分组">
+      <div class="gn-search-row">
+        <input type="text" id="gn-search-input"
+               placeholder="搜索设置、开关、字号、候选、皮肤、符号或 Lua 模块… (Ctrl+F)"
+               aria-label="全局搜索设置">
+        <button type="button" id="gn-search-clear" class="gn-btn-sm" hidden>清空</button>
+      </div>
+      <div class="gn-filter-meta">
+        <span id="gn-schema-pill" class="cfg-badge">当前方案：—</span>
+        <div id="gn-group-chips" class="gn-chips" role="group" aria-label="分组筛选">
+          <button type="button" class="gn-chip" data-group="all" aria-pressed="true">全部</button>
+          <button type="button" class="gn-chip" data-group="状态与提示" aria-pressed="false">状态与提示</button>
+          <button type="button" class="gn-chip" data-group="行为与热键" aria-pressed="false">行为与热键</button>
+          <button type="button" class="gn-chip" data-group="渲染与交互" aria-pressed="false">渲染与交互</button>
+          <button type="button" class="gn-chip" data-group="方案扩展" aria-pressed="false">方案扩展</button>
+          <button type="button" class="gn-chip" data-group="外观与皮肤" aria-pressed="false">外观与皮肤</button>
+          <button type="button" class="gn-chip" data-group="方案与插件" aria-pressed="false">方案与插件</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="gn-contrib-warn" class="cfg-banner is-warn" hidden>
+      <div class="cfg-banner-title">已忽略无效的方案扩展描述符（hare-settings.yaml）</div>
+      <p id="gn-contrib-diag" class="cfg-banner-desc"></p>
+    </div>
+
+    <section class="gn-card" aria-label="设置结果列表">
+      <div id="gn-results-list" class="cfg-row-list"></div>
+      <div id="gn-results-empty" class="cfg-empty" hidden>
+        <p id="gn-empty-text">未找到匹配的设置项。</p>
+        <div class="gn-empty-actions">
+          <button type="button" id="gn-empty-clear" class="gn-btn-sm">清空搜索</button>
+          <button type="button" id="gn-empty-open-text" class="gn-btn-sm">前往高级文本</button>
+        </div>
+      </div>
+      <div id="gn-pager" class="cfg-pager" hidden>
+        <span id="gn-pager-info" class="cfg-tabular"></span>
+        <div class="cfg-pager-btns">
+          <button type="button" id="gn-prev-page" class="gn-btn-sm">上一页</button>
+          <button type="button" id="gn-next-page" class="gn-btn-sm">下一页</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Sub-tab 2: 高级文本 -->
+  <div id="general-subpanel-text" role="tabpanel" aria-labelledby="gn-subtab-text" hidden>
+    <div id="text-toolbar" class="gn-text-toolbar">
+      <label class="gn-target-picker">
+        <span>目标文件</span>
+        <select id="gn-text-target" aria-label="选择要编辑的自定义 YAML 文件">
+          <option value="weasel">weasel.custom.yaml（紫毫外观与行为）</option>
+          <option value="default">default.custom.yaml（全局 Rime 配置）</option>
+          <option value="schema" id="gn-text-target-schema">当前方案 .custom.yaml</option>
+        </select>
+      </label>
+      <div class="gn-doc-meta">
+        <span id="gn-text-meta-enc" class="cfg-badge cfg-tabular">UTF-8 · CRLF</span>
+        <span id="gn-text-meta-size" class="cfg-badge cfg-tabular">0 B · 0 行</span>
+        <span id="gn-text-dirty-badge" class="cfg-badge is-warn" hidden>未保存</span>
+      </div>
+    </div>
+
+    <div id="gn-text-notice" class="gn-info-strip">
+      每次保存并部署前会自动在 <code>.hare-settings</code> 生成完整备份；若部署失败将自动回滚并保留当前编辑内容供修正。
+    </div>
+
+    <div id="gn-text-managed-warn" class="cfg-banner is-warn" hidden>
+      <div class="cfg-banner-title">文件包含紫毫受托管区域（hare_symbols / hare_stage9）</div>
+      <p class="cfg-banner-desc">手动改写托管元数据可能影响插件或符号开关的自动管理；部署后将重新校验所有权。</p>
+    </div>
+
+    <div id="gn-text-mixed-eol-warn" class="cfg-banner is-warn" hidden>
+      <div class="cfg-banner-title">检测到混合换行符（CRLF 与 LF）</div>
+      <p class="cfg-banner-desc">修改并保存混合换行文件前，需明确确认将全文换行符统一规范为 CRLF；未勾选确认时将拒绝写入，不会静默改写原文件换行。</p>
+      <label class="inline gn-mt-8">
+        <input type="checkbox" id="gn-text-normalize-eol">
+        <span>确认保存时将全文混合换行统一规范为 CRLF</span>
+      </label>
+    </div>
+
+    <div id="gn-text-dirty-guard" class="cfg-banner is-warn" hidden>
+      <div id="gn-text-dirty-guard-title" class="cfg-banner-title">当前高级文本存在未保存的修改</div>
+      <p id="gn-text-dirty-guard-desc" class="cfg-banner-desc">切换目标文件或重新载入将丢失当前编辑内容。请先保存并部署，或明确放弃修改。</p>
+      <div class="cfg-banner-actions">
+        <button type="button" id="gn-dirty-guard-save" class="primary gn-btn-sm">保存并部署</button>
+        <button type="button" id="gn-dirty-guard-discard" class="gn-btn-sm">放弃修改并继续</button>
+        <button type="button" id="gn-dirty-guard-cancel" class="gn-btn-sm">取消</button>
+      </div>
+    </div>
+
+    <div id="gn-text-oversized-banner" class="cfg-banner is-error" hidden>
+      <div class="cfg-banner-title">文件大小超过 256 KiB 安全上限，已切换为只读视图</div>
+      <p class="cfg-banner-desc">为保证安全与内存边界，本编辑器不会修改超限文件；磁盘原文件保持不变。</p>
+    </div>
+
+    <div id="text-editor-wrap" class="gn-editor-wrap">
+      <div id="gn-editor-gutter" class="gn-editor-gutter cfg-tabular" aria-hidden="true"></div>
+      <div class="gn-editor-stage">
+        <pre id="gn-editor-highlight" class="gn-editor-highlight" aria-hidden="true"></pre>
+        <textarea id="gn-editor-textarea" class="gn-editor-textarea"
+                  spellcheck="false" autocomplete="off" autocorrect="off"
+                  autocapitalize="off" wrap="off"
+                  aria-label="自定义 YAML 源代码编辑器"></textarea>
+      </div>
+    </div>
+
+    <div id="text-validation-bar" class="cfg-banner is-error gn-mt-12" role="alert" hidden>
+      <div class="gn-val-row">
+        <div>
+          <div id="gn-val-title" class="cfg-banner-title"></div>
+          <p id="gn-val-desc" class="cfg-banner-desc"></p>
+        </div>
+        <button type="button" id="gn-val-jump" class="gn-btn-sm" hidden>定位错误行</button>
+      </div>
+    </div>
+
+    <div id="gn-empty-confirm-box" class="cfg-banner is-warn gn-mt-12" hidden>
+      <div class="cfg-banner-title">确认清空现有自定义配置？</div>
+      <p class="cfg-banner-desc">当前文件原有非空配置将被清空为空文件，原文件会先完整备份到 <code>.hare-settings</code>。</p>
+      <div class="cfg-banner-actions">
+        <button type="button" id="gn-empty-confirm-ok" class="primary gn-btn-sm">确认清空并部署</button>
+        <button type="button" id="gn-empty-confirm-cancel" class="gn-btn-sm">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer id="general-footer" class="cfg-footer" hidden>
+  <span id="gn-status" class="gn-status" role="status" aria-live="polite"></span>
+  <div id="gn-footer-search-actions" class="gn-footer-btns">
+    <button type="button" id="gn-discard-btn" disabled>撤销修改</button>
+    <button type="button" id="gn-apply-btn" class="primary" disabled>保存并部署</button>
+  </div>
+  <div id="gn-footer-text-actions" class="gn-footer-btns" hidden>
+    <button type="button" id="gn-text-reload-btn">重新载入</button>
+    <button type="button" id="gn-text-validate-btn">校验语法</button>
+    <button type="button" id="gn-text-apply-btn" class="primary">保存并部署</button>
+  </div>
+</footer>

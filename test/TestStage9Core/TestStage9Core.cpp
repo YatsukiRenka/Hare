@@ -2794,10 +2794,12 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
     CHECK(r_ok.ok && launched && launched_arg == L"/dict");
   }
 
-  // 7E. Unified Stage 9 primary settings menu parity across WeaselServer.rc
-  // and WeaselTSF.rc (UTF-16LE BOM, CRLF, unified labels, no duplicate cloud entry).
+  // 7E. Unified 10-entry primary settings menu parity across WeaselServer.rc
+  // and WeaselTSF.rc (UTF-16LE BOM, CRLF, unified labels, explicit LANGIDs,
+  // zero removed items, and resource-only dynamic TSF menu loading).
   {
-    auto verify_rc_menu = [](const fs::path& rc_path) -> bool {
+    auto verify_rc_menu = [](const fs::path& rc_path,
+                             bool is_tsf_rc) -> bool {
       const std::string raw = ReadTextFile(rc_path);
       CHECK_MSG(raw.size() >= 4u && (raw.size() % 2u) == 0u,
                 "invalid rc file size: " + rc_path.string());
@@ -2818,9 +2820,38 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
         }
       }
 
-      CHECK_MSG(text.find(L"ID_WEASELTRAY_CLOUD_SETTINGS") == std::wstring::npos,
-                "duplicate ID_WEASELTRAY_CLOUD_SETTINGS found in " +
-                    rc_path.string());
+      const wchar_t* kRemovedIds[] = {
+          L"ID_WEASELTRAY_DICT_MANAGEMENT",
+          L"ID_WEASELTRAY_SYNC",
+          L"ID_WEASELTRAY_USERCONFIG",
+          L"ID_WEASELTRAY_INSTALLDIR",
+          L"ID_WEASELTRAY_LOGDIR",
+          L"ID_WEASELTRAY_CLOUD_SETTINGS",
+      };
+      for (const wchar_t* removed : kRemovedIds) {
+        CHECK_MSG(text.find(removed) == std::wstring::npos,
+                  "removed menu ID found in " + rc_path.string());
+      }
+
+      if (is_tsf_rc) {
+        CHECK_MSG(text.find(L"LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US\r\n"
+                            L"IDR_MENU_POPUP MENU") != std::wstring::npos,
+                  "missing explicit EN-US LANGUAGE before IDR_MENU_POPUP");
+        CHECK_MSG(
+            text.find(L"LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL\r\n"
+                      L"IDR_MENU_POPUP_HANT MENU") != std::wstring::npos,
+            "missing explicit zh-TW LANGUAGE before IDR_MENU_POPUP_HANT");
+        CHECK_MSG(
+            text.find(L"LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED\r\n"
+                      L"IDR_MENU_POPUP_HANS MENU") != std::wstring::npos,
+            "missing explicit zh-CN LANGUAGE before IDR_MENU_POPUP_HANS");
+      } else {
+        CHECK_MSG(text.find(L"BLOCK \"040904b0\"") != std::wstring::npos,
+                  "WeaselServer.rc missing EN-US BLOCK \"040904b0\"");
+        CHECK_MSG(text.find(L"VALUE \"Translation\", 0x409, 1200") !=
+                      std::wstring::npos,
+                  "WeaselServer.rc missing EN-US Translation 0x409");
+      }
 
       std::vector<std::wstring> lines;
       size_t start = 0;
@@ -2838,7 +2869,17 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
           {L"\"Hare Settings (&S)\"", L"ID_WEASELTRAY_SETTINGS"},
           {L"\"紫毫設定 (&S)\"", L"ID_WEASELTRAY_SETTINGS"},
           {L"\"紫毫设置 (&S)\"", L"ID_WEASELTRAY_SETTINGS"},
-          {L"\"程序文件夹 (&P)\"", L"ID_WEASELTRAY_INSTALLDIR"},
+          {L"\"Help (&H)\"", L"ID_WEASELTRAY_WIKI"},
+          {L"\"幫助文檔 (&H)\"", L"ID_WEASELTRAY_WIKI"},
+          {L"\"帮助文档 (&H)\"", L"ID_WEASELTRAY_WIKI"},
+          {L"\"Forum (&J)\"", L"ID_WEASELTRAY_FORUM"},
+          {L"\"參加討論 (&J)\"", L"ID_WEASELTRAY_FORUM"},
+          {L"\"参加讨论 (&J)\"", L"ID_WEASELTRAY_FORUM"},
+          {L"\"Check for updates (&U)\"", L"ID_WEASELTRAY_CHECKUPDATE"},
+          {L"\"檢查新版本 (&U)\"", L"ID_WEASELTRAY_CHECKUPDATE"},
+          {L"\"检查新版本 (&U)\"", L"ID_WEASELTRAY_CHECKUPDATE"},
+          {L"\"Deploy (&R)\"", L"ID_WEASELTRAY_DEPLOY"},
+          {L"\"重新部署 (&R)\"", L"ID_WEASELTRAY_DEPLOY"},
           {L"\"Restart (&E)\"", L"ID_WEASELTRAY_RERUN_SERVICE"},
           {L"\"重啓算法服務 (&E)\"", L"ID_WEASELTRAY_RERUN_SERVICE"},
           {L"\"重启算法服务 (&E)\"", L"ID_WEASELTRAY_RERUN_SERVICE"},
@@ -2878,8 +2919,8 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
               ++item_count;
             }
           }
-          CHECK_MSG(item_count == 16,
-                    "expected 16 menu entries in " + rc_path.string() +
+          CHECK_MSG(item_count == 10,
+                    "expected 10 menu entries in " + rc_path.string() +
                         ", got " + std::to_string(item_count));
         }
       }
@@ -2888,13 +2929,22 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
       return true;
     };
 
-    CHECK(verify_rc_menu(repo_root / L"WeaselServer" / L"WeaselServer.rc"));
-    CHECK(verify_rc_menu(repo_root / L"WeaselTSF" / L"WeaselTSF.rc"));
+    CHECK(verify_rc_menu(repo_root / L"WeaselServer" / L"WeaselServer.rc",
+                         false));
+    CHECK(verify_rc_menu(repo_root / L"WeaselTSF" / L"WeaselTSF.rc", true));
 
     const std::string lang_bar =
         ReadTextFile(repo_root / L"WeaselTSF" / L"LanguageBar.cpp");
     CHECK_MSG(lang_bar.find("LoadLocalizedPopupMenu()") != std::string::npos,
               "WeaselTSF/LanguageBar.cpp missing LoadLocalizedPopupMenu()");
+    CHECK_MSG(lang_bar.find("LoadLibraryExW") != std::string::npos,
+              "LanguageBar.cpp must load HareServer.exe via LoadLibraryExW");
+    CHECK_MSG(lang_bar.find("FreeLibrary") != std::string::npos,
+              "LanguageBar.cpp must call FreeLibrary immediately");
+    CHECK_MSG(lang_bar.find("KEY_WOW64_32KEY") != std::string::npos,
+              "LanguageBar.cpp must resolve WeaselRoot via KEY_WOW64_32KEY");
+    CHECK_MSG(lang_bar.find("RegGetValueW") != std::string::npos,
+              "LanguageBar.cpp must read WeaselRoot via RegGetValueW");
     const size_t init_menu_pos =
         lang_bar.find("CLangBarItemButton::InitMenu(");
     CHECK(init_menu_pos != std::string::npos);
@@ -7494,6 +7544,928 @@ bool RunWorkspaceDeploymentExitCodesCase(const fs::path& repo_root,
   return true;
 }
 
+// ============================================================================
+// Case 14 (Wave UAT-2): Per-schema menu/page_size overrides & open_dir allowlist
+// ============================================================================
+bool RunUat2PageSizeAndOpenDirCase(const fs::path& repo_root,
+                                   const std::string& run_id) {
+  std::cout << "[CASE] uat2_page_size_and_open_dir (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "uat2_page_size_and_open_dir"))
+    return false;
+
+  WriteTextFile(
+      env.shared_dir / L"default.yaml",
+      "config_version: \"1.0\"\n"
+      "schema_list:\n"
+      "  - schema: wanxiang\n"
+      "  - schema: hardcoded_sch\n"
+      "switcher:\n"
+      "  hotkeys:\n"
+      "    - Control+grave\n"
+      "menu:\n"
+      "  page_size: 5\n");
+
+  WriteTextFile(
+      env.shared_dir / L"weasel.yaml",
+      "config_version: \"1.0\"\n"
+      "style:\n"
+      "  color_scheme: aqua\n");
+
+  // Schema inheriting default menu (like Wanxiang)
+  WriteTextFile(
+      env.shared_dir / L"wanxiang.schema.yaml",
+      "schema:\n"
+      "  schema_id: wanxiang\n"
+      "  name: 万象拼音\n"
+      "  version: \"1.0\"\n"
+      "menu:\n"
+      "  __include: default:/menu\n"
+      "engine:\n"
+      "  processors:\n"
+      "    - speller\n"
+      "  segmentors:\n"
+      "    - abc_segmentor\n"
+      "  translators:\n"
+      "    - echo_translator\n");
+
+  // Schema hardcoding its own menu/page_size: 8
+  WriteTextFile(
+      env.shared_dir / L"hardcoded_sch.schema.yaml",
+      "schema:\n"
+      "  schema_id: hardcoded_sch\n"
+      "  name: 固定候选方案\n"
+      "  version: \"1.0\"\n"
+      "menu:\n"
+      "  page_size: 8\n"
+      "engine:\n"
+      "  processors:\n"
+      "    - speller\n"
+      "  segmentors:\n"
+      "    - abc_segmentor\n"
+      "  translators:\n"
+      "    - echo_translator\n");
+
+  const std::string initial_default_custom =
+      "patch:\n"
+      "  \"menu/page_size\": 6\n";
+  const std::string initial_wanxiang_custom =
+      "# keep-wanxiang-comment\n"
+      "patch:\n"
+      "  \"menu/page_size\": 6  # equal-to-global initially\n"
+      "  \"switches/@0/reset\": 0\n";
+  WriteTextFile(env.user_dir / L"default.custom.yaml", initial_default_custom);
+  WriteTextFile(env.user_dir / L"wanxiang.custom.yaml",
+                initial_wanxiang_custom);
+
+  RimeTraits traits = env.MakeTraits();
+  rime.api->setup(&traits);
+  rime.api->deployer_initialize(&traits);
+  rime.api->initialize(&traits);
+  CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+  CHECK(rime.api->deploy_config_file("weasel.yaml", "config_version"));
+  CHECK(rime.api->run_task("workspace_update"));
+
+  RimeModule* levers_mod = rime.api->find_module("levers");
+  CHECK(levers_mod && levers_mod->get_api);
+  auto* levers = reinterpret_cast<RimeLeversApi*>(levers_mod->get_api());
+  CHECK(levers != nullptr);
+
+  auto find_override = [](const hare::SwitcherSnapshot& snap,
+                          const std::string& sid)
+      -> const hare::SchemaPageSizeOverride* {
+    for (const auto& ov : snap.page_size_overrides) {
+      if (ov.schema_id == sid)
+        return &ov;
+    }
+    return nullptr;
+  };
+
+  auto read_compiled_page_size = [&](const std::string& sid) -> int {
+    RimeConfig cfg = {nullptr};
+    if (!rime.api->schema_open(sid.c_str(), &cfg))
+      return -1;
+    int ps = -1;
+    rime.api->config_get_int(&cfg, "menu/page_size", &ps);
+    rime.api->config_close(&cfg);
+    return ps;
+  };
+
+  hare::SettingsDeploymentHooks hooks;
+  hooks.maintenance = MakeOfflineMaintenanceHooks(run_id, "uat2_ps");
+
+  // 1. Equal-valued explicit override MUST still be detected (6 == 6).
+  {
+    const auto snap = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                 env.shared_dir);
+    CHECK_MSG(snap.ok, snap.diagnostic);
+    CHECK(snap.global_page_size == 6);
+    const auto* wx = find_override(snap, "wanxiang");
+    CHECK_MSG(wx != nullptr, "Equal-valued explicit override must be reported");
+    CHECK(wx->effective_page_size == 6 && wx->direct_custom_patch &&
+          !wx->source_defined);
+    const auto* hc = find_override(snap, "hardcoded_sch");
+    CHECK_MSG(hc != nullptr, "Source-defined override must be reported");
+    CHECK(hc->effective_page_size == 8 && !hc->direct_custom_patch &&
+          hc->source_defined);
+  }
+
+  // 2. Different-valued override (global 5 vs wanxiang 6): ordinary save
+  // WITHOUT opt-in leaves wanxiang.custom.yaml byte-for-byte untouched!
+  {
+    const std::string wx_before =
+        ReadTextFile(env.user_dir / L"wanxiang.custom.yaml");
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.changes.update_page_size = true;
+    req.changes.page_size = 5;
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.Succeeded(), res.diagnostic);
+    CHECK(res.synced_page_size_schemas.empty());
+    CHECK(res.refreshed_snapshot.global_page_size == 5);
+    const std::string wx_after =
+        ReadTextFile(env.user_dir / L"wanxiang.custom.yaml");
+    CHECK_MSG(wx_after == wx_before,
+              "Ordinary global save must not touch wanxiang.custom.yaml");
+    const auto* wx = find_override(res.refreshed_snapshot, "wanxiang");
+    CHECK(wx && wx->effective_page_size == 6 && wx->direct_custom_patch &&
+          !wx->source_defined);
+    CHECK(read_compiled_page_size("wanxiang") == 6);
+  }
+
+  // 5b. Negative validation: reject traversal / unknown IDs with zero writes.
+  {
+    const std::string wx_before =
+        ReadTextFile(env.user_dir / L"wanxiang.custom.yaml");
+    for (const std::string& bad_id :
+         {"../default", "unknown_schema", "wanxiang/evil"}) {
+      const auto cur = hare::ReadSwitcherSettings(rime.api, levers,
+                                                  env.user_dir, env.shared_dir);
+      hare::SwitcherApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_default_snapshot = cur.default_custom_snapshot;
+      req.expected_default_sha256 = cur.default_custom_sha256;
+      req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+      req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+      req.changes.sync_page_size_schemas = {bad_id};
+      const auto res =
+          hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+      CHECK(!res.Succeeded() &&
+            res.code == hare::ConfigTransactionCode::kValidationFailed);
+    }
+    CHECK(ReadTextFile(env.user_dir / L"wanxiang.custom.yaml") == wx_before);
+  }
+
+  // 3. Explicit opt-in override removal even when global is ALREADY 5!
+  {
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.Succeeded(), res.diagnostic);
+    CHECK(res.synced_page_size_schemas ==
+          (std::vector<std::string>{"wanxiang"}));
+    const std::string wx_after =
+        ReadTextFile(env.user_dir / L"wanxiang.custom.yaml");
+    CHECK(wx_after.find("# keep-wanxiang-comment") != std::string::npos);
+    CHECK(wx_after.find("\"switches/@0/reset\": 0") != std::string::npos);
+    CHECK(wx_after.find("menu/page_size") == std::string::npos);
+    CHECK(read_compiled_page_size("wanxiang") == 5);
+    CHECK(find_override(res.refreshed_snapshot, "wanxiang") == nullptr);
+  }
+
+  // 4. Source-defined schema hardcoded to 8 -> opt-in writes menu/page_size: 5.
+  {
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.sync_page_size_schemas = {"hardcoded_sch"};
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.Succeeded(), res.diagnostic);
+    CHECK(res.synced_page_size_schemas ==
+          (std::vector<std::string>{"hardcoded_sch"}));
+    CHECK(read_compiled_page_size("hardcoded_sch") == 5);
+    const auto* hc = find_override(res.refreshed_snapshot, "hardcoded_sch");
+    CHECK(hc && hc->effective_page_size == 5 && hc->direct_custom_patch &&
+          hc->source_defined);
+  }
+
+  // 5a. Rollback safety when schema deploy faults during opt-in sync.
+  {
+    const std::string wx_override_7 =
+        "# rollback-guard\n"
+        "patch:\n"
+        "  \"menu/page_size\": 7\n";
+    WriteTextFile(env.user_dir / L"wanxiang.custom.yaml", wx_override_7);
+    // Advance mtime past the current integer second so librime does not skip
+    // recompiling build/wanxiang.schema.yaml after step 3 in the same second.
+    {
+      const fs::path wx_custom = env.user_dir / L"wanxiang.custom.yaml";
+      std::error_code tec;
+      const auto ftime = fs::last_write_time(wx_custom, tec);
+      CHECK(!tec);
+      fs::last_write_time(wx_custom, ftime + std::chrono::seconds(2), tec);
+      CHECK(!tec);
+    }
+    CHECK(rime.api->deploy_schema(
+        WideToUtf8((env.shared_dir / L"wanxiang.schema.yaml").wstring())
+            .c_str()));
+    CHECK(read_compiled_page_size("wanxiang") == 7);
+
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SettingsDeploymentHooks fault_hooks = hooks;
+    fault_hooks.faults.fail_deploy = true;
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+    const auto res = hare::ExecuteSwitcherApplyTransaction(
+        req, rime.api, levers, fault_hooks);
+    CHECK(!res.Succeeded());
+    CHECK(res.code == hare::ConfigTransactionCode::kDeployFailedRolledBack);
+    CHECK(res.rolled_back);
+    CHECK(ReadTextFile(env.user_dir / L"wanxiang.custom.yaml") ==
+          wx_override_7);
+    CHECK(read_compiled_page_size("wanxiang") == 7);
+  }
+
+  // 6. maintenance.open_dir allowlist + structured schemaPageOverrides wire
+  // format + syncPageSizeSchemas dirty/apply flow via SchemasPanelController.
+  {
+    std::vector<std::wstring> sent;
+    std::vector<std::string> opened_dirs;
+    hare::SchemasPanelHostCallbacks cb;
+    cb.resolve_target_dir = [&]() {
+      hare::UserDirectoryResolution u;
+      u.path = env.user_dir;
+      return u;
+    };
+    cb.resolve_live_target_dir = cb.resolve_target_dir;
+    cb.shared_dir = env.shared_dir;
+    cb.post_message = [&](const std::wstring& m) { sent.push_back(m); };
+    cb.read_switcher = [&]() {
+      return hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                        env.shared_dir);
+    };
+    cb.apply_switcher = [&](const hare::SwitcherApplyRequest& req) {
+      return hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    };
+    cb.open_directory = [&](const std::string& dir_key,
+                            std::string* /*out_diag*/) {
+      opened_dirs.push_back(dir_key);
+      return true;
+    };
+    cb.synchronous_workers_for_test = true;
+
+    hare::SchemasPanelController ctrl(std::move(cb));
+    const std::wstring us(1, L'\x1f');
+
+    // Reject invalid dir values & extra fields with ZERO calls to open_directory.
+    const std::vector<std::wstring> bad_open_msgs = {
+        L"maintenance.open_dir" + us + L"request=1" + us + L"dir=../",
+        L"maintenance.open_dir" + us + L"request=2" + us + L"dir=C:\\Windows",
+        L"maintenance.open_dir" + us + L"request=3" + us + L"dir=temp",
+        L"maintenance.open_dir" + us + L"request=4" + us + L"dir=USER",
+        L"maintenance.open_dir" + us + L"request=5",
+        L"maintenance.open_dir" + us + L"request=6" + us + L"dir=user" + us +
+            L"extra=1",
+    };
+    for (const auto& msg : bad_open_msgs) {
+      sent.clear();
+      CHECK(ctrl.HandleMessage(msg));
+      std::wstring verb;
+      hare::SkinFields f;
+      CHECK(!sent.empty() && hare::ParseSkinMessageStrict(sent.back(), &verb, &f));
+      CHECK(verb == L"config.result" && f[L"ok"] == L"0" &&
+            f[L"code"] == L"validation_failed");
+    }
+    CHECK(opened_dirs.empty());
+
+    // Accept strictly user, install, log.
+    for (const std::wstring& valid_dir : {L"user", L"install", L"log"}) {
+      sent.clear();
+      CHECK(ctrl.HandleMessage(L"maintenance.open_dir" + us + L"request=7" +
+                               us + L"dir=" + valid_dir));
+      std::wstring verb;
+      hare::SkinFields f;
+      CHECK(!sent.empty() && hare::ParseSkinMessageStrict(sent.back(), &verb, &f));
+      CHECK(verb == L"config.result" && f[L"ok"] == L"1");
+    }
+    CHECK(opened_dirs == (std::vector<std::string>{"user", "install", "log"}));
+
+    // Verify structured tab-delimited schemaPageOverrides wire record & opt-in sync.
+    sent.clear();
+    CHECK(ctrl.HandleMessage(L"schemas.list" + us + L"request=10" + us +
+                             L"page=1" + us + L"refresh=1"));
+    bool saw_structured_ov = false;
+    for (const auto& m : sent) {
+      std::wstring verb;
+      hare::SkinFields f;
+      if (hare::ParseSkinMessageStrict(m, &verb, &f) &&
+          verb == L"schemas.state") {
+        const std::wstring ov = f[L"schemaPageOverrides"];
+        CHECK(f[L"savedPageSize"] == L"5");
+        if (ov.find(L"wanxiang\t7\t1\t0\t") != std::wstring::npos &&
+            ov.find(L"hardcoded_sch\t5\t1\t1\t") != std::wstring::npos) {
+          saw_structured_ov = true;
+        }
+      }
+    }
+    CHECK_MSG(saw_structured_ov,
+              "Expected structured tab-delimited schemaPageOverrides payload");
+
+    const std::wstring rev_w =
+        hare::ConfigurationCoordinator::AsciiToWide(ctrl.LatestRevision());
+    CHECK(ctrl.HandleMessage(L"schemas.begin" + us + L"request=11" + us +
+                             L"revision=" + rev_w));
+    const std::wstring draft_w =
+        hare::ConfigurationCoordinator::AsciiToWide(ctrl.ActiveDraftToken());
+    CHECK(!ctrl.HasDirtyDraft());
+    CHECK(ctrl.HandleMessage(L"schemas.options" + us + L"request=12" + us +
+                             L"draft=" + draft_w + us +
+                             L"syncPageSizeSchemas=wanxiang"));
+    CHECK(ctrl.HasDirtyDraft());
+    sent.clear();
+    CHECK(ctrl.HandleMessage(L"schemas.apply" + us + L"request=13" + us +
+                             L"draft=" + draft_w + us + L"revision=" + rev_w +
+                             us + L"confirm=1"));
+    CHECK(!ctrl.HasDirtyDraft());
+    CHECK(read_compiled_page_size("wanxiang") == 5);
+  }
+
+  rime.api->finalize();
+  std::cout << "[PASS] uat2_page_size_and_open_dir\n";
+  return true;
+}
+
+// ============================================================================
+// Case 15 (Audit Fixes): H1, H2, H3, and M5 multi-target safety regressions
+// ============================================================================
+bool RunUatAuditFixesCase(const fs::path& repo_root,
+                          const std::string& run_id) {
+  std::cout << "[CASE] uat_audit_fixes (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "uat_audit_fixes"))
+    return false;
+
+  WriteTextFile(
+      env.shared_dir / L"default.yaml",
+      "config_version: \"1.0\"\n"
+      "schema_list:\n"
+      "  - schema: wanxiang\n"
+      "  - schema: inherit_sch\n"
+      "switcher:\n"
+      "  hotkeys:\n"
+      "    - Control+grave\n"
+      "menu:\n"
+      "  page_size: 5\n");
+  WriteTextFile(
+      env.shared_dir / L"weasel.yaml",
+      "config_version: \"1.0\"\n"
+      "style:\n"
+      "  color_scheme: aqua\n");
+  const std::string schema_tpl =
+      "schema:\n"
+      "  schema_id: %ID%\n"
+      "  name: %NAME%\n"
+      "  version: \"1.0\"\n"
+      "menu:\n"
+      "  __include: default:/menu\n"
+      "engine:\n"
+      "  processors:\n"
+      "    - speller\n"
+      "  segmentors:\n"
+      "    - abc_segmentor\n"
+      "  translators:\n"
+      "    - echo_translator\n";
+  auto write_schema = [&](const std::string& id, const std::string& name) {
+    std::string body = schema_tpl;
+    const size_t p1 = body.find("%ID%");
+    body.replace(p1, 4, id);
+    const size_t p2 = body.find("%NAME%");
+    body.replace(p2, 6, name);
+    WriteTextFile(env.shared_dir / (std::wstring(id.begin(), id.end()) +
+                                    L".schema.yaml"),
+                  body);
+  };
+  write_schema("wanxiang", "万象拼音");
+  write_schema("inherit_sch", "继承方案");
+
+  RimeTraits traits = env.MakeTraits();
+  rime.api->setup(&traits);
+  rime.api->deployer_initialize(&traits);
+  rime.api->initialize(&traits);
+  CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+  CHECK(rime.api->deploy_config_file("weasel.yaml", "config_version"));
+  CHECK(rime.api->run_task("workspace_update"));
+
+  RimeModule* levers_mod = rime.api->find_module("levers");
+  CHECK(levers_mod && levers_mod->get_api);
+  auto* levers = reinterpret_cast<RimeLeversApi*>(levers_mod->get_api());
+  CHECK(levers != nullptr);
+
+  auto read_compiled_ps = [&](const std::string& cfg_name,
+                              bool is_schema) -> int {
+    RimeConfig cfg = {nullptr};
+    const bool ok = is_schema ? (rime.api->schema_open(cfg_name.c_str(), &cfg) != False)
+                              : (rime.api->config_open(cfg_name.c_str(), &cfg) != False);
+    if (!ok)
+      return -1;
+    int ps = -1;
+    rime.api->config_get_int(&cfg, "menu/page_size", &ps);
+    rime.api->config_close(&cfg);
+    return ps;
+  };
+  auto bump_mtime = [](const fs::path& p, int seconds = 2) {
+    std::error_code ec;
+    const auto t = fs::last_write_time(p, ec);
+    if (!ec) {
+      fs::last_write_time(p, t + std::chrono::seconds(seconds), ec);
+    }
+  };
+  auto tamper_schema_stage = [&]() {
+    for (const auto& entry : fs::directory_iterator(env.user_dir)) {
+      const std::wstring fn = entry.path().filename().wstring();
+      if (fn.rfind(L".hare-s9.wanxiang.custom.yaml.tmp.", 0) == 0) {
+        WriteTextFile(entry.path(), "patch:\n  \"menu/page_size\": 99\n");
+      }
+    }
+  };
+  auto has_recovery_target = [](const hare::SwitcherApplyResult& res,
+                                const hare::ConfigTarget& t) {
+    for (const auto& rec : res.recovery_targets) {
+      if (rec.target == t)
+        return true;
+    }
+    return false;
+  };
+
+  const fs::path def_custom = env.user_dir / L"default.custom.yaml";
+  const fs::path wx_custom = env.user_dir / L"wanxiang.custom.yaml";
+  hare::SettingsDeploymentHooks base_hooks;
+  base_hooks.maintenance = MakeOfflineMaintenanceHooks(run_id, "uat_audit");
+
+  // --- H1b + M5: Initially absent default.custom.yaml ---
+  // M5: Step 1 creates default.custom.yaml (4), Step 2 fails via staged tamper
+  // -> rollback removes default.custom.yaml AND runs workspace_update so
+  // inherit_sch reverts from 4 back to 5!
+  {
+    WriteTextFile(wx_custom, "patch:\n  \"menu/page_size\": 6\n");
+    bump_mtime(wx_custom, 2);
+    CHECK(rime.api->deploy_schema(
+        WideToUtf8((env.shared_dir / L"wanxiang.schema.yaml").wstring())
+            .c_str()));
+    CHECK(read_compiled_ps("default", false) == 5);
+    CHECK(read_compiled_ps("inherit_sch", true) == 5);
+    CHECK(read_compiled_ps("wanxiang", true) == 6);
+    CHECK(!fs::exists(def_custom));
+
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SettingsDeploymentHooks hooks = base_hooks;
+    int pre_lock_calls = 0;
+    hooks.faults.before_publish_lock = [&]() {
+      ++pre_lock_calls;
+      if (pre_lock_calls == 2) {
+        tamper_schema_stage();
+      }
+    };
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.update_page_size = true;
+    req.changes.page_size = 4;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kDeployFailedRolledBack,
+              "M5 code=" + std::string(hare::ConfigTransactionCodeString(res.code)) +
+                  " diag=" + res.diagnostic);
+    CHECK(res.rolled_back && !res.recovery_required);
+    CHECK(!fs::exists(def_custom));
+    CHECK(read_compiled_ps("default", false) == 5);
+    CHECK_MSG(read_compiled_ps("inherit_sch", true) == 5,
+              "M5 inherit_sch stuck at " +
+                  std::to_string(read_compiled_ps("inherit_sch", true)));
+    CHECK(read_compiled_ps("wanxiang", true) == 6);
+  }
+
+  // H1b: Initially absent default.custom.yaml created in Step 1, then
+  // externally modified before Step 2 fails -> absent rollback MUST NOT
+  // relocate or overwrite external content!
+  {
+    CHECK(!fs::exists(def_custom));
+    const std::string ext_absent_body = "# external-edit-absent\npatch:\n  \"menu/page_size\": 9\n";
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SettingsDeploymentHooks hooks = base_hooks;
+    int pre_lock_calls = 0;
+    hooks.faults.before_publish_lock = [&]() {
+      ++pre_lock_calls;
+      if (pre_lock_calls == 2) {
+        WriteTextFile(def_custom, ext_absent_body);
+        tamper_schema_stage();
+      }
+    };
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.update_page_size = true;
+    req.changes.page_size = 4;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kRecoveryRequired,
+              "H1b code=" + std::string(hare::ConfigTransactionCodeString(res.code)) +
+                  " diag=" + res.diagnostic);
+    CHECK(res.recovery_required);
+    CHECK(has_recovery_target(res, {hare::ConfigTargetKind::kDefault, ""}));
+    CHECK_MSG(ReadTextFile(def_custom) == ext_absent_body,
+              "H1b overwrote or relocated external default.custom.yaml!");
+  }
+
+  // Prepare existing default.custom.yaml=6 and wanxiang.custom.yaml=6 for H1a/H2/H3.
+  const std::string def_6 = "patch:\n  \"menu/page_size\": 6\n";
+  const std::string wx_6 = "patch:\n  \"menu/page_size\": 6\n";
+  WriteTextFile(def_custom, def_6);
+  WriteTextFile(wx_custom, wx_6);
+  bump_mtime(def_custom, 4);
+  bump_mtime(wx_custom, 4);
+  CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+  CHECK(rime.api->run_task("workspace_update"));
+  CHECK(read_compiled_ps("default", false) == 6);
+  CHECK(read_compiled_ps("wanxiang", true) == 6);
+
+  // --- H1a: Existing default.custom.yaml modified externally after Step 1 ---
+  // release -> Step 2 fails -> compensation MUST NOT clobber external edit!
+  {
+    const std::string ext_def_9 = "# external-edit-existing\npatch:\n  \"menu/page_size\": 9\n";
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SettingsDeploymentHooks hooks = base_hooks;
+    int after_rel_calls = 0;
+    int pre_lock_calls = 0;
+    hooks.faults.after_maintenance_release = [&]() {
+      ++after_rel_calls;
+      if (after_rel_calls == 1) {
+        WriteTextFile(def_custom, ext_def_9);
+      }
+    };
+    hooks.faults.before_publish_lock = [&]() {
+      ++pre_lock_calls;
+      if (pre_lock_calls == 2) {
+        tamper_schema_stage();
+      }
+    };
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.update_page_size = true;
+    req.changes.page_size = 4;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kRecoveryRequired,
+              "H1a code=" + std::string(hare::ConfigTransactionCodeString(res.code)) +
+                  " diag=" + res.diagnostic);
+    CHECK(res.recovery_required);
+    CHECK(has_recovery_target(res, {hare::ConfigTargetKind::kDefault, ""}));
+    CHECK_MSG(ReadTextFile(def_custom) == ext_def_9,
+              "H1a overwrote external default.custom.yaml!");
+    bool saw_orig_bak = false;
+    for (const auto& rec : res.recovery_targets) {
+      if (rec.target == hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""} &&
+          !rec.backup_path.empty() &&
+          ReadTextFile(rec.backup_path) == def_6) {
+        saw_orig_bak = true;
+      }
+    }
+    CHECK_MSG(saw_orig_bak, "H1a recovery backup must contain original def_6");
+  }
+
+  // --- H3 (original backup path when compensation transaction fails) ---
+  {
+    WriteTextFile(def_custom, def_6);
+    WriteTextFile(wx_custom, wx_6);
+    bump_mtime(def_custom, 5);
+    bump_mtime(wx_custom, 5);
+    CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+    CHECK(rime.api->run_task("workspace_update"));
+
+    const std::string ext_def_9 = "# ext-before-comp\npatch:\n  \"menu/page_size\": 9\n";
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SettingsDeploymentHooks hooks = base_hooks;
+    int pre_lock_calls = 0;
+    hooks.faults.before_publish_lock = [&]() {
+      ++pre_lock_calls;
+      if (pre_lock_calls == 2) {
+        // Step 1 already completed cleanly with final_snapshot_matches_published==true.
+        // External write now forces ExecuteSettingsTransaction(rb_req) to fail with kConflict!
+        WriteTextFile(def_custom, ext_def_9);
+        tamper_schema_stage();
+      }
+    };
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.update_page_size = true;
+    req.changes.page_size = 4;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kRecoveryRequired,
+              "H3-orig-bak code=" +
+                  std::string(hare::ConfigTransactionCodeString(res.code)));
+    CHECK(res.recovery_required && !res.rolled_back);
+    CHECK(ReadTextFile(def_custom) == ext_def_9);
+    const hare::ConfigTarget kdef{hare::ConfigTargetKind::kDefault, ""};
+    bool orig_bak_ok = false;
+    for (const auto& rec : res.recovery_targets) {
+      if (rec.target == kdef && !rec.backup_path.empty() &&
+          ReadTextFile(rec.backup_path) == def_6) {
+        orig_bak_ok = true;
+      }
+    }
+    CHECK_MSG(orig_bak_ok,
+              "H3 compensation failure must return original pre-edit def_6 backup path");
+  }
+
+  // --- H1 (compensation post-publish drift must escalate to kRecoveryRequired) ---
+  {
+    WriteTextFile(def_custom, def_6);
+    WriteTextFile(wx_custom, wx_6);
+    bump_mtime(def_custom, 6);
+    bump_mtime(wx_custom, 6);
+    CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+    CHECK(rime.api->run_task("workspace_update"));
+
+    const std::string ext_after_comp = "# ext-after-comp\npatch:\n  \"menu/page_size\": 9\n";
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SettingsDeploymentHooks hooks = base_hooks;
+    int pre_lock_calls = 0;
+    bool comp_started = false;
+    hooks.faults.before_publish_lock = [&]() {
+      ++pre_lock_calls;
+      if (pre_lock_calls == 2) {
+        comp_started = true;
+        tamper_schema_stage();
+      }
+    };
+    hooks.faults.after_maintenance_release = [&]() {
+      if (comp_started) {
+        comp_started = false;
+        WriteTextFile(def_custom, ext_after_comp);
+      }
+    };
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.update_page_size = true;
+    req.changes.page_size = 4;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kRecoveryRequired,
+              "H1-comp-drift code=" +
+                  std::string(hare::ConfigTransactionCodeString(res.code)) +
+                  " diag=" + res.diagnostic);
+    CHECK(res.recovery_required && !res.rolled_back);
+    CHECK(ReadTextFile(def_custom) == ext_after_comp);
+    const hare::ConfigTarget kdef{hare::ConfigTargetKind::kDefault, ""};
+    bool orig_bak_ok = false;
+    for (const auto& rec : res.recovery_targets) {
+      if (rec.target == kdef && !rec.backup_path.empty() &&
+          ReadTextFile(rec.backup_path) == def_6) {
+        orig_bak_ok = true;
+      }
+    }
+    CHECK_MSG(orig_bak_ok,
+              "H1 compensation post-publish drift must keep original def_6 backup path");
+  }
+
+  // Restore clean default=6, wanxiang=6.
+  WriteTextFile(def_custom, def_6);
+  WriteTextFile(wx_custom, wx_6);
+  bump_mtime(def_custom, 7);
+  bump_mtime(wx_custom, 6);
+  CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+  CHECK(rime.api->run_task("workspace_update"));
+
+  // --- H2: External edit to wanxiang.custom.yaml (6 -> 8) without redeploy ---
+  // MUST return kConflict leaving 8 untouched (both with fingerprint and with
+  // expected_dependency_fingerprint = 0 relying on baseline map).
+  {
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    const std::string ext_wx_8 = "# external-edit-unredeployed\npatch:\n  \"menu/page_size\": 8\n";
+    WriteTextFile(wx_custom, ext_wx_8);
+
+    for (uint64_t fp : {cur.dependency_fingerprint, uint64_t{0}}) {
+      hare::SwitcherApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_default_snapshot = cur.default_custom_snapshot;
+      req.expected_default_sha256 = cur.default_custom_sha256;
+      req.expected_dependency_fingerprint = fp;
+      req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+      req.changes.sync_page_size_schemas = {"wanxiang"};
+      const auto res = hare::ExecuteSwitcherApplyTransaction(
+          req, rime.api, levers, base_hooks);
+      CHECK_MSG(res.code == hare::ConfigTransactionCode::kConflict,
+                "H2 fp=" + std::to_string(fp) + " code=" +
+                    hare::ConfigTransactionCodeString(res.code));
+      CHECK(ReadTextFile(wx_custom) == ext_wx_8);
+    }
+  }
+
+  // Restore clean default=6, wanxiang=6.
+  WriteTextFile(def_custom, def_6);
+  WriteTextFile(wx_custom, wx_6);
+  bump_mtime(def_custom, 8);
+  bump_mtime(wx_custom, 8);
+  CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+  CHECK(rime.api->run_task("workspace_update"));
+  CHECK(read_compiled_ps("default", false) == 6);
+  CHECK(read_compiled_ps("wanxiang", true) == 6);
+
+  // --- H3: Multi-target kRecoveryRequired on wanxiang compensates default ---
+  // AND locks ONLY kSchema("wanxiang"), leaving kDefault unlocked!
+  {
+    const auto cur = hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                                env.shared_dir);
+    hare::SettingsDeploymentHooks hooks = base_hooks;
+    int after_ren_calls = 0;
+    hooks.faults.after_publish_rename_out = [&]() {
+      ++after_ren_calls;
+      if (after_ren_calls == 2) {
+        // Race a concurrent file into the vacated wanxiang.custom.yaml slot!
+        WriteTextFile(wx_custom, "patch:\n  \"menu/page_size\": 77\n");
+      }
+    };
+    hare::SwitcherApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_default_snapshot = cur.default_custom_snapshot;
+    req.expected_default_sha256 = cur.default_custom_sha256;
+    req.expected_dependency_fingerprint = cur.dependency_fingerprint;
+    req.expected_schema_custom_baselines = cur.schema_custom_baselines;
+    req.changes.update_page_size = true;
+    req.changes.page_size = 4;
+    req.changes.sync_page_size_schemas = {"wanxiang"};
+
+    const auto res =
+        hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kRecoveryRequired,
+              "H3 code=" + std::string(hare::ConfigTransactionCodeString(res.code)) +
+                  " diag=" + res.diagnostic);
+    CHECK_MSG(res.recovery_required && res.rolled_back,
+              "H3 recovery=" + std::string(res.recovery_required ? "1" : "0") +
+                  " rolled_back=" + (res.rolled_back ? "1" : "0") +
+                  " diag=" + res.diagnostic);
+    const hare::ConfigTarget expected_wx_target{
+        hare::ConfigTargetKind::kSchema, "wanxiang"};
+    CHECK_MSG(res.recovery_targets.size() == 1u &&
+                  res.recovery_targets[0].target == expected_wx_target,
+              "H3 unexpected recovery_targets count=" +
+                  std::to_string(res.recovery_targets.size()));
+    CHECK(ReadTextFile(def_custom) == def_6);
+    CHECK(read_compiled_ps("default", false) == 6);
+  }
+
+  // H3 controller verification: SchemasPanel marks ONLY kSchema("wanxiang")!
+  {
+    WriteTextFile(def_custom, def_6);
+    WriteTextFile(wx_custom, wx_6);
+    bump_mtime(def_custom, 10);
+    bump_mtime(wx_custom, 10);
+    CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+    CHECK(rime.api->run_task("workspace_update"));
+
+    hare::ConfigurationCoordinator coord;
+    std::vector<std::wstring> sent;
+    hare::SchemasPanelHostCallbacks cb;
+    cb.resolve_target_dir = [&]() {
+      hare::UserDirectoryResolution u;
+      u.path = env.user_dir;
+      return u;
+    };
+    cb.resolve_live_target_dir = cb.resolve_target_dir;
+    cb.shared_dir = env.shared_dir;
+    cb.post_message = [&](const std::wstring& m) { sent.push_back(m); };
+    cb.read_switcher = [&]() {
+      return hare::ReadSwitcherSettings(rime.api, levers, env.user_dir,
+                                        env.shared_dir);
+    };
+    cb.apply_switcher = [&](const hare::SwitcherApplyRequest& req) {
+      hare::SettingsDeploymentHooks hooks = base_hooks;
+      int after_ren_calls = 0;
+      hooks.faults.after_publish_rename_out = [&]() {
+        ++after_ren_calls;
+        if (after_ren_calls == 2) {
+          WriteTextFile(wx_custom, "patch:\n  \"menu/page_size\": 88\n");
+        }
+      };
+      return hare::ExecuteSwitcherApplyTransaction(req, rime.api, levers,
+                                                   hooks);
+    };
+    cb.synchronous_workers_for_test = true;
+
+    hare::SchemasPanelController ctrl(std::move(cb), &coord);
+    const std::wstring us(1, L'\x1f');
+    CHECK(ctrl.HandleMessage(L"schemas.list" + us + L"request=1" + us +
+                             L"page=1" + us + L"refresh=1"));
+    const std::wstring rev_w =
+        hare::ConfigurationCoordinator::AsciiToWide(ctrl.LatestRevision());
+    CHECK(ctrl.HandleMessage(L"schemas.begin" + us + L"request=2" + us +
+                             L"revision=" + rev_w));
+    const std::wstring draft_w =
+        hare::ConfigurationCoordinator::AsciiToWide(ctrl.ActiveDraftToken());
+    CHECK(ctrl.HandleMessage(L"schemas.options" + us + L"request=3" + us +
+                             L"draft=" + draft_w + us + L"pageSize=4" + us +
+                             L"syncPageSizeSchemas=wanxiang"));
+    sent.clear();
+    CHECK(ctrl.HandleMessage(L"schemas.apply" + us + L"request=4" + us +
+                             L"draft=" + draft_w + us + L"revision=" + rev_w +
+                             us + L"confirm=1"));
+    CHECK(coord.IsRecoveryRequired(
+        {hare::ConfigTargetKind::kSchema, "wanxiang"}));
+    CHECK(!coord.IsRecoveryRequired({hare::ConfigTargetKind::kDefault, ""}));
+    bool saw_recovery_summary = false;
+    for (const auto& m : sent) {
+      if (m.find(L"wanxiang.custom.yaml") != std::wstring::npos &&
+          m.find(L"recoveryRequired=1") != std::wstring::npos) {
+        saw_recovery_summary = true;
+      }
+    }
+    CHECK(saw_recovery_summary);
+  }
+
+  rime.api->finalize();
+  std::cout << "[PASS] uat_audit_fixes\n";
+  return true;
+}
+
 // Spawns a fresh child process for each independent Rime lifecycle case.
 bool RunSubcaseInChildProcess(const std::string& case_name,
                               const std::string& run_id) {
@@ -7580,6 +8552,10 @@ int main(int argc, char** argv) {
       ok = RunPureColorSkinRestorationCase(repo_root, run_id);
     } else if (subcase == "workspace_deployment_exit_codes") {
       ok = RunWorkspaceDeploymentExitCodesCase(repo_root, run_id);
+    } else if (subcase == "uat2_page_size_and_open_dir") {
+      ok = RunUat2PageSizeAndOpenDirCase(repo_root, run_id);
+    } else if (subcase == "uat_audit_fixes") {
+      ok = RunUatAuditFixesCase(repo_root, run_id);
     } else {
       std::cerr << "[FAIL] Unknown subcase: " << subcase << "\n";
       return 1;
@@ -7603,6 +8579,8 @@ int main(int argc, char** argv) {
       "final_signoff_gaps",
       "pure_color_skin_restoration",
       "workspace_deployment_exit_codes",
+      "uat2_page_size_and_open_dir",
+      "uat_audit_fixes",
   };
   for (const auto& c : cases) {
     if (!RunSubcaseInChildProcess(c, run_id)) {

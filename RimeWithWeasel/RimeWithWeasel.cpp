@@ -112,6 +112,11 @@ void RimeWithWeaselHandler::Initialize() {
   LOG(INFO) << "calling rime_api->initialize";
   rime_api->initialize(NULL);
   LOG(INFO) << "starting Rime maintenance";
+  {
+    std::lock_guard<std::mutex> lock(m_notifier_mutex);
+    m_buffering_startup_deploy = true;
+    m_pending_startup_deploy.clear();
+  }
   if (rime_api->start_maintenance(/*full_check = */ False)) {
     m_disabled = true;
     LOG(INFO) << "waiting for Rime maintenance";
@@ -119,10 +124,12 @@ void RimeWithWeaselHandler::Initialize() {
   }
 
   RimeConfig config = {NULL};
+  bool opened_weasel_config = false;
   if (rime_api->config_open("weasel", &config)) {
+    opened_weasel_config = true;
+    _UpdateShowNotifications(&config, true);
     if (m_ui) {
       _UpdateUIStyle(&config, m_ui, true);
-      _UpdateShowNotifications(&config, true);
       m_current_dark_mode = IsUserDarkMode();
       if (m_current_dark_mode) {
         const int BUF_SIZE = 255;
@@ -153,6 +160,30 @@ void RimeWithWeaselHandler::Initialize() {
       m_show_notifications_time = 1200;
     _LoadAppOptions(&config, m_app_options);
     rime_api->config_close(&config);
+  }
+  std::vector<PendingDeployNotification> flushed_deploy;
+  DeployNotifyCallback deploy_cb;
+  bool deploy_enabled = false;
+  {
+    std::lock_guard<std::mutex> lock(m_notifier_mutex);
+    if (!opened_weasel_config) {
+      m_show_notifications_base.clear();
+      m_show_notifications_base["always"] = true;
+      m_show_notifications = m_show_notifications_base;
+    }
+    m_buffering_startup_deploy = false;
+    flushed_deploy.swap(m_pending_startup_deploy);
+    deploy_enabled =
+        (m_show_notifications.find("always") != m_show_notifications.end()) ||
+        (m_show_notifications.find("deploy") != m_show_notifications.end());
+    deploy_cb = _DeployNotifyCallback;
+  }
+  if (deploy_cb) {
+    for (const auto& note : flushed_deploy) {
+      if (note.is_error || deploy_enabled) {
+        deploy_cb(note.value, note.title, note.body, note.is_error);
+      }
+    }
   }
   m_last_schema_id.clear();
 }
@@ -398,6 +429,37 @@ std::string RimeWithWeaselHandler::m_message_label;
 std::string RimeWithWeaselHandler::m_option_name;
 std::mutex RimeWithWeaselHandler::m_notifier_mutex;
 
+void RimeWithWeaselHandler::FormatDeployNotification(const std::string& value,
+                                                     std::wstring& title,
+                                                     std::wstring& body,
+                                                     bool& is_error) {
+  title = get_weasel_ime_name();
+  is_error = false;
+  const LANGID lang_id = get_language_id();
+  if (value == "start") {
+    body = (lang_id == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+               ? L"Deploying RIME"
+               : L"正在部署 RIME";
+  } else if (value == "success") {
+    body = (lang_id == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+               ? L"Deployed"
+               : L"部署完成";
+  } else if (value == "failure") {
+    is_error = true;
+    if (lang_id == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL)) {
+      body = L"有錯誤，請查看日誌 %TEMP%\\rime.hare\\rime.hare.*.INFO";
+    } else if (lang_id == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED)) {
+      body = L"有错误，请查看日志 %TEMP%\\rime.hare\\rime.hare.*.INFO";
+    } else {
+      body =
+          L"There is an error, please check the logs "
+          L"%TEMP%\\rime.hare\\rime.hare.*.INFO";
+    }
+  } else {
+    body.clear();
+  }
+}
+
 void RimeWithWeaselHandler::OnNotify(void* context_object,
                                      uintptr_t session_id,
                                      const char* message_type,
@@ -407,6 +469,33 @@ void RimeWithWeaselHandler::OnNotify(void* context_object,
       reinterpret_cast<RimeWithWeaselHandler*>(context_object);
   if (!self || !message_type || !message_value)
     return;
+  if (!strcmp(message_type, "deploy")) {
+    const std::string value(message_value);
+    std::wstring title;
+    std::wstring body;
+    bool is_error = false;
+    FormatDeployNotification(value, title, body, is_error);
+    DeployNotifyCallback cb;
+    bool enabled = false;
+    {
+      std::lock_guard<std::mutex> lock(m_notifier_mutex);
+      if (self->m_buffering_startup_deploy) {
+        self->m_pending_startup_deploy.push_back(
+            {value, title, body, is_error});
+        return;
+      }
+      enabled = is_error ||
+                (self->m_show_notifications.find("always") !=
+                 self->m_show_notifications.end()) ||
+                (self->m_show_notifications.find("deploy") !=
+                 self->m_show_notifications.end());
+      cb = self->_DeployNotifyCallback;
+    }
+    if (enabled && cb) {
+      cb(value, title, body, is_error);
+    }
+    return;
+  }
   std::lock_guard<std::mutex> lock(m_notifier_mutex);
   m_message_type = message_type;
   m_message_value = message_value;
@@ -525,6 +614,17 @@ void RimeWithWeaselHandler::SetOption(WeaselSessionId ipc_id,
 
 void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
   _UpdateUICallback = cb;
+}
+
+void RimeWithWeaselHandler::OnDeployNotify(DeployNotifyCallback const& cb) {
+  std::lock_guard<std::mutex> lock(m_notifier_mutex);
+  _DeployNotifyCallback = cb;
+}
+
+bool RimeWithWeaselHandler::IsDeployNotificationEnabled() const {
+  std::lock_guard<std::mutex> lock(m_notifier_mutex);
+  return (m_show_notifications.find("always") != m_show_notifications.end()) ||
+         (m_show_notifications.find("deploy") != m_show_notifications.end());
 }
 
 bool RimeWithWeaselHandler::_IsDeployerRunning() {
@@ -699,30 +799,7 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
   // show as auxiliary string
   std::wstring& tips(ctx.aux.str);
   bool show_icon = false;
-  if (m_message_type == "deploy") {
-    if (m_message_value == "start")
-      if (GetThreadUILanguage() == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
-        tips = L"Deploying RIME";
-      else
-        tips = L"正在部署 RIME";
-    else if (m_message_value == "success")
-      if (GetThreadUILanguage() == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
-        tips = L"Deployed";
-      else
-        tips = L"部署完成";
-    else if (m_message_value == "failure") {
-      if (GetThreadUILanguage() ==
-          MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
-        tips = L"有錯誤，請查看日誌 %TEMP%\\rime.hare\\rime.hare.*.INFO";
-      else if (GetThreadUILanguage() ==
-               MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
-        tips = L"有错误，请查看日志 %TEMP%\\rime.hare\\rime.hare.*.INFO";
-      else
-        tips =
-            L"There is an error, please check the logs "
-            L"%TEMP%\\rime.hare\\rime.hare.*.INFO";
-    }
-  } else if (m_message_type == "schema") {
+  if (m_message_type == "schema") {
     tips = /*L"【" + */ status.schema_name /* + L"】"*/;
   } else if (m_message_type == "option") {
     status.type = SCHEMA;
@@ -741,9 +818,8 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
     return counter;
   auto foption = m_show_notifications.find(m_option_name);
   auto falways = m_show_notifications.find("always");
-  if ((!add_session && (foption != m_show_notifications.end() ||
-                        falways != m_show_notifications.end())) ||
-      m_message_type == "deploy") {
+  if (!add_session && (foption != m_show_notifications.end() ||
+                       falways != m_show_notifications.end())) {
     m_ui->Update(ctx, status);
     // For icon-only notifications, status/context may be unchanged and Update()
     // can early-return; force a refresh before showing timeout tip.
@@ -1116,24 +1192,34 @@ static void ForEachRimeList(
 void RimeWithWeaselHandler::_UpdateShowNotifications(RimeConfig* config,
                                                      bool initialize) {
   Bool show_notifications = true;
-  if (initialize)
-    m_show_notifications_base.clear();
-  m_show_notifications.clear();
+  std::map<std::string, bool> next_notifications;
+  bool is_bool = false;
 
   if (rime_api->config_get_bool(config, "show_notifications",
                                 &show_notifications)) {
+    is_bool = true;
     // config read as bool, for global all on or off
     if (show_notifications)
-      m_show_notifications["always"] = true;
-    if (initialize)
-      m_show_notifications_base = m_show_notifications;
+      next_notifications["always"] = true;
   } else {
     // read as list using helper
     ForEachRimeList(config, "show_notifications", [&](const char* item_path) {
       char buffer[256] = {0};
       if (rime_api->config_get_string(config, item_path, buffer, 256))
-        m_show_notifications[std::string(buffer)] = true;
+        next_notifications[std::string(buffer)] = true;
     });
+  }
+
+  std::lock_guard<std::mutex> lock(m_notifier_mutex);
+  if (initialize)
+    m_show_notifications_base.clear();
+  m_show_notifications.clear();
+  if (is_bool) {
+    m_show_notifications = std::move(next_notifications);
+    if (initialize)
+      m_show_notifications_base = m_show_notifications;
+  } else {
+    m_show_notifications = std::move(next_notifications);
     if (initialize)
       m_show_notifications_base = m_show_notifications;
     if (m_show_notifications.empty()) {

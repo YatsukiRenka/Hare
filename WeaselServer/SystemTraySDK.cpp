@@ -98,6 +98,7 @@ void CSystemTray::Initialise() {
   memset(&m_tnd, 0, sizeof(m_tnd));
   m_bEnabled = FALSE;
   m_bHidden = TRUE;
+  m_bUserHidden = FALSE;
   m_bRemoved = TRUE;
 
   m_DefaultMenuItemID = 0;
@@ -106,6 +107,7 @@ void CSystemTray::Initialise() {
   m_bShowIconPending = FALSE;
 
   m_uIDTimer = 0;
+  m_hOwnedIcon = NULL;
   m_hSavedIcon = NULL;
 
   m_hTargetWnd = NULL;
@@ -198,41 +200,34 @@ BOOL CSystemTray::Create(HINSTANCE hInst,
       NOTIFYICONDATA_V2_SIZE;  // 2012-01-05 GONG Chen, XP compatibility
   m_tnd.hWnd = (hParent) ? hParent : m_hWnd;
   m_tnd.uID = uID;
-  m_tnd.hIcon = icon;
+  ReplaceOwnedIcon(icon, FALSE);
   m_tnd.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   m_tnd.uCallbackMessage = uCallbackMessage;
 
   // 2007-11-14 GONG
-  _tcsncpy_s(m_tnd.szTip, _countof(m_tnd.szTip), szToolTip,
-             m_nMaxTooltipLength);
+  if (szToolTip) {
+    _tcsncpy_s(m_tnd.szTip, _countof(m_tnd.szTip), szToolTip, _TRUNCATE);
+  } else {
+    m_tnd.szTip[0] = _T('\0');
+  }
 
 #ifdef SYSTEMTRAY_USEW2K
   if (m_bWin2K && szBalloonTip) {
-#if _MSC_VER < 0x1000
-    // The balloon tooltip text can be up to 255 chars long.
-    //        ASSERT(AfxIsValidString(szBalloonTip));
-    ASSERT(lstrlen(szBalloonTip) < 256);
-#endif
-
-    // The balloon title text can be up to 63 chars long.
-    if (szBalloonTitle) {
-      //            ASSERT(AfxIsValidString(szBalloonTitle));
-      ASSERT(lstrlen(szBalloonTitle) < 64);
-    }
-
-    // dwBalloonIcon must be valid.
-    ASSERT(NIIF_NONE == dwBalloonIcon || NIIF_INFO == dwBalloonIcon ||
-           NIIF_WARNING == dwBalloonIcon || NIIF_ERROR == dwBalloonIcon);
+    // dwBalloonIcon base type must be valid (modifier flags like NIIF_NOSOUND
+    // are allowed).
+    const DWORD dwIconType = dwBalloonIcon & NIIF_ICON_MASK;
+    ASSERT(NIIF_NONE == dwIconType || NIIF_INFO == dwIconType ||
+           NIIF_WARNING == dwIconType || NIIF_ERROR == dwIconType);
 
     // The timeout must be between 10 and 30 seconds.
     ASSERT(uBalloonTimeout >= 10 && uBalloonTimeout <= 30);
 
     m_tnd.uFlags |= NIF_INFO;
 
-    _tcsncpy_s(m_tnd.szInfo, _countof(m_tnd.szInfo), szBalloonTip, 255);
+    _tcsncpy_s(m_tnd.szInfo, _countof(m_tnd.szInfo), szBalloonTip, _TRUNCATE);
     if (szBalloonTitle)
       _tcsncpy_s(m_tnd.szInfoTitle, _countof(m_tnd.szInfoTitle), szBalloonTitle,
-                 63);
+                 _TRUNCATE);
     else
       m_tnd.szInfoTitle[0] = _T('\0');
     m_tnd.uTimeout = uBalloonTimeout * 1000;  // convert time to ms
@@ -240,12 +235,13 @@ BOOL CSystemTray::Create(HINSTANCE hInst,
   }
 #endif
 
+  m_bUserHidden = bHidden;
   m_bHidden = bHidden;
   m_hTargetWnd = m_tnd.hWnd;
 
 #ifdef SYSTEMTRAY_USEW2K
-  if (m_bWin2K && m_bHidden) {
-    m_tnd.uFlags = NIF_STATE;
+  if (m_bWin2K && m_bUserHidden) {
+    m_tnd.uFlags |= NIF_STATE;
     m_tnd.dwState = NIS_HIDDEN;
     m_tnd.dwStateMask = NIS_HIDDEN;
   }
@@ -255,9 +251,14 @@ BOOL CSystemTray::Create(HINSTANCE hInst,
       m_tnd.uFlags;  // Store in case we need to recreate in OnTaskBarCreate
 
   BOOL bResult = TRUE;
-  if (!m_bHidden || m_bWin2K) {
+  if (!m_bUserHidden || m_bWin2K) {
     bResult = Shell_NotifyIcon(NIM_ADD, &m_tnd);
-    m_bShowIconPending = m_bHidden = m_bRemoved = !bResult;
+    m_bRemoved = !bResult;
+    m_bShowIconPending = (!bResult && !m_bUserHidden);
+    m_bHidden = m_bUserHidden || !bResult;
+  } else {
+    m_bRemoved = TRUE;
+    m_bShowIconPending = FALSE;
   }
 
 #ifdef SYSTEMTRAY_USEW2K
@@ -273,6 +274,15 @@ BOOL CSystemTray::Create(HINSTANCE hInst,
 
 CSystemTray::~CSystemTray() {
   RemoveIcon();
+  if (m_hSavedIcon) {
+    ::DestroyIcon(m_hSavedIcon);
+    m_hSavedIcon = NULL;
+  }
+  if (m_hOwnedIcon) {
+    ::DestroyIcon(m_hOwnedIcon);
+    m_hOwnedIcon = NULL;
+  }
+  m_tnd.hIcon = NULL;
   m_IconList.clear();
   if (m_hWnd)
     ::DestroyWindow(m_hWnd);
@@ -292,22 +302,42 @@ BOOL CSystemTray::MoveToRight() {
   return AddIcon();
 }
 
+void CSystemTray::ReplaceOwnedIcon(HICON hIcon, BOOL bTakeOwnership) {
+  HICON hNew = NULL;
+  if (hIcon != NULL) {
+    hNew = bTakeOwnership ? hIcon : ::CopyIcon(hIcon);
+  }
+  HICON hOld = m_hOwnedIcon;
+  m_hOwnedIcon = hNew;
+  m_tnd.hIcon = m_hOwnedIcon;
+  if (hOld != NULL && hOld != hNew) {
+    ::DestroyIcon(hOld);
+  }
+}
+
 BOOL CSystemTray::AddIcon() {
+  m_bUserHidden = FALSE;
   if (!m_bRemoved)
     RemoveIcon();
 
   if (m_bEnabled) {
     m_tnd.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-    if (!Shell_NotifyIcon(NIM_ADD, &m_tnd))
+    if (!Shell_NotifyIcon(NIM_ADD, &m_tnd)) {
+      m_bRemoved = TRUE;
+      m_bHidden = TRUE;
       m_bShowIconPending = TRUE;
-    else
-      m_bRemoved = m_bHidden = FALSE;
+    } else {
+      m_bRemoved = FALSE;
+      m_bHidden = FALSE;
+      m_bShowIconPending = FALSE;
+    }
   }
   return (m_bRemoved == FALSE);
 }
 
 BOOL CSystemTray::RemoveIcon() {
   m_bShowIconPending = FALSE;
+  m_bUserHidden = FALSE;
 
   if (!m_bEnabled || m_bRemoved)
     return TRUE;
@@ -320,6 +350,9 @@ BOOL CSystemTray::RemoveIcon() {
 }
 
 BOOL CSystemTray::HideIcon() {
+  m_bUserHidden = TRUE;
+  m_bShowIconPending = FALSE;
+
   if (!m_bEnabled || m_bRemoved || m_bHidden)
     return TRUE;
 
@@ -332,12 +365,16 @@ BOOL CSystemTray::HideIcon() {
     m_bHidden = Shell_NotifyIcon(NIM_MODIFY, &m_tnd);
   } else
 #endif
+  {
     RemoveIcon();
+    m_bUserHidden = TRUE;
+  }
 
   return (m_bHidden == TRUE);
 }
 
 BOOL CSystemTray::ShowIcon() {
+  m_bUserHidden = FALSE;
   if (m_bRemoved)
     return AddIcon();
 
@@ -349,7 +386,8 @@ BOOL CSystemTray::ShowIcon() {
     m_tnd.uFlags = NIF_STATE;
     m_tnd.dwState = 0;
     m_tnd.dwStateMask = NIS_HIDDEN;
-    Shell_NotifyIcon(NIM_MODIFY, &m_tnd);
+    if (Shell_NotifyIcon(NIM_MODIFY, &m_tnd))
+      m_bHidden = FALSE;
   } else
 #endif
     AddIcon();
@@ -357,17 +395,24 @@ BOOL CSystemTray::ShowIcon() {
   return (m_bHidden == FALSE);
 }
 
-BOOL CSystemTray::SetIcon(HICON hIcon) {
-  if (!m_bEnabled)
+BOOL CSystemTray::SetIconInternal(HICON hIcon, BOOL bTakeOwnership) {
+  if (!m_bEnabled) {
+    if (bTakeOwnership && hIcon)
+      ::DestroyIcon(hIcon);
     return FALSE;
+  }
 
+  ReplaceOwnedIcon(hIcon, bTakeOwnership);
   m_tnd.uFlags = NIF_ICON;
-  m_tnd.hIcon = hIcon;
 
-  if (m_bHidden)
+  if (m_bHidden || m_bRemoved)
     return TRUE;
   else
     return Shell_NotifyIcon(NIM_MODIFY, &m_tnd);
+}
+
+BOOL CSystemTray::SetIcon(HICON hIcon) {
+  return SetIconInternal(hIcon, FALSE);
 }
 
 BOOL CSystemTray::SetIcon(LPCTSTR lpszIconName) {
@@ -376,18 +421,16 @@ BOOL CSystemTray::SetIcon(LPCTSTR lpszIconName) {
 
   if (!hIcon)
     return FALSE;
-  BOOL returnCode = SetIcon(hIcon);
-  ::DestroyIcon(hIcon);
-  return returnCode;
+  return SetIconInternal(hIcon, TRUE);
 }
 
 BOOL CSystemTray::SetIcon(UINT nIDResource) {
   HICON hIcon = (HICON)::LoadImage(m_hInstance, MAKEINTRESOURCE(nIDResource),
                                    IMAGE_ICON, 0, 0, LR_DEFAULTCOLOR);
 
-  BOOL returnCode = SetIcon(hIcon);
-  ::DestroyIcon(hIcon);
-  return returnCode;
+  if (!hIcon)
+    return FALSE;
+  return SetIconInternal(hIcon, TRUE);
 }
 
 BOOL CSystemTray::SetStandardIcon(LPCTSTR lpIconName) {
@@ -447,7 +490,14 @@ BOOL CSystemTray::Animate(UINT nDelayMilliSeconds, int nNumSeconds /*=-1*/) {
   m_nCurrentIcon = 0;
   time(&m_StartTime);
   m_nAnimationPeriod = nNumSeconds;
-  m_hSavedIcon = GetIcon();
+  if (m_hSavedIcon) {
+    ::DestroyIcon(m_hSavedIcon);
+    m_hSavedIcon = NULL;
+  }
+  HICON hCurrent = GetIcon();
+  if (hCurrent) {
+    m_hSavedIcon = ::CopyIcon(hCurrent);
+  }
 
   // Setup a timer for the animation
   m_uIDTimer = ::SetTimer(m_hWnd, m_nTimerID, nDelayMilliSeconds, NULL);
@@ -472,9 +522,11 @@ BOOL CSystemTray::StopAnimation() {
     bResult = ::KillTimer(m_hWnd, m_uIDTimer);
   m_uIDTimer = 0;
 
-  if (m_hSavedIcon)
+  if (m_hSavedIcon) {
     SetIcon(m_hSavedIcon);
-  m_hSavedIcon = NULL;
+    ::DestroyIcon(m_hSavedIcon);
+    m_hSavedIcon = NULL;
+  }
 
   return bResult;
 }
@@ -483,16 +535,13 @@ BOOL CSystemTray::StopAnimation() {
 // CSystemTray tooltip text manipulation
 
 BOOL CSystemTray::SetTooltipText(LPCTSTR pszTip) {
-  ASSERT(_tcslen(pszTip) < m_nMaxTooltipLength);
-
-  if (!m_bEnabled)
+  if (!m_bEnabled || !pszTip)
     return FALSE;
 
   m_tnd.uFlags = NIF_TIP;
-  _tcsncpy_s(m_tnd.szTip, _countof(m_tnd.szTip), pszTip,
-             m_nMaxTooltipLength - 1);
+  _tcsncpy_s(m_tnd.szTip, _countof(m_tnd.szTip), pszTip, _TRUNCATE);
 
-  if (m_bHidden)
+  if (m_bHidden || m_bRemoved)
     return TRUE;
   else
     return Shell_NotifyIcon(NIM_MODIFY, &m_tnd);
@@ -562,33 +611,23 @@ BOOL CSystemTray::ShowBalloon(LPCTSTR szText,
 #ifndef SYSTEMTRAY_USEW2K
   return FALSE;
 #else
-  // Bail out if we're not on Win 2K.
-  if (!m_bWin2K)
+  // Bail out if we're not on Win 2K, disabled, removed, or missing text.
+  if (!m_bEnabled || !m_bWin2K || m_bRemoved || !szText)
     return FALSE;
 
-  // Verify input parameters.
-
-  // The balloon tooltip text can be up to 255 chars long.
-  //    ASSERT(AfxIsValidString(szText));
-  ASSERT(lstrlen(szText) < 256);
-
-  // The balloon title text can be up to 63 chars long.
-  if (szTitle) {
-    //        ASSERT(AfxIsValidString( szTitle));
-    ASSERT(lstrlen(szTitle) < 64);
-  }
-
-  // dwBalloonIcon must be valid.
-  ASSERT(NIIF_NONE == dwIcon || NIIF_INFO == dwIcon || NIIF_WARNING == dwIcon ||
-         NIIF_ERROR == dwIcon);
+  // Verify base icon type (modifier flags such as NIIF_NOSOUND are allowed).
+  const DWORD dwIconType = dwIcon & NIIF_ICON_MASK;
+  ASSERT(NIIF_NONE == dwIconType || NIIF_INFO == dwIconType ||
+         NIIF_WARNING == dwIconType || NIIF_ERROR == dwIconType);
 
   // The timeout must be between 10 and 30 seconds.
   ASSERT(uTimeout >= 10 && uTimeout <= 30);
 
   m_tnd.uFlags = NIF_INFO;
-  _tcsncpy_s(m_tnd.szInfo, _countof(m_tnd.szInfo), szText, 256);
+  _tcsncpy_s(m_tnd.szInfo, _countof(m_tnd.szInfo), szText, _TRUNCATE);
   if (szTitle)
-    _tcsncpy_s(m_tnd.szInfoTitle, _countof(m_tnd.szInfoTitle), szTitle, 64);
+    _tcsncpy_s(m_tnd.szInfoTitle, _countof(m_tnd.szInfoTitle), szTitle,
+               _TRUNCATE);
   else
     m_tnd.szInfoTitle[0] = _T('\0');
   m_tnd.dwInfoFlags = dwIcon;
@@ -620,7 +659,7 @@ BOOL CSystemTray::SetNotificationWnd(HWND hNotifyWnd) {
   m_tnd.hWnd = hNotifyWnd;
   m_tnd.uFlags = 0;
 
-  if (m_bHidden)
+  if (m_bHidden || m_bRemoved)
     return TRUE;
   else
     return Shell_NotifyIcon(NIM_MODIFY, &m_tnd);
@@ -658,7 +697,7 @@ BOOL CSystemTray::SetCallbackMessage(UINT uCallbackMessage) {
   m_tnd.uCallbackMessage = uCallbackMessage;
   m_tnd.uFlags = NIF_MESSAGE;
 
-  if (m_bHidden)
+  if (m_bHidden || m_bRemoved)
     return TRUE;
   else
     return Shell_NotifyIcon(NIM_MODIFY, &m_tnd);
@@ -693,7 +732,6 @@ BOOL CSystemTray::SetMenuDefaultItem(UINT uItem, BOOL bByPos) {
 
   ::SetMenuDefaultItem(hSubMenu, m_DefaultMenuItemID, m_DefaultMenuItemByPos);
 
-  ::DestroyMenu(hSubMenu);
   ::DestroyMenu(hMenu);
 
   return TRUE;
@@ -720,9 +758,8 @@ BEGIN_MESSAGE_MAP(CSystemTray, CWnd)
 END_MESSAGE_MAP()
 */
 
-LRESULT CSystemTray::OnTimer(UINT nIDEvent) {
+LRESULT CSystemTray::OnTimer(UINT_PTR nIDEvent) {
   if (nIDEvent != m_uIDTimer) {
-    ASSERT(FALSE);
     return 0L;
   }
 
@@ -744,6 +781,9 @@ LRESULT CSystemTray::OnTimer(UINT nIDEvent) {
 // and restarts. Please note that the WM_TASKBARCREATED message is only passed
 // to TOP LEVEL windows (like WM_QUERYNEWPALETTE)
 LRESULT CSystemTray::OnTaskbarCreated(WPARAM wParam, LPARAM lParam) {
+  if (m_bEnabled && !m_bUserHidden && (!m_bRemoved || m_bShowIconPending)) {
+    m_bShowIconPending = TRUE;
+  }
   InstallIconPending();
   return 0L;
 }
@@ -802,12 +842,17 @@ LRESULT CSystemTray::OnTrayNotification(WPARAM wParam, LPARAM lParam) {
 #endif
 
     ::SetForegroundWindow(m_tnd.hWnd);
-    ::TrackPopupMenu(hSubMenu, 0, pos.x, pos.y, 0, hTargetWnd, NULL);
+    UINT uCmd = (UINT)::TrackPopupMenu(
+        hSubMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pos.x, pos.y,
+        0, m_tnd.hWnd, NULL);
 
     // BUGFIX: See "PRB: Menus for Notification Icons Don't Work Correctly"
     ::PostMessage(m_tnd.hWnd, WM_NULL, 0, 0);
 
-    DestroyMenu(hMenu);
+    ::DestroyMenu(hMenu);
+    if (uCmd != 0) {
+      ::PostMessage(hTargetWnd, WM_COMMAND, uCmd, 0);
+    }
   }
 #if defined(_WIN32_WCE)  //&& _WIN32_WCE < 211
   if (LOWORD(lParam) == WM_LBUTTONDBLCLK && bAltPressed)
@@ -825,11 +870,13 @@ LRESULT CSystemTray::OnTrayNotification(WPARAM wParam, LPARAM lParam) {
         return 0;
 
       HMENU hSubMenu = ::GetSubMenu(hMenu, 0);
-      if (!hSubMenu)
+      if (!hSubMenu) {
+        ::DestroyMenu(hMenu);
         return 0;
+      }
       uItem = ::GetMenuItemID(hSubMenu, m_DefaultMenuItemID);
 
-      DestroyMenu(hMenu);
+      ::DestroyMenu(hMenu);
     } else
       uItem = m_DefaultMenuItemID;
 
@@ -847,7 +894,7 @@ LRESULT PASCAL CSystemTray::WindowProc(HWND hWnd,
   // The option here is to maintain a list of all TrayIcon windows,
   // and iterate through them. If you do this, remove these 3 lines.
   CSystemTray* pTrayIcon = m_pThis;
-  if (pTrayIcon->GetSafeHwnd() != hWnd)
+  if (!pTrayIcon || pTrayIcon->GetSafeHwnd() != hWnd)
     return ::DefWindowProc(hWnd, message, wParam, lParam);
 
   // If maintaining a list of TrayIcon windows, then the following...
@@ -860,13 +907,13 @@ LRESULT PASCAL CSystemTray::WindowProc(HWND hWnd,
   if (message == CSystemTray::m_nTaskbarCreatedMsg)
     return pTrayIcon->OnTaskbarCreated(wParam, lParam);
 
-  // Animation timer
-  if (message == WM_TIMER && wParam == pTrayIcon->GetTimerID())
+  // Timer messages (animation and derived timers)
+  if (message == WM_TIMER)
     return pTrayIcon->OnTimer(wParam);
 
   // Settings changed
-  if (message == WM_SETTINGCHANGE && wParam == pTrayIcon->GetTimerID())
-    return pTrayIcon->OnSettingChange(wParam, (LPCTSTR)lParam);
+  if (message == WM_SETTINGCHANGE)
+    return pTrayIcon->OnSettingChange((UINT)wParam, (LPCTSTR)lParam);
 
   // Is the message from the icon for this TrayIcon?
   if (message == pTrayIcon->GetCallbackMessage())
@@ -880,20 +927,22 @@ LRESULT PASCAL CSystemTray::WindowProc(HWND hWnd,
 }
 
 void CSystemTray::InstallIconPending() {
-  // Is the icon display pending, and it's not been set as "hidden"?
-  if (!m_bShowIconPending || m_bHidden)
+  // Is the icon display pending, and it's not explicitly hidden by the caller?
+  if (!m_bEnabled || !m_bShowIconPending || m_bUserHidden)
     return;
 
-  // Reset the flags to what was used at creation
-  m_tnd.uFlags = m_uCreationFlags;
+  // Reset the flags needed to add the icon cleanly.
+  m_tnd.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
 
-  // Try and recreate the icon
-  m_bHidden = !Shell_NotifyIcon(NIM_ADD, &m_tnd);
-
-  // If it's STILL hidden, then have another go next time...
-  m_bShowIconPending = !m_bHidden;
-
-  ASSERT(m_bHidden == FALSE);
+  // Try and recreate the icon.
+  if (Shell_NotifyIcon(NIM_ADD, &m_tnd)) {
+    m_bRemoved = FALSE;
+    m_bHidden = FALSE;
+    m_bShowIconPending = FALSE;
+  } else {
+    m_bRemoved = TRUE;
+    m_bShowIconPending = TRUE;
+  }
 }
 
 /////////////////////////////////////////////////////////////////////////////

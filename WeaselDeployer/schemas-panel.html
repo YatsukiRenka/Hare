@@ -103,17 +103,21 @@
     <section class="cfg-span-5 sc-card" aria-labelledby="sc-ps-heading">
       <div class="sc-card-head">
         <div>
-          <h2 id="sc-ps-heading" class="sc-card-title">全局候选数量</h2>
-          <p class="hint sc-mt-2">写入 <code>menu/page_size</code>，允许范围 1–10。</p>
+          <h2 id="sc-ps-heading" class="sc-card-title">默认候选数量</h2>
+          <p class="hint sc-mt-2">写入 <code>default.custom.yaml</code> 的 <code>menu/page_size</code>，允许范围 1–10；个别方案可在自身配置中单独覆盖。</p>
         </div>
       </div>
       <div class="sc-stepper-row">
         <button type="button" id="sc-ps-dec" class="sc-btn-sm" aria-label="减少候选数">−</button>
-        <input type="number" id="sc-page-size" class="cfg-tabular sc-ps-input" min="1" max="10" step="1" value="5" aria-label="全局候选数量">
+        <input type="number" id="sc-page-size" class="cfg-tabular sc-ps-input" min="1" max="10" step="1" value="5" aria-label="默认候选数量">
         <button type="button" id="sc-ps-inc" class="sc-btn-sm" aria-label="增加候选数">+</button>
         <span class="hint">个候选词 / 页</span>
       </div>
-      <p id="sc-ps-override-note" class="sc-inline-note sc-mt-12" hidden></p>
+      <p id="sc-ps-wanxiang-hint" class="sc-inline-note sc-mt-8" hidden></p>
+      <div id="sc-ps-override-box" class="sc-override-box sc-mt-12" hidden>
+        <div id="sc-ps-override-summary" class="sc-override-summary"></div>
+        <div id="sc-ps-override-list" class="sc-override-list"></div>
+      </div>
     </section>
   </div>
 
@@ -149,6 +153,11 @@
       <div class="sc-dir-compare">
         <span class="sc-dir-label">紫毫当前用户目录</span>
         <div id="sc-hare-dir" class="cfg-path-box">—</div>
+        <div class="sc-dir-actions sc-mt-8">
+          <button type="button" id="sc-open-user-dir" class="sc-btn-sm sc-open-dir-btn" data-dir="user">打开用户文件夹</button>
+          <button type="button" id="sc-open-install-dir" class="sc-btn-sm sc-open-dir-btn" data-dir="install">打开程序文件夹</button>
+          <button type="button" id="sc-open-log-dir" class="sc-btn-sm sc-open-dir-btn" data-dir="log">打开日志文件夹</button>
+        </div>
       </div>
       <div id="sc-tools-list" class="cfg-row-list sc-list sc-mt-8" role="list" aria-label="检测到的外部 Rime 工具"></div>
       <div id="sc-tools-empty" class="cfg-empty sc-mt-8" hidden>未在已知安装位置检测到外部 Rime 配置工具（如小狼毫部署器、WeaselTune 或 weasel-gpui）。</div>

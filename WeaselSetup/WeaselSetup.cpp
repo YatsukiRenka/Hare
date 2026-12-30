@@ -116,9 +116,12 @@ static int CustomInstall(bool installing) {
       _has_installed = dlg.installed;
     }
   }
-  if (!_has_installed)
-    if (0 != install(profile, silent))
+  int install_ret = 0;
+  if (!_has_installed) {
+    install_ret = install(profile, silent);
+    if (install_ret != 0 && install_ret != ERROR_SUCCESS_REBOOT_REQUIRED)
       return 1;
+  }
 
   // Preserve existing overrides (including REG_EXPAND_SZ) on silent and
   // unmodified upgrades, and avoid writing an elevated account's default path
@@ -174,7 +177,9 @@ static int CustomInstall(bool installing) {
                MB_ICONINFORMATION | MB_OK);
   }
 
-  return 0;
+  return (install_ret == ERROR_SUCCESS_REBOOT_REQUIRED)
+             ? ERROR_SUCCESS_REBOOT_REQUIRED
+             : 0;
 }
 
 LPCTSTR GetParamByPrefix(LPCTSTR lpCmdLine, LPCTSTR prefix) {

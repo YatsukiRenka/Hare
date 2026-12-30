@@ -30,7 +30,7 @@ function Invoke-Setup([string]$Path, [string]$Arguments) {
     $process.Kill()
     throw 'Setup timed out.'
   }
-  if ($process.ExitCode -ne 0) {
+  if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
     throw ('Setup failed with exit code ' + $process.ExitCode)
   }
   Write-Output 'Setup completed.'

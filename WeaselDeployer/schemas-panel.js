@@ -30,7 +30,8 @@
     tool_changed: '检测到目标外部工具可执行文件已变更或不再匹配，已中止启动；请刷新检测。',
     tool_stale_token: '工具启动令牌已过期，请刷新外部工具列表后重试。',
     tool_launch_failed: '无法启动该外部工具，请检查文件权限或路径是否存在。',
-    dict_handoff_failed: '无法切换到用户词典管理，请关闭其他部署窗口后重试。'
+    dict_handoff_failed: '无法切换到用户词典管理，请关闭其他部署窗口后重试。',
+    open_dir_failed: '无法打开目标文件夹，请检查目录是否存在或访问权限。'
   };
 
   const RELATION_TEXT = {
@@ -65,6 +66,9 @@
     hotkeys: [],
     defaultHotkeys: ['Control+grave', 'Control+Shift+grave', 'F4'],
     pageSize: 5,
+    savedPageSize: 5,
+    syncPageSizeSchemas: [],
+    userTouchedSyncSchemas: new Set(),
     schemaPageOverrides: [],
     stage8Keys: [],
     availItems: [],
@@ -99,6 +103,33 @@
   function splitPipe(raw) {
     if (!raw) return [];
     return raw.split('|').filter((x) => x.length > 0);
+  }
+
+  function parsePageSizeOverrides(raw) {
+    if (!raw) return [];
+    const out = [];
+    for (const line of raw.split('\n')) {
+      if (!line) continue;
+      const parts = line.split('\t');
+      if (parts.length < 5) continue;
+      const ps = parseInt(parts[1], 10);
+      if (!parts[0] || !Number.isFinite(ps) || ps <= 0) continue;
+      out.push({
+        schemaId: parts[0],
+        effectivePageSize: ps,
+        directCustomPatch: parts[2] === '1',
+        sourceDefined: parts[3] === '1',
+        schemaName: parts.slice(4).join('\t') || parts[0]
+      });
+    }
+    return out;
+  }
+
+  function overrideSourceLabel(ov) {
+    if (ov.directCustomPatch && ov.sourceDefined) return '来自方案自定义配置及方案基础定义';
+    if (ov.directCustomPatch) return '来自方案自定义配置';
+    if (ov.sourceDefined) return '来自方案基础定义';
+    return '来自方案有效配置';
   }
 
   function setStatus(level, text) {
@@ -424,19 +455,63 @@
     const psInput = el('sc-page-size');
     if (psInput) psInput.value = String(state.pageSize);
 
-    const psNote = el('sc-ps-override-note');
-    if (psNote) {
-      if (state.schemaPageOverrides.length > 0) {
-        const formatted = state.schemaPageOverrides
-          .map((p) => {
-            const parts = p.split('=');
-            return parts.length === 2 ? parts[0] + '（' + parts[1] + '）' : p;
-          })
-          .join('、');
-        psNote.textContent = '以下已启用方案在自身配置中单独指定了候选数，将优先于全局设置：' + formatted + '。';
-        psNote.hidden = false;
+    const wxHint = el('sc-ps-wanxiang-hint');
+    if (wxHint) {
+      const hasWanxiang = state.enabledIds.some((id) =>
+        id.toLowerCase().startsWith('wanxiang'));
+      if (state.pageSize > 6 && hasWanxiang) {
+        wxHint.textContent = '提示：万象方案默认将数字键 7–0 预留给声调辅助筛选，建议将候选数保持在 6 以内。';
+        wxHint.hidden = false;
       } else {
-        psNote.hidden = true;
+        wxHint.hidden = true;
+      }
+    }
+
+    const ovBox = el('sc-ps-override-box');
+    const ovSummary = el('sc-ps-override-summary');
+    const ovList = el('sc-ps-override-list');
+    if (ovBox && ovSummary && ovList) {
+      if (state.schemaPageOverrides.length > 0) {
+        const locked = isLocked() || state.unsupportedYaml || state.recoveryRequired;
+        const summaryParts = state.schemaPageOverrides.map((ov) =>
+          '「' + ov.schemaName + '」当前单独设为 ' + ov.effectivePageSize + '（' + overrideSourceLabel(ov) + '）');
+        ovSummary.textContent = '默认 ' + state.pageSize + ' · ' + summaryParts.join('；');
+
+        ovList.textContent = '';
+        const selectedSet = new Set(state.syncPageSizeSchemas);
+        for (const ov of state.schemaPageOverrides) {
+          if (!ov.directCustomPatch && !ov.sourceDefined) continue;
+          const row = document.createElement('label');
+          row.className = 'sc-override-item';
+
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'sc-override-checkbox';
+          cb.checked = selectedSet.has(ov.schemaId);
+          cb.disabled = locked;
+          cb.addEventListener('change', () => {
+            state.userTouchedSyncSchemas.add(ov.schemaId);
+            const next = new Set(state.syncPageSizeSchemas);
+            if (cb.checked) next.add(ov.schemaId);
+            else next.delete(ov.schemaId);
+            commitSyncPageSizeSchemas(Array.from(next));
+          });
+          row.appendChild(cb);
+
+          const text = document.createElement('span');
+          if (ov.sourceDefined) {
+            text.textContent = '保存时将「' + ov.schemaName + '」的单独候选数同步设为 ' + state.pageSize;
+          } else {
+            text.textContent = '保存时清除「' + ov.schemaName + '」的单独候选数覆盖（改用全局值 ' + state.pageSize + '）';
+          }
+          row.appendChild(text);
+          ovList.appendChild(row);
+        }
+        ovBox.hidden = false;
+      } else {
+        ovSummary.textContent = '';
+        ovList.textContent = '';
+        ovBox.hidden = true;
       }
     }
     updateFooterButtons();
@@ -599,6 +674,15 @@
     });
   }
 
+  function commitSyncPageSizeSchemas(nextList) {
+    ensureDraft((draft) => {
+      post('schemas.options', {
+        draft: draft,
+        syncPageSizeSchemas: nextList.join('|')
+      }, 'options');
+    });
+  }
+
   function commitPageSize(val) {
     const n = parseInt(String(val), 10);
     if (!Number.isFinite(n) || n < 1 || n > 10) {
@@ -606,8 +690,22 @@
       el('sc-page-size').value = String(state.pageSize);
       return;
     }
+    const nextSync = new Set(state.syncPageSizeSchemas);
+    for (const ov of state.schemaPageOverrides) {
+      if (!ov.directCustomPatch && !ov.sourceDefined) continue;
+      if (state.userTouchedSyncSchemas.has(ov.schemaId)) continue;
+      if (n !== state.savedPageSize && ov.effectivePageSize === state.savedPageSize) {
+        nextSync.add(ov.schemaId);
+      } else {
+        nextSync.delete(ov.schemaId);
+      }
+    }
     ensureDraft((draft) => {
-      post('schemas.options', { draft: draft, pageSize: String(n) }, 'options');
+      post('schemas.options', {
+        draft: draft,
+        pageSize: String(n),
+        syncPageSizeSchemas: Array.from(nextSync).join('|')
+      }, 'options');
     });
   }
 
@@ -837,6 +935,14 @@
     });
   }
 
+  document.querySelectorAll('#schemas-root .sc-open-dir-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dir = btn.dataset.dir || '';
+      if (dir !== 'user' && dir !== 'install' && dir !== 'log') return;
+      post('maintenance.open_dir', { dir: dir }, 'open_dir');
+    });
+  });
+
   if (el('sc-tools-refresh-btn')) {
     el('sc-tools-refresh-btn').addEventListener('click', () => {
       state.confirmToolToken = '';
@@ -848,6 +954,8 @@
       hideAlert();
       el('sc-redeploy-guard').hidden = true;
       state.draftToken = '';
+      state.syncPageSizeSchemas = [];
+      state.userTouchedSyncSchemas.clear();
       setDirty(false);
       loadCatalog(true, 1, { reconcile: true });
       loadTools();
@@ -857,6 +965,7 @@
     el('sc-discard-btn').addEventListener('click', () => {
       if (!state.draftToken) return;
       el('sc-redeploy-guard').hidden = true;
+      state.userTouchedSyncSchemas.clear();
       post('config.discard', { draft: state.draftToken }, 'discard');
     });
   }
@@ -867,6 +976,8 @@
     el('sc-alert-reload-btn').addEventListener('click', () => {
       hideAlert();
       state.draftToken = '';
+      state.syncPageSizeSchemas = [];
+      state.userTouchedSyncSchemas.clear();
       setDirty(false);
       loadCatalog(true, 1, { reconcile: true });
     });
@@ -900,9 +1011,12 @@
       if (defs.length > 0) state.defaultHotkeys = defs;
       const ps = parseInt(values.pageSize || '5', 10);
       if (Number.isFinite(ps) && ps >= 1 && ps <= 10) state.pageSize = ps;
+      const savedPs = parseInt(values.savedPageSize || values.pageSize || '5', 10);
+      if (Number.isFinite(savedPs) && savedPs >= 1 && savedPs <= 10) state.savedPageSize = savedPs;
+      state.syncPageSizeSchemas = splitPipe(values.syncPageSizeSchemas);
       state.fixOrder = values.fixOrder === '1';
       state.unsupportedYaml = values.unsupportedYaml === '1';
-      state.schemaPageOverrides = splitPipe(values.schemaPageOverrides);
+      state.schemaPageOverrides = parsePageSizeOverrides(values.schemaPageOverrides);
       state.stage8Keys = splitPipe(values.stage8Keys);
       setDirty(values.dirty === '1');
 
@@ -997,6 +1111,8 @@
       state.pendingReqs.delete(reqId);
       if (kind === 'discard') {
         state.draftToken = '';
+        state.syncPageSizeSchemas = [];
+        state.userTouchedSyncSchemas.clear();
         setDirty(false);
         showHkError('');
         setStatus('', '已放弃未保存修改。');
@@ -1044,7 +1160,8 @@
     if (verb === 'config.result') {
       const op = values.operation || '';
       if (!isOurs && op !== 'schemas.apply' && op !== 'schemas.deploy' &&
-          op !== 'maintenance.launch' && op !== 'maintenance.dict') {
+          op !== 'maintenance.launch' && op !== 'maintenance.dict' &&
+          op !== 'maintenance.open_dir') {
         return;
       }
       if (isOurs) state.pendingReqs.delete(reqId);
@@ -1081,13 +1198,24 @@
           state.recoveryRequired = false;
           if (code !== 'unchanged') {
             state.draftToken = '';
+            state.syncPageSizeSchemas = [];
+            state.userTouchedSyncSchemas.clear();
             setDirty(false);
           }
           if (values.reloadFailed === '1') {
             setStatus('warn', STATUS_TEXT.reload_failed);
             showAlert('warn', '部署完成，服务恢复失败', STATUS_TEXT.reload_failed, '', false);
           } else {
-            setStatus('ok', msg);
+            const remainingDiff = state.schemaPageOverrides.filter(
+              (ov) => ov.effectivePageSize !== state.savedPageSize);
+            if (code !== 'unchanged' && remainingDiff.length > 0) {
+              const desc = remainingDiff
+                .map((ov) => '「' + ov.schemaName + '」仍单独设为 ' + ov.effectivePageSize)
+                .join('、');
+              setStatus('warn', '全局默认候选数已设为 ' + state.savedPageSize + '，但' + desc + '；如需生效请勾选清除方案覆盖后保存。');
+            } else {
+              setStatus('ok', msg);
+            }
           }
         } else {
           setStatus('error', msg);
@@ -1123,6 +1251,12 @@
           setStatus('error', msg);
         } else {
           setStatus('', '正在关闭设置窗口并启动用户词典管理…');
+        }
+      } else if (op === 'maintenance.open_dir') {
+        if (ok) {
+          setStatus('ok', '已打开目标文件夹。');
+        } else {
+          setStatus('error', STATUS_TEXT[code] || values.diagnostic || STATUS_TEXT.open_dir_failed);
         }
       }
       return;

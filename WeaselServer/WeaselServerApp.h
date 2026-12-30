@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <winsparkle.h>
 
 #include "WeaselTrayIcon.h"
@@ -26,11 +27,34 @@ constexpr const char* kTestingFeedUrl =
 class WeaselServerApp {
  public:
   static bool execute(const fs::path& cmd, const std::wstring& args) {
-    const int show = cmd.filename().wstring() == L"HareDeployer.exe"
-                         ? SW_HIDE
-                         : SW_SHOWNORMAL;
+    if (_wcsicmp(cmd.filename().c_str(), L"HareDeployer.exe") == 0) {
+      const bool interactive =
+          (_wcsicmp(args.c_str(), L"/settings") == 0 ||
+           _wcsicmp(args.c_str(), L"/dict") == 0);
+      std::wstring cmdline = L"\"" + cmd.wstring() + L"\"";
+      if (!args.empty()) {
+        cmdline += L" " + args;
+      }
+      std::wstring workdir = cmd.parent_path().wstring();
+      STARTUPINFOW si = {sizeof(si)};
+      si.dwFlags = STARTF_USESHOWWINDOW;
+      si.wShowWindow = interactive ? SW_SHOWNORMAL : SW_HIDE;
+      PROCESS_INFORMATION pi = {};
+      if (!::CreateProcessW(cmd.c_str(), cmdline.data(), nullptr, nullptr,
+                            FALSE, CREATE_NO_WINDOW, nullptr,
+                            workdir.empty() ? nullptr : workdir.c_str(), &si,
+                            &pi)) {
+        return false;
+      }
+      if (interactive) {
+        ::AllowSetForegroundWindow(pi.dwProcessId);
+      }
+      ::CloseHandle(pi.hThread);
+      ::CloseHandle(pi.hProcess);
+      return true;
+    }
     return (uintptr_t)ShellExecuteW(NULL, NULL, cmd.c_str(), args.c_str(), NULL,
-                                    show) > 32;
+                                    SW_SHOWNORMAL) > 32;
   }
 
   static bool explore(const fs::path& path) {
@@ -74,10 +98,17 @@ class WeaselServerApp {
   int Run();
 
  protected:
+  struct AliveState {
+    std::mutex mu;
+    bool alive = true;
+  };
+
   void SetupMenuHandlers();
+  bool LaunchManualDeploy(const fs::path& deployer_path);
 
   weasel::Server m_server;
   weasel::UI m_ui;
   WeaselTrayIcon tray_icon;
   std::unique_ptr<RimeWithWeaselHandler> m_handler;
+  std::shared_ptr<AliveState> m_alive;
 };

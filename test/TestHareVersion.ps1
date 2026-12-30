@@ -381,7 +381,10 @@ try {
       'IfErrors uninst_setup_failed',
       'uninst_setup_failed:',
       'uninst_abort:',
-      'uninst_setup_ok:'
+      'uninst_setup_ok:',
+      'Var SetupRebootRequired',
+      '${If} $R0 == 3010',
+      'SetErrorLevel 3010'
     )) {
       Assert-True ($nsi.Contains($token)) "missing required token '$token' in output/install.nsi"
     }
@@ -463,10 +466,20 @@ try {
       'WeaselDeployer/SettingsPanel.cpp',
       'WeaselDeployer/WeaselDeployer.vcxproj',
       'WeaselTSF/LanguageBar.cpp',
-      'WeaselServer/WeaselServer.rc'
+      'WeaselServer/WeaselServer.rc',
+      'tools/test-post-install.ps1'
     )) {
       $res = Resolve-SuitesForChangedPaths -Paths @($p)
       Assert-True ($res.Suites -contains 'live') "expected live suite for $p, got: $($res.Suites -join ',')"
+    }
+
+    foreach ($multi in @(
+      @('WeaselDeployer/SettingsPanel.cpp', 'unknown.xyz'),
+      @('unknown.xyz', 'WeaselTSF/LanguageBar.cpp'),
+      @('unknown.xyz', 'tools/test-post-install.ps1')
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths $multi
+      Assert-True ($res.FallbackAll -and ($res.Suites -contains 'live')) "multi-path fallback lost live for $($multi -join ', '): $($res.Suites -join ',')"
     }
   }
 
@@ -477,6 +490,145 @@ try {
     $errors = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile($tpiPath, [ref]$tokens, [ref]$errors)
     Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+  }
+
+  # 9. tools/test-post-install.ps1 Gate C exit-code contract and VERSION derivation
+  Run-Check 'test-post-install.ps1: exit-code contract and VERSION derivation' {
+    $tpiPath = Join-Path $repoRoot 'tools\test-post-install.ps1'
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($tpiPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+    $paramNames = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+    Assert-True ($paramNames -contains 'AllowStaleHosts') 'missing param -AllowStaleHosts'
+
+    foreach ($fnName in @('Get-ExpectedDisplayVersion', 'Resolve-GateCExitDecision')) {
+      $fnAst = $ast.Find({
+        param($n)
+        $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName
+      }, $true)
+      Assert-True ($null -ne $fnAst) "missing function $fnName"
+      . ([scriptblock]::Create($fnAst.Extent.Text))
+    }
+
+    $verFile = Join-Path $tempRoot 'VERSION-sample'
+    [IO.File]::WriteAllText($verFile, "1.2.3`n", [Text.Encoding]::ASCII)
+    Assert-True ((Get-ExpectedDisplayVersion -VersionFilePath $verFile) -eq '1.2.3.0') 'expected 1.2.3.0'
+
+    $dPass = Resolve-GateCExitDecision -FailureCount 0 -StaleCount 0 -AllowStaleHosts $false -Mode 'Installed' -ElapsedSeconds 1.0
+    Assert-True ($dPass.ExitCode -eq 0 -and $dPass.Verdict -eq 'PASS' -and $dPass.Banner -match 'PASSED') "unexpected PASS decision: $($dPass | ConvertTo-Json -Compress)"
+
+    $dStale = Resolve-GateCExitDecision -FailureCount 0 -StaleCount 2 -AllowStaleHosts $false -Mode 'Installed' -ElapsedSeconds 1.0
+    Assert-True ($dStale.ExitCode -eq 3 -and $dStale.Verdict -eq 'RELOGIN_REQUIRED' -and $dStale.Banner -notmatch 'PASSED') "unexpected stale exit decision: $($dStale | ConvertTo-Json -Compress)"
+
+    $dAllowed = Resolve-GateCExitDecision -FailureCount 0 -StaleCount 2 -AllowStaleHosts $true -Mode 'Installed' -ElapsedSeconds 1.0
+    Assert-True ($dAllowed.ExitCode -eq 0 -and $dAllowed.Verdict -eq 'RELOGIN_REQUIRED' -and $dAllowed.Banner -notmatch 'PASSED') "unexpected -AllowStaleHosts decision: $($dAllowed | ConvertTo-Json -Compress)"
+
+    $dFail = Resolve-GateCExitDecision -FailureCount 1 -StaleCount 2 -AllowStaleHosts $false -Mode 'Installed' -ElapsedSeconds 1.0
+    Assert-True ($dFail.ExitCode -eq 1 -and $dFail.Verdict -eq 'FAIL' -and $dFail.Banner -notmatch 'PASSED') "unexpected fail-over-stale decision: $($dFail | ConvertTo-Json -Compress)"
+  }
+
+  # 10. build.bat README.txt refresh & installer-only provenance guard
+  Run-Check 'build.bat: README.txt refresh and installer-only provenance guard' {
+    $batPath = Join-Path $repoRoot 'build.bat'
+    $bat = [IO.File]::ReadAllText($batPath, [Text.Encoding]::UTF8)
+    Assert-True ($bat.Contains('HARE_ALLOW_VERSION_MISMATCH')) 'build.bat missing HARE_ALLOW_VERSION_MISMATCH override'
+    Assert-True ($bat.Contains('ProductVersion')) 'build.bat missing ProductVersion provenance check'
+    $instIdx = $bat.IndexOf(':build_installer_step')
+    Assert-True ($instIdx -ge 0) 'missing :build_installer_step'
+    $instSlice = $bat.Substring($instIdx, [Math]::Min(1200, $bat.Length - $instIdx))
+    Assert-True ($instSlice.Contains('README.md') -and $instSlice.Contains('output\README.txt')) ':build_installer_step must refresh output\README.txt from README.md'
+
+    $outReadme = Join-Path $repoRoot 'output\README.txt'
+    $srcReadme = Join-Path $repoRoot 'README.md'
+    if (Test-Path -LiteralPath $outReadme) {
+      $outText = [IO.File]::ReadAllText($outReadme, [Text.Encoding]::UTF8)
+      $srcText = [IO.File]::ReadAllText($srcReadme, [Text.Encoding]::UTF8)
+      Assert-True ($outText -eq $srcText) 'output\README.txt is stale relative to README.md'
+      Assert-True (-not $outText.Contains('%AppData%\Rime')) 'output\README.txt still references upstream %AppData%\Rime'
+      Assert-True (-not $outText.Contains('【小狼毫】輸入法')) 'output\README.txt still contains upstream Weasel header'
+    }
+  }
+
+  # 11. tools/test-post-install.ps1 Gate C partial-read accounting (M4)
+  Run-Check 'test-post-install.ps1: Gate C partial-read accounting (UNCHECKED vs STALE)' {
+    $tpiPath = Join-Path $repoRoot 'tools\test-post-install.ps1'
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($tpiPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+    $fnAst = $ast.Find({
+      param($n)
+      $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Evaluate-GateCProcessScan'
+    }, $true)
+    Assert-True ($null -ne $fnAst) 'missing Evaluate-GateCProcessScan in tools/test-post-install.ps1'
+    . ([scriptblock]::Create($fnAst.Extent.Text))
+
+    $diskX64 = [PSCustomObject]@{ Magic = 0x20B; TimeDateStamp = 0x11111111; SizeOfImage = 0x10000 }
+    $diskX86 = [PSCustomObject]@{ Magic = 0x10B; TimeDateStamp = 0x22222222; SizeOfImage = 0x20000 }
+
+    # 1) Unreadable PE header (PeHeaderValid=false) on non-.old module -> UNCHECKED, NOT false STALE
+    $rPeFail = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 0; PeHeaderReadFailures = 1; AccessError = $null
+      Modules = @([PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hare.dll'; Magic = 0; TimeDateStamp = 0; SizeOfImage = 0; PeHeaderValid = $false })
+    }
+    $ePeFail = Evaluate-GateCProcessScan -ScanResult $rPeFail -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($ePeFail.IsUnchecked -and -not $ePeFail.IsChecked -and $ePeFail.StaleModules.Count -eq 0 -and $ePeFail.Reason -match 'PeHeaderReadFailures=1') "unexpected PeHeaderValid=false result: $($ePeFail | ConvertTo-Json -Compress)"
+
+    # 2) PathLookupFailures > 0 with no modules -> UNCHECKED, NOT silent checked
+    $rPathFail = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 2; PeHeaderReadFailures = 0; AccessError = $null
+      Modules = @()
+    }
+    $ePathFail = Evaluate-GateCProcessScan -ScanResult $rPathFail -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($ePathFail.IsUnchecked -and -not $ePathFail.IsChecked -and $ePathFail.StaleModules.Count -eq 0 -and $ePathFail.Reason -match 'PathLookupFailures=2') "unexpected PathLookupFailures result: $($ePathFail | ConvertTo-Json -Compress)"
+
+    # 3) PathLookupFailures > 0 alongside confirmed .old mapping -> BOTH UNCHECKED and STALE
+    $rOldAndPartial = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 1; PeHeaderReadFailures = 0; AccessError = $null
+      Modules = @([PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hare.dll.old.0'; Magic = 0; TimeDateStamp = 0; SizeOfImage = 0; PeHeaderValid = $false })
+    }
+    $eOldAndPartial = Evaluate-GateCProcessScan -ScanResult $rOldAndPartial -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($eOldAndPartial.IsUnchecked -and $eOldAndPartial.StaleModules.Count -eq 1) "expected both UNCHECKED and STALE for .old + PathLookupFailures"
+
+    # 4) ModuleEnumFailed -> UNCHECKED
+    $rEnumFail = [PSCustomObject]@{
+      ModuleEnumFailed = $true; PathLookupFailures = 0; PeHeaderReadFailures = 0; AccessError = 'OpenProcess failed win32=5'
+      Modules = @()
+    }
+    $eEnumFail = Evaluate-GateCProcessScan -ScanResult $rEnumFail -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($eEnumFail.IsUnchecked -and $eEnumFail.StaleModules.Count -eq 0 -and $eEnumFail.Reason -match 'OpenProcess failed') "unexpected ModuleEnumFailed result"
+
+    # 5) Valid PE header mismatch -> checked and STALE
+    $rMismatch = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 0; PeHeaderReadFailures = 0; AccessError = $null
+      Modules = @([PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hare.dll'; Magic = 0x20B; TimeDateStamp = 0x99999999; SizeOfImage = 0x10000; PeHeaderValid = $true })
+    }
+    $eMismatch = Evaluate-GateCProcessScan -ScanResult $rMismatch -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($eMismatch.IsChecked -and -not $eMismatch.IsUnchecked -and $eMismatch.StaleModules.Count -eq 1) "expected checked+STALE for valid PE mismatch"
+
+    # 6) Valid PE header match -> checked and current
+    $rMatch = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 0; PeHeaderReadFailures = 0; AccessError = $null
+      Modules = @([PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hare.dll'; Magic = 0x20B; TimeDateStamp = 0x11111111; SizeOfImage = 0x10000; PeHeaderValid = $true })
+    }
+    $eMatch = Evaluate-GateCProcessScan -ScanResult $rMatch -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($eMatch.IsChecked -and $eMatch.StaleModules.Count -eq 0 -and $eMatch.CurrentModules.Count -eq 1) "expected checked+current for matching PE"
+
+    # 7) Directory containing '.old' (D:\Hare.old\hare.dll): filename is NOT *.old.<digits>
+    $rDirOldValid = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 0; PeHeaderReadFailures = 0; AccessError = $null
+      Modules = @([PSCustomObject]@{ MappedPath = 'D:\Hare.old\hare.dll'; Magic = 0x20B; TimeDateStamp = 0x11111111; SizeOfImage = 0x10000; PeHeaderValid = $true })
+    }
+    $eDirOldValid = Evaluate-GateCProcessScan -ScanResult $rDirOldValid -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($eDirOldValid.IsChecked -and $eDirOldValid.StaleModules.Count -eq 0 -and $eDirOldValid.CurrentModules.Count -eq 1) "D:\Hare.old\hare.dll with valid PE must NOT be stale"
+
+    $rDirOldInvalid = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 0; PeHeaderReadFailures = 1; AccessError = $null
+      Modules = @([PSCustomObject]@{ MappedPath = 'D:\Hare.old\hare.dll'; Magic = 0; TimeDateStamp = 0; SizeOfImage = 0; PeHeaderValid = $false })
+    }
+    $eDirOldInvalid = Evaluate-GateCProcessScan -ScanResult $rDirOldInvalid -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
+    Assert-True ($eDirOldInvalid.IsUnchecked -and -not $eDirOldInvalid.IsChecked -and $eDirOldInvalid.StaleModules.Count -eq 0) "D:\Hare.old\hare.dll with invalid PE must be UNCHECKED, NOT stale"
   }
 } finally {
   if (Test-Path -LiteralPath $tempRoot) {

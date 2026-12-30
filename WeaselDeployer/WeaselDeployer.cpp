@@ -109,6 +109,16 @@ int wmain(int argc, wchar_t* argv[]) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
     ret = 1;
+    if (argc == 2 && IsOption(argv[1], L"/settings")) {
+      HWND existing = ::FindWindowW(L"HareCloudSyncSettings", nullptr);
+      if (existing && ::IsWindow(existing)) {
+        if (::IsIconic(existing)) {
+          ::ShowWindow(existing, SW_RESTORE);
+        }
+        ::SetForegroundWindow(existing);
+        ret = 0;
+      }
+    }
   } else {
     owns_mutex = true;
     ret = Run(argc, argv, &exit_action);

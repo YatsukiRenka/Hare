@@ -1515,6 +1515,26 @@ bool HasProtectedBaseFileCollision(const fs::path& user_dir,
   return false;
 }
 
+bool RelocatePublishedAbsentFileChecked(
+    const std::filesystem::path& target_path,
+    const std::filesystem::path& relocate_path,
+    const weasel::FileHashSnapshot& expected_published_snapshot,
+    const std::string& expected_published_sha256,
+    bool* out_conflict,
+    std::string* out_err) {
+  if (expected_published_snapshot.state != weasel::FileHashState::kPresent ||
+      expected_published_sha256.empty()) {
+    if (out_conflict)
+      *out_conflict = true;
+    if (out_err)
+      *out_err = "Missing published snapshot/SHA-256 for absent rollback";
+    return false;
+  }
+  return RollbackAbsentRelocateChecked(
+      target_path, relocate_path, expected_published_snapshot.hash,
+      expected_published_sha256, out_conflict, out_err);
+}
+
 SettingsTransactionResult ExecuteSettingsTransaction(
     const SettingsTransactionRequest& request,
     RimeApi* rime,
@@ -1927,6 +1947,8 @@ SettingsTransactionResult ExecuteSettingsTransaction(
   weasel::FileHashSnapshot published_snap;
   published_snap.state = weasel::FileHashState::kPresent;
   published_snap.hash = weasel::ComputeContentHash64(request.proposed_bytes);
+  result.published_snapshot = published_snap;
+  result.published_sha256 = proposed_sha;
   result.changed_targets.push_back(target_path);
 
   // Helper running the appropriate checked Rime deployment.

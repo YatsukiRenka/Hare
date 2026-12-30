@@ -146,6 +146,8 @@ public:
 protected:
     void Initialise();
     void InstallIconPending();
+    BOOL SetIconInternal(HICON hIcon, BOOL bTakeOwnership);
+    void ReplaceOwnedIcon(HICON hIcon, BOOL bTakeOwnership);
     ATOM RegisterClass(HINSTANCE hInstance);
 
     virtual void CustomizeMenu(HMENU) {}
@@ -159,6 +161,7 @@ protected:
 
     BOOL            m_bEnabled;         // does O/S support tray icon?
     BOOL            m_bHidden;          // Has the icon been hidden?
+    BOOL            m_bUserHidden;      // Caller explicitly requested hidden icon
     BOOL            m_bRemoved;         // Has the icon been removed?
     BOOL            m_bShowIconPending; // Show the icon once tha taskbar has been created
     BOOL            m_bWin2K;           // Use new W2K features?
@@ -168,6 +171,7 @@ protected:
     int				m_nCurrentIcon;
     time_t			m_StartTime;
     int				m_nAnimationPeriod;
+    HICON			m_hOwnedIcon;
     HICON			m_hSavedIcon;
     UINT			m_DefaultMenuItemID;
     BOOL			m_DefaultMenuItemByPos;
@@ -190,7 +194,7 @@ protected:
 
 // message map functions
 public:
-	LRESULT OnTimer(UINT nIDEvent);
+	virtual LRESULT OnTimer(UINT_PTR nIDEvent);
     LRESULT OnTaskbarCreated(WPARAM wParam, LPARAM lParam);
 #ifndef _WIN32_WCE
 	LRESULT OnSettingChange(UINT uFlags, LPCTSTR lpszSection);

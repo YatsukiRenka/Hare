@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 #include <mutex>
+#include <vector>
 
 #include <rime_api.h>
 
@@ -74,7 +75,18 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
                          bool val);
   virtual void UpdateColorTheme(BOOL darkMode);
 
+  using DeployNotifyCallback = std::function<void(const std::string& value,
+                                                  const std::wstring& title,
+                                                  const std::wstring& body,
+                                                  bool is_error)>;
+
   void OnUpdateUI(std::function<void()> const& cb);
+  void OnDeployNotify(DeployNotifyCallback const& cb);
+  bool IsDeployNotificationEnabled() const;
+  static void FormatDeployNotification(const std::string& value,
+                                       std::wstring& title,
+                                       std::wstring& body,
+                                       bool& is_error);
 
  private:
   void _Setup();
@@ -117,6 +129,16 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   std::map<std::string, bool> m_show_notifications;
   std::map<std::string, bool> m_show_notifications_base;
   std::function<void()> _UpdateUICallback;
+  DeployNotifyCallback _DeployNotifyCallback;
+
+  struct PendingDeployNotification {
+    std::string value;
+    std::wstring title;
+    std::wstring body;
+    bool is_error = false;
+  };
+  bool m_buffering_startup_deploy = false;
+  std::vector<PendingDeployNotification> m_pending_startup_deploy;
 
   static void OnNotify(void* context_object,
                        uintptr_t session_id,

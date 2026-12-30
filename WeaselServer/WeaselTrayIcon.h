@@ -4,6 +4,7 @@
 #include "SystemTraySDK.h"
 
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 
 #define WM_WEASEL_TRAY_NOTIFY (WEASEL_IPC_LAST_COMMAND + 100)
@@ -60,6 +61,13 @@ class WeaselTrayIcon : public CSystemTray {
     DISABLED,
   };
 
+  struct PendingDeployNotification {
+    std::string value;
+    std::wstring title;
+    std::wstring body;
+    bool is_error = false;
+  };
+
   WeaselTrayIcon(weasel::UI& ui);
 
   BOOL Create(HWND hTargetWnd);
@@ -67,15 +75,32 @@ class WeaselTrayIcon : public CSystemTray {
   // Captures the tray-relevant state and posts a refresh request to the server
   // message thread. Never calls Shell_NotifyIcon itself.
   void RequestRefresh();
+  void RequestDeployBalloon(const std::string& value,
+                            const std::wstring& title,
+                            const std::wstring& body,
+                            bool is_error);
+  bool TryBeginManualDeploy(uint64_t* out_seq);
+  void CompleteManualDeploy(uint64_t seq,
+                            bool succeeded,
+                            bool allow_success_balloon,
+                            const std::wstring& title,
+                            const std::wstring& body);
   void DisableRefresh();
 
   // Runs on the server message thread (no g_api_mutex held).
   void ApplyRefresh();
 
+  LRESULT OnTrayNotification(WPARAM uID, LPARAM lEvent) override;
+  LRESULT OnTimer(UINT_PTR nIDEvent) override;
+
  protected:
   virtual void CustomizeMenu(HMENU hMenu);
 
   void Refresh(const WeaselTrayIconState& state);
+  void ApplyDeployBalloon(const PendingDeployNotification& note);
+  void CancelTempBalloonTimer();
+  void FinishTempBalloon();
+  void PostServiceNotifyLocked();
 
   weasel::UIStyle& m_style;
   weasel::Status& m_status;
@@ -84,11 +109,27 @@ class WeaselTrayIcon : public CSystemTray {
   std::wstring m_schema_ascii_icon;
   bool m_disabled;
 
+  // UI-thread-only temporary balloon icon state.
+  static constexpr UINT_PTR kTempBalloonTimerId = 4568;
+  static constexpr UINT kTempBalloonTimeoutMs = 5000;
+  bool m_last_display_tray_icon = false;
+  bool m_last_disabled = false;
+  bool m_temp_balloon_active = false;
+
   // Guarded by m_state_mutex.
   bool m_refresh_enabled = true;
   bool m_refresh_pending = false;
+  bool m_deploy_notify_pending = false;
+  bool m_service_notify_posted = false;
   bool m_refresh_in_progress = false;
+  bool m_manual_deploy_active = false;
+  uint64_t m_manual_deploy_seq = 0;
+  bool m_manual_deploy_rime_failed = false;
+  std::wstring m_manual_deploy_rime_fail_title;
+  std::wstring m_manual_deploy_rime_fail_body;
+  ULONGLONG m_last_manual_deploy_end_tick = 0;
   WeaselTrayIconState m_pending_state;
+  PendingDeployNotification m_pending_deploy;
   std::mutex m_state_mutex;
   std::condition_variable m_state_cv;
 };

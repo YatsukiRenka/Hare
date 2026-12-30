@@ -10,15 +10,94 @@
 
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
+static bool IsAbsoluteLocalPath(const std::wstring& path) {
+  return path.size() >= 3 &&
+         ((path[0] >= L'A' && path[0] <= L'Z') ||
+          (path[0] >= L'a' && path[0] <= L'z')) &&
+         path[1] == L':' && (path[2] == L'\\' || path[2] == L'/');
+}
+
+static std::wstring ReadHareWeaselRoot() {
+  constexpr LPCWSTR kHareRegKey = L"Software\\Rime\\Hare";
+  constexpr LPCWSTR kWeaselRootValue = L"WeaselRoot";
+  HKEY hKey = nullptr;
+  LSTATUS st = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kHareRegKey, 0,
+                             KEY_READ | KEY_WOW64_32KEY, &hKey);
+  if (st != ERROR_SUCCESS || !hKey) {
+    return L"";
+  }
+  DWORD byte_len = 0;
+  st = RegGetValueW(hKey, nullptr, kWeaselRootValue, RRF_RT_REG_SZ, nullptr,
+                    nullptr, &byte_len);
+  if (st != ERROR_SUCCESS || byte_len < sizeof(WCHAR)) {
+    RegCloseKey(hKey);
+    return L"";
+  }
+  std::wstring dir(byte_len / sizeof(WCHAR) + 1, L'\0');
+  DWORD buf_bytes = static_cast<DWORD>(dir.size() * sizeof(WCHAR));
+  st = RegGetValueW(hKey, nullptr, kWeaselRootValue, RRF_RT_REG_SZ, nullptr,
+                    &dir[0], &buf_bytes);
+  RegCloseKey(hKey);
+  if (st != ERROR_SUCCESS) {
+    return L"";
+  }
+  const size_t nul = dir.find(L'\0');
+  if (nul != std::wstring::npos) {
+    dir.resize(nul);
+  }
+  while (dir.size() > 3 && (dir.back() == L'\\' || dir.back() == L'/')) {
+    dir.pop_back();
+  }
+  if (!IsAbsoluteLocalPath(dir)) {
+    return L"";
+  }
+  return dir;
+}
+
+static HMENU LoadPopupMenuFromServerExe(LANGID langid) {
+  const std::wstring root = ReadHareWeaselRoot();
+  if (root.empty()) {
+    return nullptr;
+  }
+  std::wstring server_path = root;
+  if (server_path.back() != L'\\' && server_path.back() != L'/') {
+    server_path += L'\\';
+  }
+  server_path += L"HareServer.exe";
+  HMODULE hMod = LoadLibraryExW(
+      server_path.c_str(), nullptr,
+      LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+  if (!hMod) {
+    return nullptr;
+  }
+  HMENU hMenu = nullptr;
+  HRSRC hRes = FindResourceExW(hMod, RT_MENU, MAKEINTRESOURCEW(IDR_MENU_POPUP),
+                               langid);
+  if (hRes) {
+    HGLOBAL hMem = LoadResource(hMod, hRes);
+    if (hMem) {
+      LPCVOID pTemplate = LockResource(hMem);
+      if (pTemplate) {
+        hMenu = LoadMenuIndirectW(static_cast<const MENUTEMPLATEW*>(pTemplate));
+      }
+    }
+  }
+  FreeLibrary(hMod);
+  return hMenu;
+}
+
 static HMENU LoadLocalizedPopupMenu() {
   const LANGID langid = get_language_id();
+  if (HMENU hServerMenu = LoadPopupMenuFromServerExe(langid)) {
+    return hServerMenu;
+  }
   if (langid == TEXTSERVICE_LANGID_HANS) {
-    return LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANS));
+    return LoadMenuW(g_hInst, MAKEINTRESOURCEW(IDR_MENU_POPUP_HANS));
   }
   if (langid == TEXTSERVICE_LANGID_HANT) {
-    return LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANT));
+    return LoadMenuW(g_hInst, MAKEINTRESOURCEW(IDR_MENU_POPUP_HANT));
   }
-  return LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+  return LoadMenuW(g_hInst, MAKEINTRESOURCEW(IDR_MENU_POPUP));
 }
 
 static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
@@ -44,16 +123,6 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
       }
     }
   }
-}
-
-static LPCWSTR GetWeaselRegName() {
-  LPCWSTR WEASEL_REG_NAME_;
-  if (is_wow64())
-    WEASEL_REG_NAME_ = L"Software\\WOW6432Node\\Rime\\Hare";
-  else
-    WEASEL_REG_NAME_ = L"Software\\Rime\\Hare";
-
-  return WEASEL_REG_NAME_;
 }
 
 static bool open(const std::wstring& path) {
@@ -300,9 +369,7 @@ void CLangBarItemButton::SetLangbarStatus(DWORD dwStatus, BOOL fSet) {
 }
 
 std::wstring WeaselTSF::_GetRootDir() {
-  std::wstring dir{};
-  RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(), L"WeaselRoot", dir);
-  return dir;
+  return ReadHareWeaselRoot();
 }
 
 void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
@@ -310,8 +377,8 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
   switch (wID) {
     case ID_WEASELTRAY_RERUN_SERVICE:
     case ID_WEASELTRAY_INSTALLDIR:
-      if (RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(),
-                            L"WeaselRoot", dir) == ERROR_SUCCESS) {
+      dir = _GetRootDir();
+      if (!dir.empty()) {
         if (wID == ID_WEASELTRAY_RERUN_SERVICE) {
           std::thread th([dir]() {
             ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
@@ -341,6 +408,12 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
       break;
     case ID_WEASELTRAY_FORUM:
       open(L"https://rime.im/discuss/");
+      break;
+    case ID_WEASELTRAY_SETTINGS:
+    case ID_WEASELTRAY_DICT_MANAGEMENT:
+    case ID_WEASELTRAY_CLOUD_SETTINGS:
+      AllowSetForegroundWindow(ASFW_ANY);
+      m_client.TrayCommand(wID);
       break;
     default:
       m_client.TrayCommand(wID);

@@ -1935,6 +1935,44 @@ void SettingsPanel::InitSchemasController() {
     ::PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
     return true;
   };
+  cb.open_directory = [this](const std::string& dir_key,
+                             std::string* out_diag) -> bool {
+    std::filesystem::path target_dir;
+    if (dir_key == "user") {
+      target_dir = bound_user_dir_.path;
+    } else if (dir_key == "install") {
+      target_dir = WeaselSharedDataPath().parent_path();
+      if (target_dir.empty()) {
+        WCHAR exe_path[MAX_PATH] = {0};
+        const DWORD len =
+            ::GetModuleFileNameW(nullptr, exe_path, _countof(exe_path));
+        if (len > 0 && len < _countof(exe_path)) {
+          target_dir = std::filesystem::path(exe_path).parent_path();
+        }
+      }
+    } else if (dir_key == "log") {
+      target_dir = WeaselLogPath();
+    } else {
+      if (out_diag)
+        *out_diag = "unsupported_dir_key";
+      return false;
+    }
+    std::error_code ec;
+    if (target_dir.empty() || !std::filesystem::exists(target_dir, ec) || ec ||
+        !std::filesystem::is_directory(target_dir, ec) || ec) {
+      if (out_diag)
+        *out_diag = "target_dir_not_found";
+      return false;
+    }
+    const HINSTANCE rc = ::ShellExecuteW(
+        m_hWnd, L"explore", target_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(rc) <= 32) {
+      if (out_diag)
+        *out_diag = "shell_execute_failed";
+      return false;
+    }
+    return true;
+  };
   schemas_panel_ = std::make_unique<SchemasPanelController>(
       std::move(cb), config_coordinator_.get());
 }
@@ -2468,13 +2506,23 @@ void SettingsPanel::RevealOnce() {
     revealed_once_ = true;
     appearance_ = ReadSettingsAppearance();
     ApplySettingsWindowTheme(m_hWnd, appearance_);
-    ::ShowWindow(m_hWnd, SW_SHOW);
-    // HareServer launches HareDeployer.exe with SW_HIDE, which Windows may
-    // apply to the first ShowWindow call in this process. Verify actual
-    // visibility and force SWP_SHOWWINDOW if needed.
+    ::ShowWindow(m_hWnd, SW_SHOWNORMAL);
+    // Win32 consumes STARTUPINFO.wShowWindow only on the first ShowWindow call.
+    // Repeat SW_SHOWNORMAL if an external caller launched us with SW_HIDE.
     if (!::IsWindowVisible(m_hWnd)) {
-      ::SetWindowPos(m_hWnd, nullptr, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
+      ::ShowWindow(m_hWnd, SW_SHOWNORMAL);
+    }
+    ::SetWindowPos(m_hWnd, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    ::BringWindowToTop(m_hWnd);
+    ::SetForegroundWindow(m_hWnd);
+    if (::GetForegroundWindow() != m_hWnd) {
+      FLASHWINFO fwi = {sizeof(fwi)};
+      fwi.hwnd = m_hWnd;
+      fwi.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+      fwi.uCount = 3;
+      fwi.dwTimeout = 0;
+      ::FlashWindowEx(&fwi);
     }
     ::UpdateWindow(m_hWnd);
   }

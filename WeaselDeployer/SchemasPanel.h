@@ -63,6 +63,8 @@ struct SchemasPanelHostCallbacks {
   std::function<void()> on_switcher_committed;
   std::function<void()> on_workspace_redeployed;
   std::function<bool()> request_dict_handoff;
+  std::function<bool(const std::string& dir_key, std::string* out_diag)>
+      open_directory;
 
   bool synchronous_workers_for_test = false;
   bool fail_rng_for_test = false;
@@ -97,6 +99,8 @@ class SchemasPanelController {
     std::string revision_token;
     std::vector<std::string> enabled_schema_ids;
     std::vector<std::string> hotkeys;
+    std::vector<std::string> sync_page_size_schemas;
+    std::map<std::string, SchemaCustomFileBaseline> schema_custom_baselines;
     int page_size = 5;
     bool schemas_modified = false;
     bool hotkeys_modified = false;
@@ -114,6 +118,7 @@ class SchemasPanelController {
   void HandleMaintenanceTools(uint64_t request_id, const SkinFields& fields);
   void HandleMaintenanceLaunch(uint64_t request_id, const SkinFields& fields);
   void HandleMaintenanceDict(uint64_t request_id, const SkinFields& fields);
+  void HandleMaintenanceOpenDir(uint64_t request_id, const SkinFields& fields);
 
   void PostSchemasListPage(uint64_t request_id,
                            uint64_t page,

@@ -201,7 +201,6 @@ function Resolve-SuitesForChangedPaths {
   $allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'version')
   $picked = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
   $fallbackAll = $false
-  $includeLive = $false
   foreach ($p in $Paths) {
     if ($p -match '^(README\.md|CHANGELOG\.md|docs/|LICENSE\.txt$)') {
       continue
@@ -223,20 +222,17 @@ function Resolve-SuitesForChangedPaths {
       [void]$picked.Add('symbols')
     } elseif ($p -match '^(WeaselDeployer/|test/TestStage9Core/|tools/test-stage9\.bat$)') {
       [void]$picked.Add('stage9')
-    } elseif ($p -match '^(WeaselTSF/|WeaselServer/)') {
-      $includeLive = $true
+    } elseif ($p -match '^(WeaselTSF/|WeaselServer/|tools/test-post-install\.ps1$)') {
+      [void]$picked.Add('live')
       $fallbackAll = $true
-      break
-    } elseif ($p -match '^(WeaselSetup/|RimeWithWeasel/|WeaselIPC/|WeaselIPCServer/|include/|build\.bat$|weasel\.sln$|env\.bat|tools/verify-hare\.ps1$|tools/test-post-install\.ps1$|\.vcxproj$)' -or $p -match '\.vcxproj$') {
+    } elseif ($p -match '^(WeaselSetup/|RimeWithWeasel/|WeaselIPC/|WeaselIPCServer/|include/|build\.bat$|weasel\.sln$|env\.bat|tools/verify-hare\.ps1$|\.vcxproj$)' -or $p -match '\.vcxproj$') {
       $fallbackAll = $true
-      break
     } else {
       $fallbackAll = $true
-      break
     }
   }
   if ($fallbackAll) {
-    $suites = if ($includeLive) { $allTestSuites + @('live') } else { $allTestSuites }
+    $suites = if ($picked.Contains('live')) { $allTestSuites + @('live') } else { $allTestSuites }
     return [PSCustomObject]@{ Suites = $suites; FallbackAll = $true }
   }
   return [PSCustomObject]@{ Suites = @($picked); FallbackAll = $false }
@@ -393,7 +389,7 @@ try {
   Initialize-BaseEnvironment
 
   $needsCppSuites = ($mode -eq 'full') -or ($resolvedSuites | Where-Object { $_ -in @('skins', 'import', 'symbols', 'stage9', 'cloud') })
-  $needsProductBuild = ($mode -eq 'fast') -and $resolvedSuites.Contains('product') -and (-not $NoBuild)
+  $needsProductBuild = ($mode -eq 'fast') -and ($resolvedSuites.Contains('product') -or $resolvedSuites.Contains('live')) -and (-not $NoBuild)
   $needsVs = (-not $NoBuild) -and ($needsProductBuild -or $needsCppSuites) -and ($mode -ne 'installer-only')
 
   if ($needsVs) {
@@ -466,7 +462,7 @@ try {
     if ($resolvedSuites.Count -eq 0) {
       Write-Host '[INFO] No suites selected to run.'
     } else {
-      if ($resolvedSuites.Contains('symbols') -or $resolvedSuites.Contains('stage9') -or $resolvedSuites.Contains('product')) {
+      if ($resolvedSuites.Contains('symbols') -or $resolvedSuites.Contains('stage9') -or $resolvedSuites.Contains('product') -or $resolvedSuites.Contains('live')) {
         Invoke-TimedStep -Name 'Stage Hare Lua assets' -Action {
           & cmd.exe /d /c "call `"$repoRoot\tools\stage-hare-data.bat`""
           if ($LASTEXITCODE -ne 0) { throw "stage-hare-data.bat failed (exit $LASTEXITCODE)" }
@@ -490,7 +486,7 @@ try {
       $cppSelected = @($resolvedSuites | Where-Object { $_ -in @('skins', 'import', 'symbols', 'stage9', 'cloud') })
       if ($cppSelected.Count -gt 0) {
         if (-not $NoBuild) {
-          $verMode = if ($resolvedSuites.Contains('product')) { 'build' } else { 'numeric' }
+          $verMode = if ($resolvedSuites.Contains('product') -or $resolvedSuites.Contains('live')) { 'build' } else { 'numeric' }
           Invoke-TimedStep -Name "Resolve version & render weasel.props ($verMode)" -Action {
             Resolve-VersionAndRenderProps -Mode $verMode
           }

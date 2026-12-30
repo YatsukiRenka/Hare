@@ -172,6 +172,8 @@ if %build_data% == 1 set stage_hare_lua=1
 if %build_weasel% == 1 set stage_hare_lua=1
 if %build_installer% == 1 set stage_hare_lua=1
 if %stage_hare_lua% == 1 (
+  copy /Y "%WEASEL_ROOT%\README.md" "%WEASEL_ROOT%\output\README.txt" >nul
+  if errorlevel 1 goto error
   call "%WEASEL_ROOT%\tools\stage-hare-data.bat"
   if errorlevel 1 goto error
 )
@@ -263,6 +265,8 @@ if %build_arm64% == 1 (
 :build_installer_step
 if %build_installer% == 0 goto end
 cd /d %WEASEL_ROOT%
+copy /Y "%WEASEL_ROOT%\README.md" "%WEASEL_ROOT%\output\README.txt" >nul
+if errorlevel 1 goto error
 for %%f in (
   "output\hare.dll"
   "output\harex64.dll"
@@ -283,6 +287,11 @@ for %%f in (
     goto error
   )
 )
+if %build_installer_only% == 0 goto skip_provenance_check
+if "%HARE_ALLOW_VERSION_MISMATCH%"=="1" goto skip_provenance_check
+powershell.exe -NoProfile -Command "$exp = $env:PRODUCT_VERSION; $bins = @('output\HareDeployer.exe','output\HareServer.exe','output\harex64.dll','output\hare.dll','output\HareSetup.exe','output\Win32\HareDeployer.exe','output\Win32\HareServer.exe'); $bad = @(); foreach ($b in $bins) { $pv = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $b).Path).ProductVersion; if ($pv -ne $exp) { $bad += ($b + ' (' + $pv + ' != ' + $exp + ')') } }; if ($bad.Count -gt 0) { Write-Error ('Staged PE ProductVersion mismatch (expected ' + $exp + '; set HARE_ALLOW_VERSION_MISMATCH=1 to override): ' + ($bad -join '; ')); exit 1 }"
+if errorlevel 1 goto error
+:skip_provenance_check
 "%ProgramFiles(x86)%"\NSIS\Bin\makensis.exe ^
   /DWEASEL_VERSION=%WEASEL_VERSION% ^
   /DWEASEL_BUILD=%WEASEL_BUILD% ^
@@ -345,9 +354,9 @@ rem build boost
 
 rem ---------------------------------------------------------------------------
 :build_data
-  copy %WEASEL_ROOT%\LICENSE.txt output\
-  copy %WEASEL_ROOT%\README.md output\README.txt
-  copy %WEASEL_ROOT%\plum\rime-install.bat output\
+  copy /Y %WEASEL_ROOT%\LICENSE.txt output\
+  copy /Y %WEASEL_ROOT%\README.md output\README.txt
+  copy /Y %WEASEL_ROOT%\plum\rime-install.bat output\
   set plum_dir=plum
   set rime_dir=output/data
   set WSLENV=plum_dir:rime_dir

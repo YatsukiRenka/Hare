@@ -125,6 +125,27 @@
 
 #schemas-root .sc-dir-compare { display: flex; flex-direction: column; gap: 4px; }
 #schemas-root .sc-dir-label { font-size: 12px; color: var(--muted); }
+#schemas-root .sc-dir-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+#schemas-root .sc-override-box {
+  padding: 8px 12px;
+  border: 1px solid var(--warn);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12px;
+}
+#schemas-root .sc-override-summary { color: var(--fg); line-height: 1.5; }
+#schemas-root .sc-override-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+#schemas-root .sc-override-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--fg);
+  cursor: pointer;
+  line-height: 1.4;
+}
+#schemas-root .sc-override-checkbox { margin: 2px 0 0; flex: 0 0 auto; }
 
 #schemas-root .sc-tool-row {
   display: flex;

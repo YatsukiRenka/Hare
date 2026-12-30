@@ -56,6 +56,7 @@ RequestExecutionLevel admin
 Var IsReinstall
 Var BaseDir
 Var SetupMode
+Var SetupRebootRequired
 
 ;--------------------------------
 ; Pages
@@ -169,6 +170,7 @@ toquit:
   ${EndIf}
 
   StrCpy $IsReinstall "0"
+  StrCpy $SetupRebootRequired "0"
 
   SetRegView 32
   ReadRegStr $R0 HKLM "${REG_HARE_KEY}" "InstallDir"
@@ -380,7 +382,9 @@ mode_done:
   ClearErrors
   ExecWait '"$INSTDIR\HareSetup.exe" $SetupMode' $R0
   IfErrors setup_failed
-  ${If} $R0 != 0
+  ${If} $R0 == 3010
+    StrCpy $SetupRebootRequired "1"
+  ${ElseIf} $R0 != 0
     Goto setup_failed
   ${EndIf}
   Goto setup_ok
@@ -450,8 +454,12 @@ auto_check_done:
 
   Exec '"$INSTDIR\HareServer.exe"'
 
-  ${If} $IsReinstall == "1"
+  ${If} $SetupRebootRequired == "1"
+  ${OrIf} $IsReinstall == "1"
     SetRebootFlag true
+    ${If} ${Silent}
+      SetErrorLevel 3010
+    ${EndIf}
   ${EndIf}
 
 SectionEnd
@@ -479,12 +487,15 @@ SectionEnd
 
 Section "Uninstall"
 
+  StrCpy $SetupRebootRequired "0"
   ExecWait '"$INSTDIR\HareServer.exe" /quit'
 
   ClearErrors
   ExecWait '"$INSTDIR\HareSetup.exe" /u' $R0
   IfErrors uninst_setup_failed
-  ${If} $R0 != 0
+  ${If} $R0 == 3010
+    StrCpy $SetupRebootRequired "1"
+  ${ElseIf} $R0 != 0
     Goto uninst_setup_failed
   ${EndIf}
   Goto uninst_setup_ok
@@ -535,5 +546,10 @@ uninst_setup_ok:
 
   ; Prompt reboot
   SetRebootFlag true
+  ${If} $SetupRebootRequired == "1"
+    ${If} ${Silent}
+      SetErrorLevel 3010
+    ${EndIf}
+  ${EndIf}
 
 SectionEnd

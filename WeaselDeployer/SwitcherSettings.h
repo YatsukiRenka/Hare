@@ -37,6 +37,26 @@ struct SwitcherSchemaItem {
   std::optional<int> effective_page_size;
 };
 
+struct SchemaCustomFileBaseline {
+  weasel::FileHashSnapshot snapshot;
+  std::string sha256;
+};
+
+struct SchemaPageSizeOverride {
+  std::string schema_id;
+  std::string schema_name;
+  int effective_page_size = 0;
+  bool direct_custom_patch = false;
+  bool source_defined = false;
+  weasel::FileHashSnapshot custom_file_snapshot;
+  std::string custom_file_sha256;
+};
+
+struct RecoveryTargetRecord {
+  ConfigTarget target;
+  std::wstring backup_path;
+};
+
 struct SwitcherSnapshot {
   bool ok = false;
   std::string code;
@@ -51,6 +71,8 @@ struct SwitcherSnapshot {
   // remaining available schemas.
   std::vector<SwitcherSchemaItem> schemas;
   std::vector<std::string> enabled_schema_ids;
+  std::vector<SchemaPageSizeOverride> page_size_overrides;
+  std::map<std::string, SchemaCustomFileBaseline> schema_custom_baselines;
   std::vector<std::string> hotkeys;
   std::vector<std::string> default_hotkeys;
   int global_page_size = 5;
@@ -69,6 +91,10 @@ struct SwitcherDraftChanges {
 
   bool update_page_size = false;
   int page_size = 5;
+
+  // Explicitly opted-in enabled schema IDs whose menu/page_size override
+  // should be removed (or synced when hardcoded in <schema>.schema.yaml).
+  std::vector<std::string> sync_page_size_schemas;
 };
 
 struct SwitcherPatchPlan {
@@ -88,6 +114,8 @@ struct SwitcherApplyRequest {
   weasel::FileHashSnapshot expected_default_snapshot;
   std::string expected_default_sha256;
   uint64_t expected_dependency_fingerprint = 0;
+  std::map<std::string, SchemaCustomFileBaseline>
+      expected_schema_custom_baselines;
   SwitcherDraftChanges changes;
 };
 
@@ -102,6 +130,8 @@ struct SwitcherApplyResult {
   bool recovery_required = false;
   bool reload_pending = false;
   bool reload_failed = false;
+  std::vector<std::string> synced_page_size_schemas;
+  std::vector<RecoveryTargetRecord> recovery_targets;
   SwitcherSnapshot refreshed_snapshot;
 
   bool Succeeded() const {

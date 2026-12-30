@@ -154,6 +154,8 @@ struct SettingsTransactionResult {
   std::vector<std::filesystem::path> changed_targets;
   weasel::FileHashSnapshot final_snapshot;
   std::string final_sha256;
+  weasel::FileHashSnapshot published_snapshot;
+  std::string published_sha256;
   // True iff the post-release on-disk target still matches what Hare just
   // published (H2: prevents binding caller text / writable revision to an
   // external post-publish modification).
@@ -170,6 +172,17 @@ struct SettingsTransactionResult {
            code == ConfigTransactionCode::kReloadFailed;
   }
 };
+
+// Recoverably relocates a previously-absent file that Hare just published into
+// `relocate_path`, verifying that the live file still matches the exact
+// published snapshot and SHA-256 while holding a FILE_SHARE_READ-only lock.
+bool RelocatePublishedAbsentFileChecked(
+    const std::filesystem::path& target_path,
+    const std::filesystem::path& relocate_path,
+    const weasel::FileHashSnapshot& expected_published_snapshot,
+    const std::string& expected_published_sha256,
+    bool* out_conflict = nullptr,
+    std::string* out_err = nullptr);
 
 // Executes one complete checked custom-YAML publication, Rime deployment,
 // readback verification, conditional rollback, and recovery recording

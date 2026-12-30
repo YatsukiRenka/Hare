@@ -26,31 +26,68 @@ static const GUID c_guidProfile = {
   L"SOFTWARE\\Microsoft\\Windows\\Windows Error " \
   L"Reporting\\LocalDumps\\HareServer.exe"
 
-BOOL copy_file(const std::wstring& src, const std::wstring& dest) {
-  BOOL ret = CopyFile(src.c_str(), dest.c_str(), FALSE);
+static bool cleanup_old_files(const std::wstring& target) {
+  bool locked_remaining = false;
+  for (int i = 0; i < 10; ++i) {
+    std::wstring old = target + L".old." + std::to_wstring(i);
+    if (GetFileAttributesW(old.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      continue;
+    }
+    if (!DeleteFileW(old.c_str())) {
+      const DWORD err = GetLastError();
+      if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+        locked_remaining = true;
+      }
+    }
+  }
+  return locked_remaining;
+}
+
+BOOL copy_file(const std::wstring& src,
+               const std::wstring& dest,
+               bool* reboot_required = nullptr) {
+  BOOL ret = CopyFileW(src.c_str(), dest.c_str(), FALSE);
   if (!ret) {
     for (int i = 0; i < 10; ++i) {
       std::wstring old = dest + L".old." + std::to_wstring(i);
-      if (MoveFileEx(dest.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        MoveFileEx(old.c_str(), NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+      if (MoveFileExW(dest.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        MoveFileExW(old.c_str(), NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+        if (reboot_required) {
+          *reboot_required = true;
+        }
         break;
       }
     }
-    ret = CopyFile(src.c_str(), dest.c_str(), FALSE);
+    ret = CopyFileW(src.c_str(), dest.c_str(), FALSE);
+  }
+  if (ret && cleanup_old_files(dest) && reboot_required) {
+    *reboot_required = true;
   }
   return ret;
 }
 
-BOOL delete_file(const std::wstring& file) {
-  BOOL ret = DeleteFile(file.c_str());
+BOOL delete_file(const std::wstring& file, bool* reboot_required = nullptr) {
+  BOOL ret = DeleteFileW(file.c_str());
   if (!ret) {
-    for (int i = 0; i < 10; ++i) {
-      std::wstring old = file + L".old." + std::to_wstring(i);
-      if (MoveFileEx(file.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        MoveFileEx(old.c_str(), NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
-        return TRUE;
+    const DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+      ret = TRUE;
+    } else {
+      for (int i = 0; i < 10; ++i) {
+        std::wstring old = file + L".old." + std::to_wstring(i);
+        if (MoveFileExW(file.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+          MoveFileExW(old.c_str(), NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+          if (reboot_required) {
+            *reboot_required = true;
+          }
+          ret = TRUE;
+          break;
+        }
       }
     }
+  }
+  if (cleanup_old_files(file) && reboot_required) {
+    *reboot_required = true;
   }
   return ret;
 }
@@ -207,7 +244,8 @@ int install_ime_file(std::wstring& srcPath,
                      const std::wstring& ext,
                      const std::wstring& profile,
                      bool silent,
-                     ime_register_func func) {
+                     ime_register_func func,
+                     bool* reboot_required = nullptr) {
   WCHAR path[MAX_PATH];
   GetModuleFileNameW(GetModuleHandle(NULL), path, _countof(path));
 
@@ -225,7 +263,7 @@ int install_ime_file(std::wstring& srcPath,
 
   int retval = 0;
   // 复制 .dll/.ime 到系统目录
-  if (!copy_file(srcPath, destPath)) {
+  if (!copy_file(srcPath, destPath, reboot_required)) {
     MSG_NOT_SILENT_ID_CAP(silent, destPath.c_str(), IDS_STR_INSTALL_FAILED,
                           MB_ICONERROR | MB_OK);
     return 1;
@@ -254,7 +292,7 @@ int install_ime_file(std::wstring& srcPath,
         ireplace_last(srcPathARM32, ext, L"ARM" + ext);
 
         std::wstring destPathARM32 = std::wstring(sysarm32) + L"\\hare" + ext;
-        if (!copy_file(srcPathARM32, destPathARM32)) {
+        if (!copy_file(srcPathARM32, destPathARM32, reboot_required)) {
           MSG_NOT_SILENT_ID_CAP(silent, destPathARM32.c_str(),
                                 IDS_STR_INSTALL_FAILED, MB_ICONERROR | MB_OK);
           return 1;
@@ -272,7 +310,7 @@ int install_ime_file(std::wstring& srcPath,
       std::wstring destPathX64 = destPath;
       ireplace_last(srcPathX64, ext, L"x64" + ext);
       ireplace_last(destPathX64, ext, L"x64" + ext);
-      if (!copy_file(srcPathX64, destPathX64)) {
+      if (!copy_file(srcPathX64, destPathX64, reboot_required)) {
         MSG_NOT_SILENT_ID_CAP(silent, destPathX64.c_str(),
                               IDS_STR_INSTALL_FAILED, MB_ICONERROR | MB_OK);
         return 1;
@@ -282,7 +320,7 @@ int install_ime_file(std::wstring& srcPath,
       std::wstring destPathARM64 = destPath;
       ireplace_last(srcPathARM64, ext, L"ARM64" + ext);
       ireplace_last(destPathARM64, ext, L"ARM64" + ext);
-      if (!copy_file(srcPathARM64, destPathARM64)) {
+      if (!copy_file(srcPathARM64, destPathARM64, reboot_required)) {
         MSG_NOT_SILENT_ID_CAP(silent, destPathARM64.c_str(),
                               IDS_STR_INSTALL_FAILED, MB_ICONERROR | MB_OK);
         return 1;
@@ -295,7 +333,7 @@ int install_ime_file(std::wstring& srcPath,
       ireplace_last(srcPath, ext, L"x64" + ext);
     }
 
-    if (!copy_file(srcPath, destPath)) {
+    if (!copy_file(srcPath, destPath, reboot_required)) {
       MSG_NOT_SILENT_ID_CAP(silent, destPath.c_str(), IDS_STR_INSTALL_FAILED,
                             MB_ICONERROR | MB_OK);
       return 1;
@@ -313,7 +351,8 @@ int install_ime_file(std::wstring& srcPath,
 int uninstall_ime_file(const std::wstring& ext,
                        const std::wstring& profile,
                        bool silent,
-                       ime_register_func func) {
+                       ime_register_func func,
+                       bool* reboot_required = nullptr) {
   int retval = 0;
   WCHAR path[MAX_PATH];
   GetSystemDirectoryW(path, _countof(path));
@@ -321,7 +360,8 @@ int uninstall_ime_file(const std::wstring& ext,
   imePath += L"\\hare" + ext;
   if (func)
     retval += func(imePath, false, false, false, profile, silent);
-  delete_file(imePath);
+  if (!delete_file(imePath, reboot_required))
+    ++retval;
   if (is_wow64()) {
     PVOID OldValue = NULL;
     if (Wow64DisableWow64FsRedirection(&OldValue) == FALSE) {
@@ -338,19 +378,23 @@ int uninstall_ime_file(const std::wstring& ext,
         std::wstring imePathARM32 = std::wstring(sysarm32) + L"\\hare" + ext;
         if (func)
           retval += func(imePathARM32, false, true, true, profile, silent);
-        delete_file(imePathARM32);
+        if (!delete_file(imePathARM32, reboot_required))
+          ++retval;
       }
 
       std::wstring imePathX64 = imePath;
       ireplace_last(imePathX64, ext, L"x64" + ext);
-      delete_file(imePathX64);
+      if (!delete_file(imePathX64, reboot_required))
+        ++retval;
 
       std::wstring imePathARM64 = imePath;
       ireplace_last(imePathARM64, ext, L"ARM64" + ext);
-      delete_file(imePathARM64);
+      if (!delete_file(imePathARM64, reboot_required))
+        ++retval;
     }
 
-    delete_file(imePath);
+    if (!delete_file(imePath, reboot_required))
+      ++retval;
     if (Wow64RevertWow64FsRedirection(OldValue) == FALSE) {
       MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_ERRRECOVERFSREDIRECT,
                             IDS_STR_UNINSTALL_FAILED, MB_ICONERROR | MB_OK);
@@ -453,9 +497,10 @@ int register_text_service(const std::wstring& tsf_path,
 int install(const std::wstring& profile, bool silent) {
   std::wstring ime_src_path;
   int retval = 0;
+  bool reboot_required = false;
 
   retval += install_ime_file(ime_src_path, L".dll", profile, silent,
-                             &register_text_service);
+                             &register_text_service, &reboot_required);
 
   // 写注册表
   WCHAR drive[_MAX_DRIVE];
@@ -532,12 +577,13 @@ int install(const std::wstring& profile, bool silent) {
   MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_INSTALL_SUCCESS_INFO,
                         IDS_STR_INSTALL_SUCCESS_CAP,
                         MB_ICONINFORMATION | MB_OK);
-  return 0;
+  return reboot_required ? ERROR_SUCCESS_REBOOT_REQUIRED : 0;
 }
 
 int uninstall(bool silent) {
   // 注销输入法
   int retval = 0;
+  bool reboot_required = false;
 
   const WCHAR KEY[] = L"Software\\Rime\\Hare";
   HKEY hKey;
@@ -564,14 +610,15 @@ int uninstall(bool silent) {
 
   if (update_user_language_profile(profile, true) ==
       user_language_profile_result::updated) {
-    retval += uninstall_ime_file(L".ime", profile, silent, nullptr);
+    retval +=
+        uninstall_ime_file(L".ime", profile, silent, nullptr, &reboot_required);
   } else {
     retval++;
   }
 
   // IMM/.ime support removed; only uninstall TSF/.dll
-  retval +=
-      uninstall_ime_file(L".dll", profile, silent, &register_text_service);
+  retval += uninstall_ime_file(L".dll", profile, silent,
+                               &register_text_service, &reboot_required);
 
   // 清除注册信息
   RegDeleteKey(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY);
@@ -589,7 +636,7 @@ int uninstall(bool silent) {
   MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_UNINSTALL_SUCCESS_INFO,
                         IDS_STR_UNINSTALL_SUCCESS_CAP,
                         MB_ICONINFORMATION | MB_OK);
-  return 0;
+  return reboot_required ? ERROR_SUCCESS_REBOOT_REQUIRED : 0;
 }
 
 bool has_installed() {

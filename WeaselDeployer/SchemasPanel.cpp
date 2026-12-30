@@ -64,6 +64,58 @@ std::wstring JoinPipeUtf8(const std::vector<std::string>& items) {
   return out;
 }
 
+std::string SanitizeTabNewline(const std::string& text) {
+  std::string out = text;
+  for (char& c : out) {
+    if (c == '\t' || c == '\r' || c == '\n') {
+      c = ' ';
+    }
+  }
+  return out;
+}
+
+bool ParseSyncSchemaIdList(const std::wstring& raw,
+                           std::vector<std::string>* out_ids,
+                           std::string* out_error) {
+  if (out_ids)
+    out_ids->clear();
+  if (raw.empty())
+    return true;
+  std::set<std::string> seen;
+  size_t pos = 0;
+  while (pos <= raw.size()) {
+    const size_t bar = raw.find(L'|', pos);
+    const std::wstring part = (bar == std::wstring::npos)
+                                  ? raw.substr(pos)
+                                  : raw.substr(pos, bar - pos);
+    std::string id;
+    if (part.empty() ||
+        !ConfigurationCoordinator::WideToAsciiStrict(part, &id, 128u) ||
+        !IsValidSchemaId(id)) {
+      if (out_error)
+        *out_error = "Invalid schema ID in syncPageSizeSchemas";
+      return false;
+    }
+    if (!seen.insert(id).second) {
+      if (out_error)
+        *out_error = "Duplicate schema ID in syncPageSizeSchemas";
+      return false;
+    }
+    if (out_ids) {
+      if (out_ids->size() >= 64u) {
+        if (out_error)
+          *out_error = "Too many schema IDs in syncPageSizeSchemas";
+        return false;
+      }
+      out_ids->push_back(std::move(id));
+    }
+    if (bar == std::wstring::npos)
+      break;
+    pos = bar + 1u;
+  }
+  return true;
+}
+
 bool IsPhase92Verb(const std::wstring& verb) {
   return verb == L"schemas.list" || verb == L"schemas.detail" ||
          verb == L"schemas.begin" || verb == L"schemas.toggle" ||
@@ -72,7 +124,8 @@ bool IsPhase92Verb(const std::wstring& verb) {
          verb == L"deploy.workspace" || verb == L"maintenance.tools" ||
          verb == L"tools.list" || verb == L"maintenance.launch" ||
          verb == L"tools.launch" || verb == L"maintenance.dict" ||
-         verb == L"maintenance.dict_handoff";
+         verb == L"maintenance.dict_handoff" ||
+         verb == L"maintenance.open_dir";
 }
 
 }  // namespace
@@ -188,12 +241,19 @@ bool ValidateSchemasVerbFields(const std::wstring& verb,
 
   if (verb == L"schemas.options") {
     std::set<std::wstring> allowed = {L"request", L"draft", L"pageSize",
-                                      L"hotkeyCount"};
+                                      L"hotkeyCount", L"syncPageSizeSchemas"};
     for (size_t i = 0; i < kMaxSwitcherHotkeys; ++i) {
       allowed.insert(L"hotkey" + std::to_wstring(i));
     }
     if (!check_only(allowed) || !check_token(L"draft"))
       return false;
+    if (HasKey(fields, L"syncPageSizeSchemas")) {
+      std::vector<std::string> parsed_ids;
+      if (!ParseSyncSchemaIdList(FieldVal(fields, L"syncPageSizeSchemas"),
+                                 &parsed_ids, out_error)) {
+        return false;
+      }
+    }
     if (HasKey(fields, L"pageSize")) {
       uint64_t ps = 0;
       if (!ConfigurationCoordinator::ParsePositiveUint64(
@@ -265,6 +325,21 @@ bool ValidateSchemasVerbFields(const std::wstring& verb,
            FieldVal(fields, L"confirm") == L"1";
   }
 
+  if (verb == L"maintenance.open_dir") {
+    if (!check_only({L"request", L"dir"}) || !HasKey(fields, L"dir")) {
+      if (out_error)
+        *out_error = "Missing or disallowed field for maintenance.open_dir";
+      return false;
+    }
+    const std::wstring dir = FieldVal(fields, L"dir");
+    if (dir != L"user" && dir != L"install" && dir != L"log") {
+      if (out_error)
+        *out_error = "dir must be one of user, install, log";
+      return false;
+    }
+    return true;
+  }
+
   if (out_error)
     *out_error = "Unknown Phase 9.2 verb";
   return false;
@@ -319,7 +394,8 @@ void SchemasPanelController::ClearLocalDraft() {
 bool SchemasPanelController::HasDirtyDraft() const {
   return !active_draft_token_.empty() &&
          (active_draft_.schemas_modified || active_draft_.hotkeys_modified ||
-          active_draft_.page_size_modified);
+          active_draft_.page_size_modified ||
+          !active_draft_.sync_page_size_schemas.empty());
 }
 
 bool SchemasPanelController::TryDiscardDraft(uint64_t request_id,
@@ -393,6 +469,8 @@ bool SchemasPanelController::HandleMessage(const std::wstring& raw_message) {
   } else if (verb == L"maintenance.dict" ||
              verb == L"maintenance.dict_handoff") {
     HandleMaintenanceDict(request_id, fields);
+  } else if (verb == L"maintenance.open_dir") {
+    HandleMaintenanceOpenDir(request_id, fields);
   }
   return true;
 }
@@ -459,7 +537,8 @@ void SchemasPanelController::PostProtocolError(uint64_t request_id,
   if (verb == L"schemas.apply" || verb == L"schemas.deploy" ||
       verb == L"deploy.workspace" || verb == L"maintenance.launch" ||
       verb == L"tools.launch" || verb == L"maintenance.dict" ||
-      verb == L"maintenance.dict_handoff") {
+      verb == L"maintenance.dict_handoff" ||
+      verb == L"maintenance.open_dir") {
     PostConfigResult(request_id, verb.c_str(), false, L"validation_failed",
                      "validate");
     return;
@@ -493,18 +572,36 @@ void SchemasPanelController::PostSchemasState(uint64_t request_id) {
     by_id[s.schema_id] = &s;
   }
 
+  std::map<std::string, const SchemaPageSizeOverride*> ov_by_id;
+  for (const auto& ov : snapshot_.page_size_overrides) {
+    ov_by_id[ov.schema_id] = &ov;
+  }
+
   std::vector<std::string> enabled_names;
   std::vector<std::string> enabled_avail;
-  std::vector<std::string> schema_ps_overrides;
+  std::string schema_ps_overrides_encoded;
   for (const auto& id : enabled) {
     const auto it = by_id.find(id);
     if (it != by_id.end()) {
       enabled_names.push_back(it->second->name);
       enabled_avail.push_back(it->second->source_available ? "1" : "0");
-      if (it->second->effective_page_size.has_value()) {
-        schema_ps_overrides.push_back(
-            it->second->name + ":" +
-            std::to_string(*it->second->effective_page_size));
+      const auto oit = ov_by_id.find(id);
+      if (oit != ov_by_id.end()) {
+        if (!schema_ps_overrides_encoded.empty()) {
+          schema_ps_overrides_encoded.push_back('\n');
+        }
+        schema_ps_overrides_encoded += oit->second->schema_id;
+        schema_ps_overrides_encoded.push_back('\t');
+        schema_ps_overrides_encoded +=
+            std::to_string(oit->second->effective_page_size);
+        schema_ps_overrides_encoded.push_back('\t');
+        schema_ps_overrides_encoded +=
+            oit->second->direct_custom_patch ? "1" : "0";
+        schema_ps_overrides_encoded.push_back('\t');
+        schema_ps_overrides_encoded += oit->second->source_defined ? "1" : "0";
+        schema_ps_overrides_encoded.push_back('\t');
+        schema_ps_overrides_encoded +=
+            SanitizeTabNewline(oit->second->schema_name);
       }
     } else {
       enabled_names.push_back(id);
@@ -530,9 +627,14 @@ void SchemasPanelController::PostSchemasState(uint64_t request_id) {
   out[L"hotkeys"] = JoinPipeUtf8(hotkeys);
   out[L"defaultHotkeys"] = JoinPipeUtf8(snapshot_.default_hotkeys);
   out[L"pageSize"] = std::to_wstring(page_size);
+  out[L"savedPageSize"] = std::to_wstring(snapshot_.global_page_size);
+  out[L"syncPageSizeSchemas"] = JoinPipeUtf8(
+      active_draft_token_.empty() ? std::vector<std::string>{}
+                                  : active_draft_.sync_page_size_schemas);
   out[L"fixOrder"] = snapshot_.fix_schema_list_order ? L"1" : L"0";
   out[L"unsupportedYaml"] = snapshot_.unsupported_yaml ? L"1" : L"0";
-  out[L"schemaPageOverrides"] = JoinPipeUtf8(schema_ps_overrides);
+  out[L"schemaPageOverrides"] =
+      ConfigurationCoordinator::Utf8ToWide(schema_ps_overrides_encoded);
   out[L"stage8Keys"] = JoinPipeUtf8(s8_pairs);
   out[L"dirty"] = HasDirtyDraft() ? L"1" : L"0";
   callbacks_.post_message(EncodeSkinMessage(L"schemas.state", out));
@@ -763,6 +865,7 @@ void SchemasPanelController::HandleSchemasBegin(uint64_t request_id,
   active_draft_.revision_token = rev;
   active_draft_.enabled_schema_ids = snapshot_.enabled_schema_ids;
   active_draft_.hotkeys = snapshot_.hotkeys;
+  active_draft_.schema_custom_baselines = snapshot_.schema_custom_baselines;
   active_draft_.page_size = snapshot_.global_page_size;
 
   if (callbacks_.post_message) {
@@ -861,10 +964,40 @@ void SchemasPanelController::HandleSchemasToggle(uint64_t request_id,
         return;
       }
       list.erase(it);
+      auto sit = std::find(active_draft_.sync_page_size_schemas.begin(),
+                           active_draft_.sync_page_size_schemas.end(), item_id);
+      if (sit != active_draft_.sync_page_size_schemas.end()) {
+        active_draft_.sync_page_size_schemas.erase(sit);
+      }
     }
   }
 
   active_draft_.schemas_modified = (list != snapshot_.enabled_schema_ids);
+  if (HasKey(fields, L"syncPageSizeSchemas")) {
+    std::vector<std::string> sync_ids;
+    std::string sync_err;
+    if (!ParseSyncSchemaIdList(FieldVal(fields, L"syncPageSizeSchemas"),
+                               &sync_ids, &sync_err)) {
+      reply_err(L"validation_failed", sync_err);
+      return;
+    }
+    std::set<std::string> enabled_set(active_draft_.enabled_schema_ids.begin(),
+                                      active_draft_.enabled_schema_ids.end());
+    std::set<std::string> avail_set;
+    for (const auto& s : snapshot_.schemas) {
+      if (s.source_available)
+        avail_set.insert(s.schema_id);
+    }
+    for (const auto& sid : sync_ids) {
+      if (enabled_set.count(sid) == 0 || avail_set.count(sid) == 0) {
+        reply_err(L"validation_failed",
+                  "Schema not enabled or unavailable: " + sid);
+        return;
+      }
+    }
+    active_draft_.sync_page_size_schemas = std::move(sync_ids);
+  }
+
   const bool dirty = HasDirtyDraft();
   coordinator_->MarkDraftDirty(draft_token, dirty);
   const auto info = coordinator_->FindDraft(draft_token);
@@ -931,6 +1064,31 @@ void SchemasPanelController::HandleSchemasMove(uint64_t request_id,
   list.insert(list.begin() + static_cast<ptrdiff_t>(target_pos), val);
 
   active_draft_.schemas_modified = (list != snapshot_.enabled_schema_ids);
+  if (HasKey(fields, L"syncPageSizeSchemas")) {
+    std::vector<std::string> sync_ids;
+    std::string sync_err;
+    if (!ParseSyncSchemaIdList(FieldVal(fields, L"syncPageSizeSchemas"),
+                               &sync_ids, &sync_err)) {
+      reply_err(L"validation_failed", sync_err);
+      return;
+    }
+    std::set<std::string> enabled_set(active_draft_.enabled_schema_ids.begin(),
+                                      active_draft_.enabled_schema_ids.end());
+    std::set<std::string> avail_set;
+    for (const auto& s : snapshot_.schemas) {
+      if (s.source_available)
+        avail_set.insert(s.schema_id);
+    }
+    for (const auto& sid : sync_ids) {
+      if (enabled_set.count(sid) == 0 || avail_set.count(sid) == 0) {
+        reply_err(L"validation_failed",
+                  "Schema not enabled or unavailable: " + sid);
+        return;
+      }
+    }
+    active_draft_.sync_page_size_schemas = std::move(sync_ids);
+  }
+
   const bool dirty = HasDirtyDraft();
   coordinator_->MarkDraftDirty(draft_token, dirty);
   const auto info = coordinator_->FindDraft(draft_token);
@@ -1024,6 +1182,31 @@ void SchemasPanelController::HandleSchemasOptions(uint64_t request_id,
     active_draft_.hotkeys_modified = (active_draft_.hotkeys != snapshot_.hotkeys);
   }
 
+  if (HasKey(fields, L"syncPageSizeSchemas")) {
+    std::vector<std::string> sync_ids;
+    std::string sync_err;
+    if (!ParseSyncSchemaIdList(FieldVal(fields, L"syncPageSizeSchemas"),
+                               &sync_ids, &sync_err)) {
+      reply_err(L"validation_failed", sync_err);
+      return;
+    }
+    std::set<std::string> enabled_set(active_draft_.enabled_schema_ids.begin(),
+                                      active_draft_.enabled_schema_ids.end());
+    std::set<std::string> avail_set;
+    for (const auto& s : snapshot_.schemas) {
+      if (s.source_available)
+        avail_set.insert(s.schema_id);
+    }
+    for (const auto& sid : sync_ids) {
+      if (enabled_set.count(sid) == 0 || avail_set.count(sid) == 0) {
+        reply_err(L"validation_failed",
+                  "Schema not enabled or unavailable: " + sid);
+        return;
+      }
+    }
+    active_draft_.sync_page_size_schemas = std::move(sync_ids);
+  }
+
   const bool dirty = HasDirtyDraft();
   coordinator_->MarkDraftDirty(draft_token, dirty);
   const auto info = coordinator_->FindDraft(draft_token);
@@ -1106,18 +1289,41 @@ void SchemasPanelController::HandleSchemasApply(uint64_t request_id,
     return;
   }
 
+  for (const auto& sid : active_draft_.sync_page_size_schemas) {
+    const ConfigTarget sc_target{ConfigTargetKind::kSchema, sid};
+    std::wstring sc_bak;
+    if (coordinator_->IsRecoveryRequired(sc_target, &sc_bak)) {
+      PostConfigResult(request_id, L"schemas.apply", false,
+                       L"recovery_required", "validate", "", sc_bak, false,
+                       true, false, false,
+                       sid + ".custom.yaml is locked pending manual recovery");
+      return;
+    }
+    std::string sc_conflict_ws;
+    if (coordinator_->IsTargetLockedByOtherWorkspace(sc_target, "schemas",
+                                                     &sc_conflict_ws)) {
+      PostConfigResult(request_id, L"schemas.apply", false, L"conflict",
+                       "validate", rev, L"", false, false, false, false,
+                       sid + ".custom.yaml has unsaved draft in " +
+                           sc_conflict_ws);
+      return;
+    }
+  }
+
   SwitcherApplyRequest req;
   req.user_dir = bound.path;
   req.shared_dir = callbacks_.shared_dir;
   req.expected_default_snapshot = doc_rev.file_snapshot;
   req.expected_default_sha256 = doc_rev.sha256;
   req.expected_dependency_fingerprint = doc_rev.dependency_fingerprint;
+  req.expected_schema_custom_baselines = active_draft_.schema_custom_baselines;
   req.changes.update_schema_list = active_draft_.schemas_modified;
   req.changes.enabled_schema_ids = active_draft_.enabled_schema_ids;
   req.changes.update_hotkeys = active_draft_.hotkeys_modified;
   req.changes.hotkeys = active_draft_.hotkeys;
   req.changes.update_page_size = active_draft_.page_size_modified;
   req.changes.page_size = active_draft_.page_size;
+  req.changes.sync_page_size_schemas = active_draft_.sync_page_size_schemas;
 
   auto apply_res = std::make_shared<SwitcherApplyResult>();
   auto alive = alive_;
@@ -1152,18 +1358,56 @@ void SchemasPanelController::HandleSchemasApply(uint64_t request_id,
         const std::wstring bak = !res.backup_file.empty()
                                      ? res.backup_file.wstring()
                                      : res.backup_dir.wstring();
+        std::wstring effective_bak = bak;
+        std::string effective_diag = res.diagnostic;
 
         std::string new_rev;
         bool post_publish_conflict = false;
         if (res.recovery_required) {
           ClearLocalDraft();
           last_revision_.clear();
-          coordinator_->MarkRecoveryRequired(target, bak);
+          coordinator_->InvalidateTarget(target);
+          for (const auto& sid : res.synced_page_size_schemas) {
+            coordinator_->InvalidateTarget({ConfigTargetKind::kSchema, sid});
+          }
+          if (!res.recovery_targets.empty()) {
+            std::wstring combined_bak;
+            std::string affected_summary;
+            for (const auto& rec : res.recovery_targets) {
+              const std::wstring rec_bak =
+                  !rec.backup_path.empty() ? rec.backup_path : bak;
+              coordinator_->MarkRecoveryRequired(rec.target, rec_bak);
+              coordinator_->InvalidateTarget(rec.target);
+              if (!affected_summary.empty())
+                affected_summary += ", ";
+              affected_summary += ConfigTargetFilename(rec.target);
+              if (!rec_bak.empty()) {
+                affected_summary +=
+                    " (backup=" + ConfigurationCoordinator::WideToUtf8(rec_bak) +
+                    ")";
+                if (!combined_bak.empty())
+                  combined_bak += L"; ";
+                combined_bak += rec_bak;
+              }
+            }
+            if (!combined_bak.empty())
+              effective_bak = combined_bak;
+            if (!affected_summary.empty()) {
+              if (!effective_diag.empty())
+                effective_diag += "; ";
+              effective_diag += "recovery_targets=[" + affected_summary + "]";
+            }
+          } else {
+            coordinator_->MarkRecoveryRequired(target, bak);
+          }
         } else if (ok && res.code != ConfigTransactionCode::kUnchanged) {
           ClearLocalDraft();
           // H3 & H6: InvalidateTarget(default) BEFORE IssueRevision; do NOT
           // wipe unrelated dirty drafts in other targets!
           coordinator_->InvalidateTarget(target);
+          for (const auto& sid : res.synced_page_size_schemas) {
+            coordinator_->InvalidateTarget({ConfigTargetKind::kSchema, sid});
+          }
           if (!res.final_snapshot_matches_published) {
             // H2: External modification after publish — do NOT issue a
             // writable revision bound to the diverged post-deploy snapshot!
@@ -1204,9 +1448,9 @@ void SchemasPanelController::HandleSchemasApply(uint64_t request_id,
             ConfigurationCoordinator::AsciiToWide(
                 ConfigTransactionCodeString(res.code))
                 .c_str(),
-            res.phase, new_rev, bak, res.rolled_back, res.recovery_required,
-            res.reload_pending, reload_failed, res.diagnostic,
-            post_publish_conflict);
+            res.phase, new_rev, effective_bak, res.rolled_back,
+            res.recovery_required, res.reload_pending, reload_failed,
+            effective_diag, post_publish_conflict);
       });
 
   if (status != SkinWorkerSubmitStatus::kAccepted) {
@@ -1378,6 +1622,27 @@ void SchemasPanelController::HandleMaintenanceDict(uint64_t request_id,
       callbacks_.request_dict_handoff && callbacks_.request_dict_handoff();
   PostConfigResult(request_id, L"maintenance.dict", accepted,
                    accepted ? L"ok" : L"dict_handoff_failed", "handoff");
+}
+
+void SchemasPanelController::HandleMaintenanceOpenDir(
+    uint64_t request_id,
+    const SkinFields& fields) {
+  std::string dir_key;
+  if (!ConfigurationCoordinator::WideToAsciiStrict(FieldVal(fields, L"dir"),
+                                                   &dir_key) ||
+      (dir_key != "user" && dir_key != "install" && dir_key != "log")) {
+    PostProtocolError(request_id, L"maintenance.open_dir");
+    return;
+  }
+  std::string diag;
+  const bool ok =
+      callbacks_.open_directory && callbacks_.open_directory(dir_key, &diag);
+  if (!ok && diag.empty()) {
+    diag = "open_dir_unavailable";
+  }
+  PostConfigResult(request_id, L"maintenance.open_dir", ok,
+                   ok ? L"ok" : L"open_dir_failed", "open_dir", last_revision_,
+                   L"", false, false, false, false, diag);
 }
 
 }  // namespace hare

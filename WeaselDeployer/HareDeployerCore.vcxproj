@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Yatsuki Renka -->
+<Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{8A4B0D32-5C7F-4E93-B2D6-9F3A5B0E7C21}</ProjectGuid>
+    <RootNamespace>HareDeployerCore</RootNamespace>
+    <Keyword>Win32Proj</Keyword>
+  </PropertyGroup>
+  <Import Project="..\weasel.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <CharacterSet>Unicode</CharacterSet>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <PlatformToolset>$(PLATFORM_TOOLSET)</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <HareRoot>$(MSBuildProjectDirectory)\..\</HareRoot>
+    <OutDir>$(HareRoot)msbuild\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(HareRoot)msbuild\$(Configuration)\$(Platform)\$(ProjectName)\</IntDir>
+    <TargetName>HareDeployerCore</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(HareRoot)include;$(HareRoot)librime\include;$(HareRoot)third_party\libyaml\include;$(HareRoot)third_party\miniz;$(HareRoot)WeaselDeployer;$(BOOST_ROOT);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32;_LIB;UNICODE;_UNICODE;YAML_DECLARE_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>Level3</WarningLevel>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <AdditionalOptions>/Zc:threadSafeInit- %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="AdvancedSettings.h" />
+    <ClInclude Include="AppearancePanel.h" />
+    <ClInclude Include="AppearancePreview.h" />
+    <ClInclude Include="AppearanceSettings.h" />
+    <ClInclude Include="ConfigurationPanel.h" />
+    <ClInclude Include="CustomYamlPatch.h" />
+    <ClInclude Include="ExternalRimeTools.h" />
+    <ClInclude Include="FontCatalog.h" />
+    <ClInclude Include="GeneralPanel.h" />
+    <ClInclude Include="ImportDeployment.h" />
+    <ClInclude Include="ImportFileTransaction.h" />
+    <ClInclude Include="ImportPanel.h" />
+    <ClInclude Include="PluginPanel.h" />
+    <ClInclude Include="PluginSettings.h" />
+    <ClInclude Include="SchemasPanel.h" />
+    <ClInclude Include="SettingsConfiguration.h" />
+    <ClInclude Include="SettingsDeployment.h" />
+    <ClInclude Include="SettingsDescriptors.h" />
+    <ClInclude Include="SettingsHandoff.h" />
+    <ClInclude Include="SettingsResources.h" />
+    <ClInclude Include="SettingsRime.h" />
+    <ClInclude Include="SettingsWorker.h" />
+    <ClInclude Include="SkinCatalog.h" />
+    <ClInclude Include="SkinImporter.h" />
+    <ClInclude Include="SkinPanel.h" />
+    <ClInclude Include="SkinStore.h" />
+    <ClInclude Include="SsfArchive.h" />
+    <ClInclude Include="SsfSkinConfig.h" />
+    <ClInclude Include="SwitcherSettings.h" />
+    <ClInclude Include="SymbolPanel.h" />
+    <ClInclude Include="SymbolSettings.h" />
+    <ClInclude Include="UserDataImport.h" />
+    <ClInclude Include="UserDictionaryService.h" />
+    <ClInclude Include="UserDictionarySnapshot.h" />
+    <ClInclude Include="WorkspaceDeployment.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="AdvancedSettings.cpp" />
+    <ClCompile Include="AppearancePanel.cpp" />
+    <ClCompile Include="AppearancePreview.cpp" />
+    <ClCompile Include="AppearanceSettings.cpp" />
+    <ClCompile Include="ConfigurationPanel.cpp" />
+    <ClCompile Include="CustomYamlPatch.cpp" />
+    <ClCompile Include="ExternalRimeTools.cpp" />
+    <ClCompile Include="FontCatalog.cpp" />
+    <ClCompile Include="GeneralPanel.cpp" />
+    <ClCompile Include="ImportDeployment.cpp" />
+    <ClCompile Include="ImportFileTransaction.cpp" />
+    <ClCompile Include="ImportPanel.cpp" />
+    <ClCompile Include="PluginPanel.cpp" />
+    <ClCompile Include="PluginSettings.cpp" />
+    <ClCompile Include="SchemasPanel.cpp" />
+    <ClCompile Include="SettingsConfiguration.cpp" />
+    <ClCompile Include="SettingsDeployment.cpp" />
+    <ClCompile Include="SettingsDescriptors.cpp" />
+    <ClCompile Include="SettingsHandoff.cpp" />
+    <ClCompile Include="SettingsResources.cpp" />
+    <ClCompile Include="SettingsRime.cpp" />
+    <ClCompile Include="SettingsWorker.cpp" />
+    <ClCompile Include="SkinCatalog.cpp" />
+    <ClCompile Include="SkinImporter.cpp" />
+    <ClCompile Include="SkinPanel.cpp" />
+    <ClCompile Include="SkinStore.cpp" />
+    <ClCompile Include="SsfArchive.cpp" />
+    <ClCompile Include="SsfSkinConfig.cpp" />
+    <ClCompile Include="SwitcherSettings.cpp" />
+    <ClCompile Include="SymbolPanel.cpp" />
+    <ClCompile Include="SymbolSettings.cpp" />
+    <ClCompile Include="UserDataImport.cpp" />
+    <ClCompile Include="UserDictionaryService.cpp" />
+    <ClCompile Include="UserDictionarySnapshot.cpp" />
+    <ClCompile Include="WorkspaceDeployment.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\third_party\HareThirdParty.vcxproj">
+      <Project>{7f3a9c21-4b6e-4d82-a1c5-8e2f4a9d6b10}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>

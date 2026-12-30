@@ -88,57 +88,6 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\..\third_party\libyaml\src\api.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\libyaml\src\dumper.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\libyaml\src\emitter.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\libyaml\src\loader.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\libyaml\src\parser.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\libyaml\src\reader.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\libyaml\src\scanner.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\libyaml\src\writer.c">
-      <PreprocessorDefinitions>HAVE_CONFIG_H;YAML_DECLARE_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\miniz\miniz.c">
-      <PreprocessorDefinitions>MINIZ_NO_STDIO;MINIZ_NO_ZLIB_APIS;MINIZ_NO_DEFLATE_APIS;MINIZ_NO_TIME;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\miniz\miniz_tinfl.c">
-      <PreprocessorDefinitions>MINIZ_NO_STDIO;MINIZ_NO_ZLIB_APIS;MINIZ_NO_DEFLATE_APIS;MINIZ_NO_TIME;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\miniz\miniz_zip.c">
-      <PreprocessorDefinitions>MINIZ_NO_STDIO;MINIZ_NO_ZLIB_APIS;MINIZ_NO_DEFLATE_APIS;MINIZ_NO_TIME;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\argon2\argon2.c">
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\argon2\core.c">
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\argon2\encoding.c">
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\argon2\ref.c">
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\argon2\thread.c">
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-    <ClCompile Include="..\..\third_party\argon2\blake2\blake2b.c">
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
     <ClCompile Include="..\..\RimeWithWeasel\WeaselUtility.cpp" />
     <ClCompile Include="..\..\RimeWithWeasel\SkinYaml.cpp" />
     <ClCompile Include="..\..\RimeWithWeasel\SkinConfig.cpp" />
@@ -150,24 +99,6 @@
     <ClCompile Include="..\..\WeaselDeployer\S3Backend.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\WebDavBackend.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\WorkerBackend.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SkinImporter.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SsfArchive.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SsfSkinConfig.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SkinCatalog.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SkinStore.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SkinPanel.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\UserDictionarySnapshot.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\UserDataImport.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\ImportFileTransaction.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\ImportDeployment.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\ImportPanel.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SymbolSettings.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\CustomYamlPatch.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SettingsDeployment.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SettingsConfiguration.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\ConfigurationPanel.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\PluginSettings.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SettingsDescriptors.cpp" />
     <ClCompile Include="TestUserDataImport.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -177,6 +108,14 @@
     </ProjectReference>
     <ProjectReference Include="..\..\WeaselUI\WeaselUI.vcxproj">
       <Project>{10b3b8bf-7294-4661-9a8a-2ffc920fa2f4}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+    <ProjectReference Include="..\..\third_party\HareThirdParty.vcxproj">
+      <Project>{7f3a9c21-4b6e-4d82-a1c5-8e2f4a9d6b10}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+    <ProjectReference Include="..\..\WeaselDeployer\HareDeployerCore.vcxproj">
+      <Project>{8a4b0d32-5c7f-4e93-b2d6-9f3a5b0e7c21}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
   </ItemGroup>

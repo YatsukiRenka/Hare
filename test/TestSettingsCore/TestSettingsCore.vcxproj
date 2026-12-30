@@ -80,9 +80,13 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\..\WeaselDeployer\SettingsAppearance.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SettingsRime.cpp" />
-    <ClCompile Include="..\..\WeaselDeployer\SettingsWorker.cpp" />
     <ClCompile Include="TestSettingsCore.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\WeaselDeployer\HareDeployerCore.vcxproj">
+      <Project>{8a4b0d32-5c7f-4e93-b2d6-9f3a5b0e7c21}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

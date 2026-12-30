@@ -236,6 +236,13 @@ function Resolve-SuitesForChangedPaths {
       [void]$picked.Add('import')
     } elseif ($p -match '^(share/lua/hare/|test/TestSymbolCandidates/|tools/test-symbols\.bat$|tools/stage-hare-data\.bat$)') {
       [void]$picked.Add('symbols')
+    } elseif ($p -match '^third_party/') {
+      $fallbackAll = $true
+    } elseif ($p -match '^WeaselDeployer/HareDeployerCore\.vcxproj$') {
+      [void]$picked.Add('live')
+      $fallbackAll = $true
+    } elseif ($p -match '^WeaselDeployer/UserDictionaryService\.') {
+      [void]$picked.Add('stage9')
     } elseif ($p -match '^(WeaselDeployer/|test/TestStage9Core/|tools/test-stage9\.bat$)') {
       [void]$picked.Add('stage9')
     } elseif ($p -match '^(WeaselTSF/|WeaselServer/|tools/test-post-install\.ps1$)') {

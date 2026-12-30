@@ -76,16 +76,16 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\..\third_party\argon2\argon2.c" />
-    <ClCompile Include="..\..\third_party\argon2\core.c" />
-    <ClCompile Include="..\..\third_party\argon2\encoding.c" />
-    <ClCompile Include="..\..\third_party\argon2\ref.c" />
-    <ClCompile Include="..\..\third_party\argon2\thread.c" />
-    <ClCompile Include="..\..\third_party\argon2\blake2\blake2b.c" />
     <ClCompile Include="..\..\WeaselDeployer\CloudCrypto.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\CloudSnapshot.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\CloudStorage.cpp" />
     <ClCompile Include="TestCloudSyncCore.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\third_party\HareThirdParty.vcxproj">
+      <Project>{7f3a9c21-4b6e-4d82-a1c5-8e2f4a9d6b10}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

@@ -481,6 +481,13 @@ try {
       $res = Resolve-SuitesForChangedPaths -Paths $multi
       Assert-True ($res.FallbackAll -and ($res.Suites -contains 'live')) "multi-path fallback lost live for $($multi -join ', '): $($res.Suites -join ',')"
     }
+
+    $resTp = Resolve-SuitesForChangedPaths -Paths @('third_party/HareThirdParty.vcxproj')
+    Assert-True $resTp.FallbackAll 'expected fallbackAll for third_party/HareThirdParty.vcxproj'
+    $resCore = Resolve-SuitesForChangedPaths -Paths @('WeaselDeployer/HareDeployerCore.vcxproj')
+    Assert-True ($resCore.FallbackAll -and ($resCore.Suites -contains 'live')) 'expected fallbackAll+live for WeaselDeployer/HareDeployerCore.vcxproj'
+    $resUd = Resolve-SuitesForChangedPaths -Paths @('WeaselDeployer/UserDictionaryService.cpp')
+    Assert-True ((-not $resUd.FallbackAll) -and ($resUd.Suites -contains 'stage9')) 'expected stage9 (non-fallback) for WeaselDeployer/UserDictionaryService.cpp'
   }
 
   # 8. tools/test-post-install.ps1 AST parse check

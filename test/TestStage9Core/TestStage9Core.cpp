@@ -33,6 +33,7 @@
 #include "SwitcherSettings.h"
 #include "SymbolPanel.h"
 #include "SymbolSettings.h"
+#include "UserDictionaryService.h"
 #include "WorkspaceDeployment.h"
 
 #include <HareSkinPreview.h>
@@ -8467,6 +8468,171 @@ bool RunUatAuditFixesCase(const fs::path& repo_root,
 }
 
 // Spawns a fresh child process for each independent Rime lifecycle case.
+bool RunUserDictionaryServiceCase(const fs::path& repo_root,
+                                  const std::string& run_id) {
+  std::cout << "[CASE] user_dictionary_service (" << ArchName() << ")\n";
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "user_dictionary_service"))
+    return false;
+
+  const fs::path unicode_dir = env.root / L"词典测试";
+  std::error_code ec;
+  fs::create_directories(unicode_dir, ec);
+  CHECK(!ec);
+
+  // 1) Boundary & contract validation (null / unprovided / empty / whitespace)
+  {
+    std::vector<std::string> dicts = {"stale"};
+    int count = 77;
+    std::string diag;
+    const fs::path dummy = unicode_dir / L"dummy.txt";
+
+    CHECK(!hare::ListUserDicts(nullptr, &dicts, &diag) && dicts.empty() &&
+          !diag.empty());
+    CHECK(!hare::BackupUserDict(nullptr, "hare_ud_test", &diag) &&
+          !diag.empty());
+    CHECK(!hare::RestoreUserDict(nullptr, dummy, &diag) && !diag.empty());
+    CHECK(!hare::ExportUserDict(nullptr, "hare_ud_test", dummy, &count,
+                                &diag) &&
+          count == 0 && !diag.empty());
+    count = 77;
+    CHECK(!hare::ImportUserDict(nullptr, "hare_ud_test", dummy, &count,
+                                &diag) &&
+          count == 0 && !diag.empty());
+
+    RimeLeversApi empty_api = {};
+    RIME_STRUCT_INIT(RimeLeversApi, empty_api);
+    CHECK(!hare::ListUserDicts(&empty_api, &dicts, &diag) && !diag.empty());
+    CHECK(!hare::BackupUserDict(&empty_api, "hare_ud_test", &diag) &&
+          !diag.empty());
+    CHECK(!hare::RestoreUserDict(&empty_api, dummy, &diag) && !diag.empty());
+    CHECK(!hare::ExportUserDict(&empty_api, "hare_ud_test", dummy, &count,
+                                &diag) &&
+          !diag.empty());
+    CHECK(!hare::ImportUserDict(&empty_api, "hare_ud_test", dummy, &count,
+                                &diag) &&
+          !diag.empty());
+
+    RimeLeversApi truncated_api = {};
+    truncated_api.data_size = 0;
+    CHECK(!hare::ListUserDicts(&truncated_api, &dicts, &diag) && !diag.empty());
+    CHECK(!hare::BackupUserDict(&truncated_api, "hare_ud_test", &diag) &&
+          !diag.empty());
+    CHECK(!hare::RestoreUserDict(&truncated_api, dummy, &diag) && !diag.empty());
+    CHECK(!hare::ExportUserDict(&truncated_api, "hare_ud_test", dummy, &count,
+                                &diag) &&
+          !diag.empty());
+    CHECK(!hare::ImportUserDict(&truncated_api, "hare_ud_test", dummy, &count,
+                                &diag) &&
+          !diag.empty());
+  }
+
+  // 2) Real librime 1.19.0 round-trip with Unicode paths
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  RimeTraits traits = env.MakeTraits();
+  rime.api->setup(&traits);
+  rime.api->deployer_initialize(&traits);
+  rime.api->initialize(&traits);
+  CHECK(rime.api->run_task("installation_update") != False);
+
+  RimeModule* levers_mod = rime.api->find_module("levers");
+  CHECK(levers_mod && levers_mod->get_api);
+  auto* levers = reinterpret_cast<RimeLeversApi*>(levers_mod->get_api());
+  CHECK(levers != nullptr);
+
+  {
+    std::string diag;
+    std::vector<std::string> dicts;
+    int count = 0;
+    const fs::path dummy = unicode_dir / L"dummy.txt";
+
+    CHECK(!hare::ListUserDicts(levers, nullptr, &diag) && !diag.empty());
+    CHECK(!hare::BackupUserDict(levers, "", &diag) && !diag.empty());
+    CHECK(!hare::BackupUserDict(levers, "   \t ", &diag) && !diag.empty());
+    CHECK(!hare::RestoreUserDict(levers, fs::path(), &diag) && !diag.empty());
+    CHECK(!hare::ExportUserDict(levers, "", dummy, &count, &diag) &&
+          !diag.empty());
+    CHECK(!hare::ExportUserDict(levers, "hare_ud_test", fs::path(), &count,
+                                &diag) &&
+          !diag.empty());
+    CHECK(!hare::ImportUserDict(levers, " \r\n ", dummy, &count, &diag) &&
+          !diag.empty());
+    CHECK(!hare::ImportUserDict(levers, "hare_ud_test", fs::path(), &count,
+                                &diag) &&
+          !diag.empty());
+
+    const fs::path nul_path(std::wstring(L"foo\0bar.txt", 11));
+    CHECK(!hare::RestoreUserDict(levers, nul_path, &diag) && !diag.empty());
+    count = 77;
+    CHECK(!hare::ExportUserDict(levers, "hare_ud_test", nul_path, &count,
+                                &diag) &&
+          count == 0 && !diag.empty());
+    count = 77;
+    CHECK(!hare::ImportUserDict(levers, "hare_ud_test", nul_path, &count,
+                                &diag) &&
+          count == 0 && !diag.empty());
+
+    const fs::path snap_path = unicode_dir / L"hare_ud_test.userdb.txt";
+    CHECK(WriteTextFile(
+        snap_path,
+        "# Rime user dictionary\n"
+        "#@/db_name\thare_ud_test\n"
+        "#@/db_type\tuserdb\n"
+        "#@/rime_version\t1.19.0\n"
+        "#@/tick\t6\n"
+        "#@/user_id\ttest-hare-ud\n"
+        "ce shi \t测试词条\tc=2 d=1 t=5\n"
+        "zi hao \t紫毫输入法\tc=3 d=1 t=6\n"));
+
+    CHECK_MSG(hare::RestoreUserDict(levers, snap_path, &diag), diag);
+
+    CHECK_MSG(hare::ListUserDicts(levers, &dicts, &diag), diag);
+    CHECK(std::find(dicts.begin(), dicts.end(), "hare_ud_test") != dicts.end());
+
+    const fs::path export_path_1 = unicode_dir / L"export_1.txt";
+    int exported_1 = 0;
+    CHECK_MSG(hare::ExportUserDict(levers, "hare_ud_test", export_path_1,
+                                   &exported_1, &diag),
+              diag);
+    CHECK(exported_1 >= 2);
+    const std::string exported_text_1 = ReadTextFile(export_path_1);
+    CHECK(exported_text_1.find("测试词条") != std::string::npos);
+    CHECK(exported_text_1.find("紫毫输入法") != std::string::npos);
+
+    const fs::path import_path = unicode_dir / L"import_extra.txt";
+    CHECK(WriteTextFile(import_path, "新词条\txin ci tiao\t7\n"));
+    int imported = 0;
+    CHECK_MSG(hare::ImportUserDict(levers, "hare_ud_test", import_path,
+                                   &imported, &diag),
+              diag);
+    CHECK(imported >= 1);
+
+    const fs::path export_path_2 = unicode_dir / L"export_2.txt";
+    int exported_2 = 0;
+    CHECK_MSG(hare::ExportUserDict(levers, "hare_ud_test", export_path_2,
+                                   &exported_2, &diag),
+              diag);
+    CHECK(exported_2 >= 3);
+    const std::string exported_text_2 = ReadTextFile(export_path_2);
+    CHECK(exported_text_2.find("新词条") != std::string::npos);
+
+    CHECK_MSG(hare::BackupUserDict(levers, "hare_ud_test", &diag), diag);
+    char sync_dir_buf[MAX_PATH] = {};
+    rime.api->get_user_data_sync_dir(sync_dir_buf, _countof(sync_dir_buf));
+    const fs::path backup_path =
+        fs::path(hare::ConfigurationCoordinator::Utf8ToWide(sync_dir_buf)) /
+        L"hare_ud_test.userdb.txt";
+    CHECK(fs::exists(backup_path));
+    CHECK(ReadTextFile(backup_path).find("新词条") != std::string::npos);
+  }
+
+  rime.api->finalize();
+  return true;
+}
+
 bool RunSubcaseInChildProcess(const std::string& case_name,
                               const std::string& run_id) {
   const std::wstring exe = GetExePath().wstring();
@@ -8556,6 +8722,8 @@ int main(int argc, char** argv) {
       ok = RunUat2PageSizeAndOpenDirCase(repo_root, run_id);
     } else if (subcase == "uat_audit_fixes") {
       ok = RunUatAuditFixesCase(repo_root, run_id);
+    } else if (subcase == "user_dictionary_service") {
+      ok = RunUserDictionaryServiceCase(repo_root, run_id);
     } else {
       std::cerr << "[FAIL] Unknown subcase: " << subcase << "\n";
       return 1;
@@ -8581,6 +8749,7 @@ int main(int argc, char** argv) {
       "workspace_deployment_exit_codes",
       "uat2_page_size_and_open_dir",
       "uat_audit_fixes",
+      "user_dictionary_service",
   };
   for (const auto& c : cases) {
     if (!RunSubcaseInChildProcess(c, run_id)) {

@@ -7,6 +7,7 @@
 #include "DictManagementDialog.h"
 #include "CloudSync.h"
 #include "WorkspaceDeployment.h"
+#include "UserDictionaryService.h"
 #include <WeaselConstants.h>
 #include <HareBuildVersion.h>
 #include <WeaselIPC.h>
@@ -338,21 +339,21 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
     rime->run_task("installation_update");
   }
 
+  std::string diag;
   if (!result && list) {
-    RimeUserDictIterator iter = {0};
-    if (!api->user_dict_iterator_init(&iter)) {
-      LOG(ERROR) << "Failed to enumerate user dictionaries.";
+    std::vector<std::string> dicts;
+    if (!hare::ListUserDicts(api, &dicts, &diag)) {
+      LOG(ERROR) << diag;
       result = 1;
     } else {
-      while (const char* dict = api->next_user_dict(&iter)) {
+      for (const auto& dict : dicts) {
         std::wcout << u8tow(dict) << std::endl;
       }
-      api->user_dict_iterator_destroy(&iter);
     }
   } else if (!result && backup) {
     const std::string dict_name = wtou8(args[1]);
-    if (!api->backup_user_dict(dict_name.c_str())) {
-      LOG(ERROR) << "Failed to backup user dictionary: " << dict_name;
+    if (!hare::BackupUserDict(api, dict_name, &diag)) {
+      LOG(ERROR) << diag;
       result = 1;
     } else {
       const std::filesystem::path snapshot =
@@ -360,29 +361,26 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
       std::wcout << snapshot.wstring() << std::endl;
     }
   } else if (!result && restore) {
-    const std::string snapshot = wtou8(args[1]);
-    if (!api->restore_user_dict(snapshot.c_str())) {
-      LOG(ERROR) << "Failed to restore user dictionary: " << snapshot;
+    if (!hare::RestoreUserDict(api, std::filesystem::path(args[1]), &diag)) {
+      LOG(ERROR) << diag;
       result = 1;
     }
   } else if (!result && export_dict) {
     const std::string dict_name = wtou8(args[1]);
-    const std::string text_file = wtou8(args[2]);
-    const int count =
-        api->export_user_dict(dict_name.c_str(), text_file.c_str());
-    if (count < 0) {
-      LOG(ERROR) << "Failed to export user dictionary: " << dict_name;
+    int count = 0;
+    if (!hare::ExportUserDict(api, dict_name, std::filesystem::path(args[2]),
+                              &count, &diag)) {
+      LOG(ERROR) << diag;
       result = 1;
     } else {
       std::wcout << count << std::endl;
     }
   } else if (!result && import_dict) {
     const std::string dict_name = wtou8(args[1]);
-    const std::string text_file = wtou8(args[2]);
-    const int count =
-        api->import_user_dict(dict_name.c_str(), text_file.c_str());
-    if (count < 0) {
-      LOG(ERROR) << "Failed to import user dictionary: " << dict_name;
+    int count = 0;
+    if (!hare::ImportUserDict(api, dict_name, std::filesystem::path(args[2]),
+                              &count, &diag)) {
+      LOG(ERROR) << diag;
       result = 1;
     } else {
       std::wcout << count << std::endl;

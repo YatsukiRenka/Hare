@@ -9,7 +9,7 @@ cmd  /c tools\build-boost.bat   # 编译 Boost 静态库，约 10 分钟
 
 ## 版本与日常构建
 
-版本号以仓库根目录的 [VERSION](../VERSION) 为唯一权威来源（`0.1.0`），由 `tools\hare-version.bat` 校验并派生 `VERSION_MAJOR`、`VERSION_MINOR`、`VERSION_PATCH`、`WEASEL_VERSION`、`WEASEL_BUILD`、`FILE_VERSION` 与 `PRODUCT_VERSION`（默认基于精确可达标签 `refs/tags/<version>` 计算提交偏移，无匹配标签时 `WEASEL_BUILD=0`；测试脚本使用 `numeric` 模式）。
+版本号以仓库根目录的 [VERSION](../VERSION) 为唯一权威来源（`0.1.0`），由 `tools\hare-version.bat` 校验并派生 `VERSION_MAJOR`、`VERSION_MINOR`、`VERSION_PATCH`、`WEASEL_VERSION`、`WEASEL_BUILD`、`FILE_VERSION` 与 `PRODUCT_VERSION`（默认基于精确可达标签 `refs/tags/<version>` 计算提交偏移，无匹配标签时 `WEASEL_BUILD=0`）。`render.js` 以内容不变跳过写入的方式生成 `weasel.props`（仅将版本宏注入 `<ResourceCompile>` 以保留 PE 版本资源）与 `include/HareBuildVersion.h`（仅被 `RimeWithWeasel/RimeWithWeasel.cpp` 与 `WeaselDeployer/Configurator.cpp` 包含，隔离版本号变更的重编范围）。
 
 ```powershell
 cmd /c tools\build-hare.bat                 # x64 + Win32 产品目标，Release
@@ -115,8 +115,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File test\TestHareVersion.ps1
 | Boost | 1.91.0，静态，`vc145` 标签 | 只编 serialization 与 thread |
 | librime | 预编译，librime 1.19.0 | 不从源码构建 |
 | WebView2 SDK | 1.0.4129.50，`deps\webview2` | 由 `install-deps.ps1` 从 nuget.org 取，只留头文件与静态加载器 |
-| libyaml | 0.2.7，`third_party\libyaml` | MIT，静态编入 `RimeWithWeasel` 及核心测试工程，用于受限 YAML 解析、行/列诊断与源跨度定位 |
-| miniz | 3.1.2，`third_party\miniz` | MIT 只读 ZIP 子集，静态编入 `WeaselDeployer` 及对应测试工程，用于 `.ssf` 受限解包 |
+| libyaml | 0.2.7，`third_party\libyaml` | MIT，编入静态库 `HareThirdParty.lib`，用于受限 YAML 解析、行/列诊断与源跨度定位 |
+| miniz | 3.1.2，`third_party\miniz` | MIT 只读 ZIP 子集，编入静态库 `HareThirdParty.lib`，用于 `.ssf` 受限解包 |
+| argon2 | `third_party\argon2` | 编入静态库 `HareThirdParty.lib`，用于云同步口令密钥派生 |
+| `HareThirdParty.lib` | `third_party\HareThirdParty.vcxproj` | 17 个第三方 C 源码（`libyaml` 8 + `miniz` 3 + `argon2` 6），`WPO=false`、`/MT`/`/MTd`、`NotUsing` PCH；仅由 `RimeWithWeasel`、`HareDeployerCore`、`WeaselDeployer` 及相关测试引用，`WeaselTSF` 不引用 |
+| `HareDeployerCore.lib` | `WeaselDeployer\HareDeployerCore.vcxproj` | 无 ATL、无 WebView2 的 Deployer 业务与面板控制器核心（含 `UserDictionaryService`），`WPO=false`、`/MT`/`/MTd`、`NotUsing` PCH；`WeaselDeployer.vcxproj` 保留 `WholeProgramOptimization=true`、`/OPT:REF`、`/OPT:ICF` |
 
 VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + **C++ MFC**（组件 ID `Microsoft.VisualStudio.Component.VC.ATLMFC`）。ATL 供 C++ 代码使用，MFC 只为资源脚本提供 `afxres.h`。
 
@@ -152,7 +155,7 @@ VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + *
 
 ### MSBuild 文件跟踪
 
-Visual Studio 2026 18.9 的 `Tracker.exe` 在启用文件跟踪时曾出现退出后留下 `Suspended` 状态 `CL.exe` 的现象，因此当前包装脚本仍显式设置 `TrackFileAccess=false` 并配合 `/m:2 /p:CL_MP=true /p:CL_MPCount=4` 保证稳定并行构建；`render.js` 仅在目标内容实际变化时写入 `weasel.props` 以保持时间戳稳定。本机升级至 VS 2026 18.10.1 后隔离探针已验证 `TrackFileAccess=true` 配合 `CL_MP=true` 稳定无挂起，可在完成全局版本宏隔离后启用真增量构建。
+全部构建与测试脚本默认启用 `TrackFileAccess=true` 并配合 `/m:2 /p:CL_MP=true /p:CL_MPCount=4`（不使用 `UseMultiToolTask`），配合 `render.js` 内容稳定写入与 `include/HareBuildVersion.h` 版本宏隔离实现真增量构建。在较旧的 Visual Studio 2026 18.9 环境中若遇到 `Tracker.exe` 退出后 `CL.exe` 挂起，可设置环境变量 `HARE_TRACK_FILE_ACCESS=false`（或 `0`）临时关闭文件跟踪。
 
 ### 批处理文件必须是纯 ASCII
 

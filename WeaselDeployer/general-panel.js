@@ -1664,6 +1664,27 @@
     handleActiveSchemaChange(nextSchema);
   });
 
+  window.addEventListener('hare:dirty-change', (e) => {
+    if (!e || !e.detail || e.detail.dirty) return;
+    const tab = e.detail.tab || '';
+    if (!tab) return;
+    if (state.conflictOwner && tab === state.conflictOwner) {
+      showConflict('', '');
+    }
+    if (state.docLockedBy && state.docLockedBy === tab) {
+      state.docLockedBy = '';
+      syncFooter();
+      if (state.subtab === 'text' && !state.textDirty) {
+        openTextDocument(state.activeDocTarget || state.textTarget, {
+          schemaId: state.activeDocSchemaId || state.schemaId,
+          reconcile: false
+        });
+      } else if (!state.textDirty) {
+        state.docLoaded = false;
+      }
+    }
+  });
+
   // Keyboard shortcuts: Ctrl+F focuses search in 通用设置; Ctrl+S saves in 高级文本
   window.addEventListener('keydown', (e) => {
     if (state.activeTopTab !== 'general') return;

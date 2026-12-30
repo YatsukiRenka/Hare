@@ -924,6 +924,7 @@ class SettingsPanel : public CWindowImpl<SettingsPanel> {
   void InitSchemasController();
   void InitAppearanceController();
   void InitGeneralController();
+  bool HasUnsavedSkinDraft() const;
   std::wstring CollectDirtyWorkspaces() const;
   void BroadcastConfigInvalidated(const std::string& target_filename);
   void FailInitialization();
@@ -1542,6 +1543,11 @@ void SettingsPanel::InitSkinController() {
   };
   cb.get_window_dpi = [this]() { return WindowDpi(m_hWnd); };
   cb.get_work_area = [this]() { return WindowWorkArea(m_hWnd); };
+  cb.on_dirty_changed = [this](bool dirty) {
+    if (!dirty) {
+      page_dirty_workspaces_.erase(L"skin");
+    }
+  };
   skin_panel_ = std::make_unique<SkinPanelController>(std::move(cb));
 }
 
@@ -1624,8 +1630,7 @@ void SettingsPanel::InitImportController() {
     return PickImportSourceFolder(m_hWnd, out_folder);
   };
   cb.has_dirty_skin_draft = [this]() {
-    return skin_panel_ && skin_panel_->HasActiveDraft() &&
-           !skin_panel_->IsActiveDraftSharedReadonly();
+    return HasUnsavedSkinDraft();
   };
   cb.check_dirty_config_drafts = [this](const ImportPlan& plan) -> std::string {
     const bool touches_config_or_skin =
@@ -1946,8 +1951,7 @@ void SettingsPanel::InitAppearanceController() {
       "skin", [this](const ConfigTarget& target) -> bool {
         if (target.kind != ConfigTargetKind::kWeasel)
           return false;
-        return skin_panel_ && skin_panel_->HasActiveDraft() &&
-               !skin_panel_->IsActiveDraftSharedReadonly();
+        return HasUnsavedSkinDraft();
       });
 
   AppearancePanelHostCallbacks cb;
@@ -2203,12 +2207,16 @@ void SettingsPanel::InitGeneralController() {
       std::move(cb), config_coordinator_.get());
 }
 
+bool SettingsPanel::HasUnsavedSkinDraft() const {
+  return (skin_panel_ && skin_panel_->HasUnsavedDraft()) ||
+         page_dirty_workspaces_.count(L"skin") > 0;
+}
+
 std::wstring SettingsPanel::CollectDirtyWorkspaces() const {
   std::set<std::wstring> dirty_set;
   if (appearance_panel_ && appearance_panel_->HasDirtyDraft())
     dirty_set.insert(L"appearance");
-  if (skin_panel_ && skin_panel_->HasActiveDraft() &&
-      !skin_panel_->IsActiveDraftSharedReadonly()) {
+  if (HasUnsavedSkinDraft()) {
     dirty_set.insert(L"skin");
   }
   if (schemas_panel_ && schemas_panel_->HasDirtyDraft())

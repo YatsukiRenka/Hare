@@ -19,7 +19,8 @@ namespace hare {
 
 namespace {
 
-constexpr DWORD kPipeConnectTimeoutMs = 2000u;
+constexpr DWORD kPipeConnectTimeoutMs = 5000u;
+constexpr DWORD kPipeEndMaintenanceTimeoutMs = 60000u;
 
 std::string WideToUtf8(const std::wstring& w) {
   if (w.empty())
@@ -596,9 +597,11 @@ bool ImportMaintenanceGuard::Release() {
   if (hooks_.end_maintenance) {
     end_ok = hooks_.end_maintenance();
   } else {
+    const DWORD end_timeout_ms = hooks_.end_maintenance_timeout_ms == 0
+                                     ? kPipeEndMaintenanceTimeoutMs
+                                     : hooks_.end_maintenance_timeout_ms;
     const PipeExchangeResult ex = CheckedPipeMaintenanceExchange(
-        WEASEL_IPC_END_MAINTENANCE, hooks_.pipe_name_override,
-        hooks_.io_timeout_ms);
+        WEASEL_IPC_END_MAINTENANCE, hooks_.pipe_name_override, end_timeout_ms);
     end_ok = (ex.status == MaintenanceAcquireStatus::kRunningOk);
   }
   if (hooks_.order_observer)

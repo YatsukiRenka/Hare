@@ -2015,6 +2015,15 @@ void SkinPanelController::RefreshCustomYamlSnapshot() {
   // confirmed SkinDeployStatus::kOk apply occurs in this session.
 }
 
+void SkinPanelController::SetActiveDraftDirty(bool dirty) {
+  const bool prev = HasUnsavedDraft();
+  active_draft_dirty_ = dirty;
+  const bool next = HasUnsavedDraft();
+  if (callbacks_.on_dirty_changed && (next != prev || !next)) {
+    callbacks_.on_dirty_changed(next);
+  }
+}
+
 void SkinPanelController::SendResult(uint64_t request_id,
                                      const wchar_t* op,
                                      bool ok,
@@ -2334,6 +2343,8 @@ void SkinPanelController::HandleOpen(uint64_t request_id,
     dark_overrides_ = DarkOverrideMask{};
     last_preview_request_id_ = 0;
     last_preview_revision_ = 0;
+    active_draft_clean_revision_ = 0;
+    SetActiveDraftDirty(true);
     SendDraft(request_id);
     return;
   }
@@ -2423,6 +2434,13 @@ void SkinPanelController::HandleOpen(uint64_t request_id,
   draft_asset_provider_->Bind(&(*active_draft_), true);
   last_preview_request_id_ = 0;
   last_preview_revision_ = 0;
+  if (in_shared && copy_shared) {
+    active_draft_clean_revision_ = 0;
+    SetActiveDraftDirty(true);
+  } else {
+    active_draft_clean_revision_ = active_draft_->draft_revision;
+    SetActiveDraftDirty(false);
+  }
 
   SendDraft(request_id);
   SendDraftAssetThumbnails(*active_draft_);
@@ -2688,6 +2706,8 @@ void SkinPanelController::HandleImport(
             dark_overrides_ = DarkOverrideMask{};
             last_preview_request_id_ = 0;
             last_preview_revision_ = 0;
+            active_draft_clean_revision_ = 0;
+            SetActiveDraftDirty(true);
           } else {
             if (!active_draft_ || active_draft_shared_readonly_ ||
                 active_draft_->draft_id != expected_draft_id) {
@@ -2765,6 +2785,8 @@ void SkinPanelController::HandleImport(
             active_draft_->draft_revision =
                 (std::max)(active_draft_->draft_revision, req_revision) + 1;
             draft_asset_provider_->Bind(&(*active_draft_), true);
+            active_draft_clean_revision_ = 0;
+            SetActiveDraftDirty(true);
             draft_extra[L"imported_mode"] = mode;
             draft_extra[L"imported_variant"] = variant;
             draft_extra[L"imported_asset"] = AsciiToWide(first_asset_id);
@@ -3316,7 +3338,14 @@ void SkinPanelController::HandlePreview(uint64_t request_id,
       SendResult(request_id, L"preview", false, err, nullptr, extra);
       return;
     }
+    const bool draft_modified =
+        (revision > active_draft_->draft_revision ||
+         active_draft_clean_revision_ == 0 ||
+         revision != active_draft_clean_revision_);
     active_draft_->draft_revision = revision;
+    if (draft_modified) {
+      SetActiveDraftDirty(true);
+    }
   }
 
   last_preview_request_id_ = request_id;
@@ -3525,6 +3554,10 @@ void SkinPanelController::HandleSave(uint64_t request_id,
             active_draft_->copied_from_shared = false;
             active_draft_->expected_saved_revision = pub.saved_revision;
             active_draft_->skin_id = pub.skin_id;
+            if (active_draft_->draft_revision == req_revision) {
+              active_draft_clean_revision_ = req_revision;
+              SetActiveDraftDirty(false);
+            }
           }
           const bool is_active =
               (!pub.skin_id.empty() && pub.skin_id == active_skin_id_);
@@ -3628,6 +3661,10 @@ void SkinPanelController::HandleApply(uint64_t request_id,
               active_draft_->copied_from_shared = false;
               active_draft_->expected_saved_revision = pub.saved_revision;
               active_draft_->skin_id = pub.skin_id;
+              if (active_draft_->draft_revision == req_revision) {
+                active_draft_clean_revision_ = req_revision;
+                SetActiveDraftDirty(false);
+              }
             }
             const wchar_t* level = L"error";
             const wchar_t* code =
@@ -3852,6 +3889,8 @@ void SkinPanelController::HandleDiscard(uint64_t request_id,
   pending_preview_.reset();
   last_preview_request_id_ = 0;
   last_preview_revision_ = 0;
+  active_draft_clean_revision_ = 0;
+  SetActiveDraftDirty(false);
   SendResult(request_id, L"discard", true, L"skin_discarded");
 }
 

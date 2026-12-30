@@ -133,6 +133,9 @@ struct SkinPanelHostCallbacks {
       pick_import_file;
   std::function<UINT()> get_window_dpi;
   std::function<RECT()> get_work_area;
+  // Optional callback fired when HasUnsavedDraft() transitions or is explicitly
+  // cleared to false (e.g., on clean open, save, apply, or discard).
+  std::function<void(bool dirty)> on_dirty_changed;
   // Optional test switch: runs worker lambdas inline instead of spawning a
   // detached thread.
   bool synchronous_workers_for_test = false;
@@ -176,6 +179,10 @@ class SkinPanelController {
   bool HasActiveDraft() const { return active_draft_.has_value(); }
   bool IsActiveDraftSharedReadonly() const {
     return active_draft_shared_readonly_;
+  }
+  bool HasUnsavedDraft() const {
+    return active_draft_.has_value() && !active_draft_shared_readonly_ &&
+           active_draft_dirty_;
   }
   weasel::FileHashSnapshot LatestCustomYamlSnapshot() const {
     return latest_custom_yaml_snapshot_;
@@ -223,6 +230,7 @@ class SkinPanelController {
                                         std::wstring* out_error_field = nullptr);
 
   void RefreshCustomYamlSnapshot();
+  void SetActiveDraftDirty(bool dirty);
   void SendResult(uint64_t request_id,
                   const wchar_t* op,
                   bool ok,
@@ -263,6 +271,8 @@ class SkinPanelController {
 
   std::optional<weasel::SkinDraft> active_draft_;
   bool active_draft_shared_readonly_ = false;
+  bool active_draft_dirty_ = false;
+  uint64_t active_draft_clean_revision_ = 0;
   bool active_draft_from_ssf_ = false;
   std::string active_draft_ssf_scheme_;
   std::string active_draft_source_skin_id_;

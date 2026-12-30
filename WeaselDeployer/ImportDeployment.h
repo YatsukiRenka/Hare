@@ -32,8 +32,13 @@ struct MaintenanceIpcHooks {
   // Optional named pipe path override for testing real overlapped Win32 pipe
   // IPC against a mock/unresponsive server.
   std::wstring pipe_name_override;
-  // Total overlapped connect/write/read deadline in milliseconds.
-  DWORD io_timeout_ms = 2000u;
+  // Total overlapped connect/write/read deadline in milliseconds for
+  // StartMaintenance (Finalize() + LevelDB userdb flush).
+  DWORD io_timeout_ms = 5000u;
+  // Total overlapped connect/write/read deadline in milliseconds for
+  // EndMaintenance (HareServer runs synchronous Initialize() +
+  // join_maintenance_thread() before replying).
+  DWORD end_maintenance_timeout_ms = 60000u;
   // Optional overrides for checked IPC start/end maintenance (used in unit
   // tests; when empty, performs real checked Win32 named-pipe IPC against
   // HareServer using weasel::GetPipeName()).

@@ -6441,6 +6441,273 @@ void TestVariableDelayApngScrubbing() {
   BOOST_TEST(fr_180.at(L"png") == fr1.at(L"png"));
 }
 
+void TestSkinPanelUnsavedDraftDirtyTracking() {
+  const fs::path base =
+      FixtureRoot() / (L"skin-dirty-track-" + std::to_wstring(GetTickCount64()));
+  const fs::path user_dir = base / L"user";
+  const fs::path shared_dir = base / L"shared";
+  const auto bg_png = MakeTestPngBytes(120, 80, 0x50, 0x40, 0xA0, 0xFF);
+  const std::string bg_str(reinterpret_cast<const char*>(bg_png.data()),
+                           bg_png.size());
+
+  const fs::path user_skin = user_dir / L"skins" / L"user-ink";
+  WriteBinaryFile(
+      user_skin / L"skin.yaml",
+      "version: 1\nname: User Ink\nauthor: Hare\n"
+      "background:\n  image: bg.png\n  mode: nine_slice\n  slice: [12, 12, 12, 12]\n");
+  WriteBinaryFile(user_skin / L"bg.png", bg_str);
+
+  const fs::path shared_skin = shared_dir / L"skins" / L"builtin-ink";
+  WriteBinaryFile(
+      shared_skin / L"skin.yaml",
+      "version: 1\nname: Builtin Ink\nauthor: Hare\n"
+      "background:\n  image: bg.png\n  mode: nine_slice\n  slice: [12, 12, 12, 12]\n");
+  WriteBinaryFile(shared_skin / L"bg.png", bg_str);
+
+  const fs::path drop_png = base / L"drop-bg.png";
+  WriteBinaryFile(drop_png, bg_str);
+
+  std::vector<std::pair<std::wstring, hare::SkinFields>> sent;
+  std::vector<std::function<void()>> ui_queue;
+  std::vector<bool> dirty_events;
+  bool host_busy = false;
+  std::string current_active;
+
+  auto flush = [&]() {
+    while (!ui_queue.empty()) {
+      auto batch = std::move(ui_queue);
+      ui_queue.clear();
+      for (auto& fn : batch)
+        fn();
+    }
+  };
+  auto find_last = [&](const wchar_t* verb) -> const hare::SkinFields* {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
+      if (it->first == verb)
+        return &it->second;
+    }
+    return nullptr;
+  };
+
+  hare::SkinPanelHostCallbacks cb;
+  cb.user_dir = user_dir;
+  cb.shared_dir = shared_dir;
+  cb.synchronous_workers_for_test = true;
+  cb.post_message = [&](const std::wstring& raw) {
+    std::wstring v;
+    hare::SkinFields f;
+    constexpr size_t kHostMsgLimit = 1024u * 1024u;
+    BOOST_TEST(hare::ParseSkinMessageStrict(raw, &v, &f, nullptr, kHostMsgLimit,
+                                            kHostMsgLimit));
+    sent.emplace_back(std::move(v), std::move(f));
+  };
+  cb.post_ui_task = [&](std::function<void()> fn) -> bool {
+    ui_queue.push_back(std::move(fn));
+    return true;
+  };
+  cb.is_host_busy = [&]() { return host_busy; };
+  cb.set_host_busy = [&](bool on) { host_busy = on; };
+  cb.read_active_skin_id = [&]() { return current_active; };
+  cb.run_deploy_skin = [&](const std::string& target,
+                           const FileHashSnapshot& /*snap*/) {
+    SkinDeployResult r;
+    r.status = SkinDeployStatus::kOk;
+    current_active = target;
+    r.new_file_hash = 0x11223344ULL;
+    return r;
+  };
+  cb.on_dirty_changed = [&](bool dirty) { dirty_events.push_back(dirty); };
+  cb.get_window_dpi = []() { return 96u; };
+
+  hare::SkinPanelController ctrl(std::move(cb));
+
+  // (a) Open existing user skin -> active draft, NOT unsaved, callback(false).
+  sent.clear();
+  dirty_events.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.open",
+      {{L"request", L"1"}, {L"id", L"user-ink"}, {L"copy", L"0"}})));
+  BOOST_TEST(ctrl.HasActiveDraft());
+  BOOST_TEST(!ctrl.IsActiveDraftSharedReadonly());
+  BOOST_TEST(!ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(!dirty_events[0]);
+  const auto* user_draft = find_last(L"skin.draft");
+  BOOST_TEST(user_draft != nullptr);
+  const std::wstring user_draft_id = user_draft->at(L"draft");
+  BOOST_TEST(user_draft->at(L"revision") == L"1");
+
+  // (b) Preview at unchanged revision=1 (dark toggle / APNG scrub) stays clean.
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview",
+      {{L"request", L"2"},
+       {L"draft", user_draft_id},
+       {L"revision", L"1"},
+       {L"preview_theme", L"dark"},
+       {L"animFrame", L"0"}})));
+  flush();
+  BOOST_TEST(!ctrl.HasUnsavedDraft());
+  BOOST_TEST(dirty_events.empty());
+
+  // (c) Preview with incremented revision=2 marks dirty and notifies once;
+  //     subsequent edit at revision=3 stays dirty without duplicate true.
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview",
+      {{L"request", L"3"},
+       {L"draft", user_draft_id},
+       {L"revision", L"2"},
+       {L"preview_theme", L"light"},
+       {L"name", L"User Ink Edited"}})));
+  flush();
+  BOOST_TEST(ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(dirty_events[0]);
+
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview",
+      {{L"request", L"4"},
+       {L"draft", user_draft_id},
+       {L"revision", L"3"},
+       {L"preview_theme", L"light"},
+       {L"name", L"User Ink Edited 2"}})));
+  flush();
+  BOOST_TEST(ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+
+  // (d) skin.save at revision=3 clears dirty while keeping draft open;
+  //     subsequent preview at unchanged revision=3 stays clean.
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.save",
+      {{L"request", L"5"},
+       {L"draft", user_draft_id},
+       {L"revision", L"3"},
+       {L"name", L"User Ink Edited 2"}})));
+  flush();
+  const auto* save_res = find_last(L"skin.result");
+  BOOST_TEST(save_res != nullptr && save_res->at(L"ok") == L"1" &&
+             save_res->at(L"code") == L"skin_saved");
+  BOOST_TEST(ctrl.HasActiveDraft());
+  BOOST_TEST(!ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(!dirty_events[0]);
+
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview",
+      {{L"request", L"6"},
+       {L"draft", user_draft_id},
+       {L"revision", L"3"},
+       {L"preview_theme", L"dark"}})));
+  flush();
+  BOOST_TEST(!ctrl.HasUnsavedDraft());
+  BOOST_TEST(dirty_events.empty());
+
+  // (e) Create new skin -> dirty; import image -> still dirty;
+  //     skin.apply(save=1) -> draft stays open and becomes clean.
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.open", {{L"request", L"7"}, {L"new", L"1"}})));
+  BOOST_TEST(ctrl.HasActiveDraft());
+  BOOST_TEST(ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(dirty_events[0]);
+  const auto* new_draft = find_last(L"skin.draft");
+  BOOST_TEST(new_draft != nullptr);
+  const std::wstring new_draft_id = new_draft->at(L"draft");
+  const std::wstring new_draft_rev = new_draft->at(L"revision");
+
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(
+      hare::EncodeSkinMessage(
+          L"skin.import",
+          {{L"request", L"8"},
+           {L"source", L"drop"},
+           {L"mode", L"background"},
+           {L"variant", L"light"},
+           {L"draft", new_draft_id},
+           {L"revision", new_draft_rev}}),
+      {drop_png}, true));
+  flush();
+  const auto* imported_draft = find_last(L"skin.draft");
+  BOOST_TEST(imported_draft != nullptr);
+  BOOST_TEST(ctrl.HasUnsavedDraft());
+  const std::wstring apply_rev = imported_draft->at(L"revision");
+
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.apply",
+      {{L"request", L"9"},
+       {L"save", L"1"},
+       {L"draft", new_draft_id},
+       {L"revision", apply_rev},
+       {L"name", L"New Applied Skin"}})));
+  flush();
+  const auto* apply_res = find_last(L"skin.result");
+  BOOST_TEST(apply_res != nullptr && apply_res->at(L"ok") == L"1" &&
+             apply_res->at(L"code") == L"skin_applied");
+  BOOST_TEST(ctrl.HasActiveDraft());
+  BOOST_TEST(!ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(!dirty_events[0]);
+
+  // (f) Shared read-only open (clean), copy shared (dirty), discard (clean).
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.open",
+      {{L"request", L"10"}, {L"id", L"builtin-ink"}, {L"copy", L"0"}})));
+  BOOST_TEST(ctrl.HasActiveDraft());
+  BOOST_TEST(ctrl.IsActiveDraftSharedReadonly());
+  BOOST_TEST(!ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(!dirty_events[0]);
+
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.open",
+      {{L"request", L"11"}, {L"id", L"builtin-ink"}, {L"copy", L"1"}})));
+  BOOST_TEST(ctrl.HasActiveDraft());
+  BOOST_TEST(!ctrl.IsActiveDraftSharedReadonly());
+  BOOST_TEST(ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(dirty_events[0]);
+  const auto* copied_draft = find_last(L"skin.draft");
+  BOOST_TEST(copied_draft != nullptr);
+  const std::wstring copied_draft_id = copied_draft->at(L"draft");
+  const std::wstring copied_draft_rev = copied_draft->at(L"revision");
+
+  dirty_events.clear();
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.discard",
+      {{L"request", L"12"},
+       {L"draft", copied_draft_id},
+       {L"revision", copied_draft_rev}})));
+  BOOST_TEST(!ctrl.HasActiveDraft());
+  BOOST_TEST(!ctrl.HasUnsavedDraft());
+  BOOST_TEST_EQ(dirty_events.size(), 1u);
+  if (!dirty_events.empty())
+    BOOST_TEST(!dirty_events[0]);
+}
+
 }  // namespace
 
 int main() {
@@ -6482,6 +6749,7 @@ int main() {
   TestWaveDEditorBridgeAndSsfRoundTrip();
   TestSkinWireOverflowInlinePreeditConsistency();
   TestVariableDelayApngScrubbing();
+  TestSkinPanelUnsavedDraftDirtyTracking();
 
   weasel::ResetPreviewGraphicsResources();
   if (com_init) {

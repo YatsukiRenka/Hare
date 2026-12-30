@@ -1655,8 +1655,7 @@
       el('skin-sp-ox').value = nx;
       el('skin-sp-oy').value = ny;
       state.draft.revision += 1;
-      state.dirty = true;
-      el('skin-dirty-badge').hidden = false;
+      setDirty(true);
       requestPreview(false);
     });
 

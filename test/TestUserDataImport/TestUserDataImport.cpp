@@ -11,6 +11,7 @@
 
 #include <HareSkinPreview.h>
 #include <HareUserDirectory.h>
+#include <WeaselIPC.h>
 #include <WeaselUI.h>
 #include <rime_api.h>
 #include <rime_levers_api.h>
@@ -2160,6 +2161,175 @@ void TestAuditRegressions() {
       stop_srv.store(true, std::memory_order_release);
       srv.join();
     }
+  }
+
+  // Maintenance deadline regression tests: separate StartMaintenance and
+  // EndMaintenance timeouts so heavy workspaces reload cleanly without false
+  // kReloadFailed warnings while hung EndMaintenance stays strictly bounded.
+  {
+    // (a) Default MaintenanceIpcHooks timeout values.
+    const MaintenanceIpcHooks defaults;
+    BOOST_TEST(defaults.io_timeout_ms >= 5000u);
+    BOOST_TEST(defaults.end_maintenance_timeout_ms >= 60000u);
+
+    auto run_two_conn_pipe_case = [](const wchar_t* tag, bool reply_to_end,
+                                     int end_reply_delay_ms,
+                                     DWORD io_timeout_ms,
+                                     DWORD end_timeout_ms) {
+      const std::wstring pipe_name =
+          std::wstring(L"\\\\.\\pipe\\HareEndMaint_") + tag + L"_" +
+          std::to_wstring(::GetCurrentProcessId()) + L"_" +
+          std::to_wstring(::GetTickCount64());
+      HANDLE server_pipe = ::CreateNamedPipeW(
+          pipe_name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+          PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 64, 64, 0,
+          nullptr);
+      BOOST_TEST(server_pipe != INVALID_HANDLE_VALUE);
+      if (server_pipe == INVALID_HANDLE_VALUE)
+        return;
+
+      std::atomic<bool> stop_srv{false};
+      std::atomic<int> seen_start{0};
+      std::atomic<int> seen_end{0};
+      std::thread srv([&]() {
+        HANDLE ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        auto wait_ov = [&](OVERLAPPED& ov, DWORD* transferred) -> bool {
+          while (!stop_srv.load(std::memory_order_acquire)) {
+            if (::WaitForSingleObject(ev, 20) == WAIT_OBJECT_0) {
+              return ::GetOverlappedResult(server_pipe, &ov, transferred,
+                                           FALSE) != FALSE;
+            }
+          }
+          ::CancelIoEx(server_pipe, &ov);
+          DWORD dummy = 0;
+          ::GetOverlappedResult(server_pipe, &ov, &dummy, TRUE);
+          return false;
+        };
+        auto finish_io = [&](BOOL ok, OVERLAPPED& ov,
+                             DWORD* transferred) -> bool {
+          if (ok)
+            return ::GetOverlappedResult(server_pipe, &ov, transferred,
+                                         FALSE) != FALSE;
+          return ::GetLastError() == ERROR_IO_PENDING &&
+                 wait_ov(ov, transferred);
+        };
+        auto send_reply = [&]() -> bool {
+          DWORD reply = 1u;
+          DWORD written = 0;
+          ::ResetEvent(ev);
+          OVERLAPPED wov = {};
+          wov.hEvent = ev;
+          const BOOL wok =
+              ::WriteFile(server_pipe, &reply, sizeof(reply), &written, &wov);
+          if (!finish_io(wok, wov, &written))
+            return false;
+          ::FlushFileBuffers(server_pipe);
+          return true;
+        };
+
+        for (int conn_idx = 0;
+             conn_idx < 2 && !stop_srv.load(std::memory_order_acquire);
+             ++conn_idx) {
+          ::ResetEvent(ev);
+          OVERLAPPED cov = {};
+          cov.hEvent = ev;
+          const BOOL conn = ::ConnectNamedPipe(server_pipe, &cov);
+          const DWORD cerr = conn ? ERROR_SUCCESS : ::GetLastError();
+          DWORD dummy = 0;
+          const bool connected =
+              conn || cerr == ERROR_PIPE_CONNECTED ||
+              (cerr == ERROR_IO_PENDING && wait_ov(cov, &dummy));
+          if (!connected)
+            break;
+
+          weasel::PipeMessage msg = {};
+          DWORD bytes_read = 0;
+          ::ResetEvent(ev);
+          OVERLAPPED rov = {};
+          rov.hEvent = ev;
+          const BOOL rok =
+              ::ReadFile(server_pipe, &msg, sizeof(msg), &bytes_read, &rov);
+          if (!finish_io(rok, rov, &bytes_read) || bytes_read < sizeof(msg)) {
+            ::DisconnectNamedPipe(server_pipe);
+            break;
+          }
+
+          if (msg.Msg == WEASEL_IPC_START_MAINTENANCE) {
+            seen_start.fetch_add(1, std::memory_order_release);
+            send_reply();
+          } else if (msg.Msg == WEASEL_IPC_END_MAINTENANCE) {
+            seen_end.fetch_add(1, std::memory_order_release);
+            if (reply_to_end) {
+              const auto target = std::chrono::steady_clock::now() +
+                                  std::chrono::milliseconds(end_reply_delay_ms);
+              while (!stop_srv.load(std::memory_order_acquire) &&
+                     std::chrono::steady_clock::now() < target) {
+                ::Sleep(20);
+              }
+              if (!stop_srv.load(std::memory_order_acquire))
+                send_reply();
+            } else {
+              while (!stop_srv.load(std::memory_order_acquire))
+                ::Sleep(20);
+            }
+          }
+          ::DisconnectNamedPipe(server_pipe);
+        }
+
+        ::CloseHandle(ev);
+        ::CloseHandle(server_pipe);
+      });
+
+      std::vector<std::string> events;
+      MaintenanceIpcHooks hooks;
+      hooks.mutex_name = std::wstring(L"Local\\HareEndMaint_") + tag + L"_" +
+                         std::to_wstring(::GetCurrentProcessId());
+      hooks.pipe_name_override = pipe_name;
+      hooks.io_timeout_ms = io_timeout_ms;
+      hooks.end_maintenance_timeout_ms = end_timeout_ms;
+      hooks.order_observer = [&](const char* ev) { events.emplace_back(ev); };
+
+      ImportMaintenanceGuard guard(hooks);
+      BOOST_TEST(guard.Acquire() == MaintenanceAcquireStatus::kRunningOk);
+
+      const auto t0 = std::chrono::steady_clock::now();
+      const bool rel_ok = guard.Release();
+      const auto rel_elapsed_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - t0)
+              .count();
+
+      stop_srv.store(true, std::memory_order_release);
+      srv.join();
+
+      BOOST_TEST_EQ(seen_start.load(std::memory_order_acquire), 1);
+      BOOST_TEST_EQ(seen_end.load(std::memory_order_acquire), 1);
+      if (reply_to_end) {
+        BOOST_TEST(rel_ok);
+        BOOST_TEST(rel_elapsed_ms >= 350);
+      } else {
+        BOOST_TEST(!rel_ok);
+        BOOST_TEST(rel_elapsed_ms < 2000);
+      }
+
+      size_t idx_mutex_released = events.size();
+      size_t idx_maintenance_ended = events.size();
+      for (size_t i = 0; i < events.size(); ++i) {
+        if (events[i] == "mutex_released")
+          idx_mutex_released = i;
+        else if (events[i] == "maintenance_ended")
+          idx_maintenance_ended = i;
+      }
+      BOOST_TEST(idx_mutex_released < events.size());
+      BOOST_TEST(idx_maintenance_ended < events.size());
+      BOOST_TEST(idx_mutex_released < idx_maintenance_ended);
+    };
+
+    // (b) Slow EndMaintenance (450 ms) succeeds independently of short
+    // io_timeout_ms (200 ms) when end_maintenance_timeout_ms is 2000 ms.
+    run_two_conn_pipe_case(L"SlowEnd", true, 450, 200u, 2000u);
+    // (c) Hung EndMaintenance fails bounded by end_maintenance_timeout_ms.
+    run_two_conn_pipe_case(L"HungEnd", false, 0, 200u, 250u);
   }
 
   // H6 & Cloud Isolation Counter: Mid-session user-dir drift invalidates plan

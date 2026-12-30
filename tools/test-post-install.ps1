@@ -404,8 +404,13 @@ namespace HarePostInstall {
           uint len = K32GetMappedFileNameW(hProc, mods[i], sb, (uint)sb.Capacity);
           if (len == 0) continue;
           string mapped = sb.ToString();
-          if (mapped.IndexOf("hare", StringComparison.OrdinalIgnoreCase) >= 0 &&
-              mapped.IndexOf(".dll", StringComparison.OrdinalIgnoreCase) >= 0) {
+          string fileName = System.IO.Path.GetFileName(mapped);
+          bool isHareTsfDll = !string.IsNullOrEmpty(fileName) && (
+              fileName.Equals("hare.dll", StringComparison.OrdinalIgnoreCase) ||
+              fileName.Equals("harex64.dll", StringComparison.OrdinalIgnoreCase) ||
+              fileName.StartsWith("hare.dll.old.", StringComparison.OrdinalIgnoreCase) ||
+              fileName.StartsWith("harex64.dll.old.", StringComparison.OrdinalIgnoreCase));
+          if (isHareTsfDll) {
             byte[] header = new byte[4096];
             IntPtr read;
             uint ts = 0;

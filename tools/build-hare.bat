@@ -18,8 +18,22 @@ set "NoDefaultCurrentDirectoryInExePath="
 rem MSBuild treats environment names case-insensitively and rejects duplicates.
 set "http_proxy="
 set "https_proxy="
-rem VS 2026 18.9 file tracking can leave CL.exe suspended after Tracker exits.
-set "TrackFileAccess=false"
+set "HARE_TFA=true"
+if defined HARE_TRACK_FILE_ACCESS (
+  if /i "%HARE_TRACK_FILE_ACCESS%"=="true" (
+    set "HARE_TFA=true"
+  ) else if "%HARE_TRACK_FILE_ACCESS%"=="1" (
+    set "HARE_TFA=true"
+  ) else if /i "%HARE_TRACK_FILE_ACCESS%"=="false" (
+    set "HARE_TFA=false"
+  ) else if "%HARE_TRACK_FILE_ACCESS%"=="0" (
+    set "HARE_TFA=false"
+  ) else (
+    echo ERROR: invalid HARE_TRACK_FILE_ACCESS="%HARE_TRACK_FILE_ACCESS%" ^(expected true, false, 1, or 0^).
+    exit /b 1
+  )
+)
+set "TrackFileAccess=%HARE_TFA%"
 
 pushd "%~dp0.."
 set "HARE_ROOT=%CD%"

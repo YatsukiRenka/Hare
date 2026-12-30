@@ -630,6 +630,152 @@ try {
     $eDirOldInvalid = Evaluate-GateCProcessScan -ScanResult $rDirOldInvalid -DiskPeX64 $diskX64 -DiskPeX86 $diskX86
     Assert-True ($eDirOldInvalid.IsUnchecked -and -not $eDirOldInvalid.IsChecked -and $eDirOldInvalid.StaleModules.Count -eq 0) "D:\Hare.old\hare.dll with invalid PE must be UNCHECKED, NOT stale"
   }
+
+  # 12. include/HareBuildVersion.h.template content-stable render and macro isolation
+  Run-Check 'HareBuildVersion.h.template: render.js content-stable rewrite and macro isolation' {
+    $d = Join-Path $tempRoot 'hare-build-ver'
+    New-Item -ItemType Directory -Path $d -Force | Out-Null
+    $srcTpl = Join-Path $repoRoot 'include\HareBuildVersion.h.template'
+    $tpl = Join-Path $d 'HareBuildVersion.h.template'
+    $dst = Join-Path $d 'HareBuildVersion.h'
+    Copy-Item -LiteralPath $srcTpl -Destination $tpl -Force
+
+    $prevPv = $env:PRODUCT_VERSION
+    try {
+      $renderScript = Join-Path $repoRoot 'render.js'
+      $env:PRODUCT_VERSION = '0.1.0.0.abc1234'
+      $out1 = (& cscript.exe //nologo $renderScript $dst PRODUCT_VERSION) -join "`n"
+      Assert-True ($LASTEXITCODE -eq 0) "first render failed: $out1"
+      Assert-True ($out1 -match 'Generated ') "expected Generated on first render, got: $out1"
+      $text1 = [IO.File]::ReadAllText($dst, [Text.Encoding]::UTF8)
+      Assert-True ($text1 -match '#pragma once') 'missing #pragma once'
+      Assert-True ($text1 -match '#ifndef PRODUCT_VERSION') 'missing #ifndef PRODUCT_VERSION'
+      Assert-True ($text1 -match '#define PRODUCT_VERSION 0\.1\.0\.0\.abc1234') "unexpected PRODUCT_VERSION body: $text1"
+      Assert-True ($text1 -match '#ifndef WEASEL_PRODUCT_VERSION') 'missing #ifndef WEASEL_PRODUCT_VERSION'
+      Assert-True (-not $text1.Contains('$PRODUCT_VERSION')) 'unexpanded $PRODUCT_VERSION token'
+      Assert-True (-not $text1.Contains('undefined')) 'unexpected undefined substitution'
+
+      $mtime1 = (Get-Item -LiteralPath $dst).LastWriteTimeUtc
+      Start-Sleep -Milliseconds 1200
+
+      $out2 = (& cscript.exe //nologo $renderScript $dst PRODUCT_VERSION) -join "`n"
+      Assert-True ($LASTEXITCODE -eq 0) "second render failed: $out2"
+      Assert-True ($out2 -match 'Unchanged ') "expected Unchanged on second render, got: $out2"
+      $mtime2 = (Get-Item -LiteralPath $dst).LastWriteTimeUtc
+      Assert-True ($mtime2 -eq $mtime1) "mtime changed on unchanged render: $mtime1 -> $mtime2"
+
+      $env:PRODUCT_VERSION = '0.1.0.99.abc1234'
+      $out3 = (& cscript.exe //nologo $renderScript $dst PRODUCT_VERSION) -join "`n"
+      Assert-True ($LASTEXITCODE -eq 0) "third render failed: $out3"
+      Assert-True ($out3 -match 'Generated ') "expected Generated on changed render, got: $out3"
+      $text3 = [IO.File]::ReadAllText($dst, [Text.Encoding]::UTF8)
+      Assert-True ($text3 -match '#define PRODUCT_VERSION 0\.1\.0\.99\.abc1234') "expected bumped PRODUCT_VERSION: $text3"
+    } finally {
+      if ($null -eq $prevPv) {
+        [Environment]::SetEnvironmentVariable('PRODUCT_VERSION', [NullString]::Value, 'Process')
+      } else {
+        $env:PRODUCT_VERSION = $prevPv
+      }
+    }
+
+    $wcText = [IO.File]::ReadAllText((Join-Path $repoRoot 'include\WeaselConstants.h'), [Text.Encoding]::UTF8)
+    Assert-True (-not $wcText.Contains('WEASEL_PRODUCT_VERSION')) 'include/WeaselConstants.h must not define WEASEL_PRODUCT_VERSION'
+    $giLines = [IO.File]::ReadAllLines((Join-Path $repoRoot '.gitignore'), [Text.Encoding]::UTF8) | ForEach-Object { $_.Trim() }
+    Assert-True ($giLines -contains 'include/HareBuildVersion.h') '.gitignore must list include/HareBuildVersion.h'
+  }
+
+  # 13. weasel.props.template isolates version macros to ResourceCompile only
+  Run-Check 'weasel.props.template: version macros isolated to ResourceCompile only' {
+    $propsPath = Join-Path $repoRoot 'weasel.props.template'
+    [xml]$doc = [IO.File]::ReadAllText($propsPath, [Text.Encoding]::UTF8)
+    $ns = New-Object Xml.XmlNamespaceManager($doc.NameTable)
+    $ns.AddNamespace('msb', 'http://schemas.microsoft.com/developer/msbuild/2003')
+    $clNode = $doc.SelectSingleNode('//msb:ItemDefinitionGroup/msb:ClCompile', $ns)
+    $rcNode = $doc.SelectSingleNode('//msb:ItemDefinitionGroup/msb:ResourceCompile/msb:PreprocessorDefinitions', $ns)
+    Assert-True ($null -ne $clNode) 'missing ClCompile node in weasel.props.template'
+    Assert-True ($null -ne $rcNode) 'missing ResourceCompile/PreprocessorDefinitions node in weasel.props.template'
+    $clText = $clNode.OuterXml
+    $rcText = $rcNode.InnerText
+    foreach ($macro in @('VERSION_MAJOR', 'VERSION_MINOR', 'VERSION_PATCH', 'WEASEL_BUILD', 'PRODUCT_VERSION', 'FILE_VERSION')) {
+      Assert-True (-not $clText.Contains($macro)) "ClCompile must not contain $macro"
+      Assert-True ($rcText.Contains($macro)) "ResourceCompile must retain $macro"
+    }
+  }
+
+  # 14. TrackFileAccess=true default and HARE_TRACK_FILE_ACCESS override across scripts
+  Run-Check 'TrackFileAccess=true default and HARE_TRACK_FILE_ACCESS override across build/test scripts' {
+    $vhPath = Join-Path $repoRoot 'tools\verify-hare.ps1'
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($vhPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("verify-hare.ps1 parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+    $fnAst = $ast.Find({
+      param($n)
+      $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Resolve-TrackFileAccess'
+    }, $true)
+    Assert-True ($null -ne $fnAst) 'missing Resolve-TrackFileAccess in tools/verify-hare.ps1'
+    . ([scriptblock]::Create($fnAst.Extent.Text))
+
+    Assert-True ((Resolve-TrackFileAccess -Override $null) -eq 'true') 'null override must default to true'
+    Assert-True ((Resolve-TrackFileAccess -Override '') -eq 'true') 'empty override must default to true'
+    foreach ($t in @('true', 'TRUE', '1')) {
+      Assert-True ((Resolve-TrackFileAccess -Override $t) -eq 'true') "expected true for '$t'"
+    }
+    foreach ($f in @('false', 'FALSE', '0')) {
+      Assert-True ((Resolve-TrackFileAccess -Override $f) -eq 'false') "expected false for '$f'"
+    }
+    $threw = $false
+    try { [void](Resolve-TrackFileAccess -Override 'bogus') } catch { $threw = $true }
+    Assert-True $threw 'invalid HARE_TRACK_FILE_ACCESS must throw'
+
+    $allScripts = @(
+      'tools\verify-hare.ps1',
+      'tools\build-hare.bat',
+      'build.bat',
+      'tools\test-cloud-sync.bat',
+      'tools\test-settings-import.bat',
+      'tools\test-skins.bat',
+      'tools\test-stage9.bat',
+      'tools\test-symbols.bat'
+    )
+    foreach ($rel in $allScripts) {
+      $content = [IO.File]::ReadAllText((Join-Path $repoRoot $rel), [Text.Encoding]::UTF8)
+      Assert-True (-not $content.Contains('TrackFileAccess=false')) "$rel must not hardcode TrackFileAccess=false"
+      Assert-True (-not $content.Contains("TrackFileAccess = 'false'")) "$rel must not hardcode TrackFileAccess = 'false'"
+      Assert-True ($content.Contains('HARE_TRACK_FILE_ACCESS')) "$rel must honor HARE_TRACK_FILE_ACCESS"
+      Assert-True (-not $content.Contains('UseMultiToolTask')) "$rel must not use UseMultiToolTask"
+    }
+
+    $renderScripts = @(
+      'tools\verify-hare.ps1',
+      'build.bat',
+      'tools\test-cloud-sync.bat',
+      'tools\test-settings-import.bat',
+      'tools\test-skins.bat',
+      'tools\test-stage9.bat',
+      'tools\test-symbols.bat'
+    )
+    foreach ($rel in $renderScripts) {
+      $content = [IO.File]::ReadAllText((Join-Path $repoRoot $rel), [Text.Encoding]::UTF8)
+      Assert-True ($content.Contains('HareBuildVersion.h')) "$rel must render include\HareBuildVersion.h"
+    }
+
+    $prevTfa = $env:HARE_TRACK_FILE_ACCESS
+    try {
+      $env:HARE_TRACK_FILE_ACCESS = 'bogus'
+      foreach ($batRel in @('tools\build-hare.bat', 'tools\test-skins.bat')) {
+        $batPath = Join-Path $repoRoot $batRel
+        & cmd.exe /d /c "call `"$batPath`"" *> $null
+        Assert-True ($LASTEXITCODE -ne 0) "$batRel must fail loudly on invalid HARE_TRACK_FILE_ACCESS=bogus"
+      }
+    } finally {
+      if ($null -eq $prevTfa) {
+        [Environment]::SetEnvironmentVariable('HARE_TRACK_FILE_ACCESS', [NullString]::Value, 'Process')
+      } else {
+        $env:HARE_TRACK_FILE_ACCESS = $prevTfa
+      }
+    }
+  }
 } finally {
   if (Test-Path -LiteralPath $tempRoot) {
     & pwsh -NoProfile -File $recycleScript -Path $tempRoot

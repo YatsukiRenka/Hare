@@ -36,6 +36,7 @@ compile_commands.json
 /ipch
 env.bat
 weasel.props
+include/HareBuildVersion.h
 *.log
 *.user
 *.suo

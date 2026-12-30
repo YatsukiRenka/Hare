@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+// Generated from include/HareBuildVersion.h.template by render.js.
+#pragma once
+
+#ifndef PRODUCT_VERSION
+#define PRODUCT_VERSION $PRODUCT_VERSION
+#endif
+
+#ifndef HARE_VERSION_STRINGIZE
+#define HARE_VERSION_STRINGIZE(x) #x
+#endif
+
+#ifndef HARE_VERSION_STR
+#define HARE_VERSION_STR(x) HARE_VERSION_STRINGIZE(x)
+#endif
+
+#ifndef WEASEL_PRODUCT_VERSION
+#define WEASEL_PRODUCT_VERSION HARE_VERSION_STR(PRODUCT_VERSION)
+#endif

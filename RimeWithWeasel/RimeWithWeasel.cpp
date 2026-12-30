@@ -2,6 +2,7 @@
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
+#include <HareBuildVersion.h>
 #include <WeaselStyleColor.h>
 #include <WeaselUtility.h>
 #include <HareSkinWire.h>

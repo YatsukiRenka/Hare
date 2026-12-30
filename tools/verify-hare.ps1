@@ -93,6 +93,22 @@ function Clear-ConflictingEnvVars {
   }
 }
 
+function Resolve-TrackFileAccess {
+  param([string]$Override = $env:HARE_TRACK_FILE_ACCESS)
+  if ([string]::IsNullOrWhiteSpace($Override)) {
+    return 'true'
+  }
+  switch ($Override.Trim().ToLowerInvariant()) {
+    'true'  { return 'true' }
+    '1'     { return 'true' }
+    'false' { return 'false' }
+    '0'     { return 'false' }
+    default {
+      throw "Invalid HARE_TRACK_FILE_ACCESS='$Override' (expected true, false, 1, or 0)."
+    }
+  }
+}
+
 function Initialize-BaseEnvironment {
   if (-not (Test-Path -LiteralPath $tempDir)) {
     New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
@@ -100,7 +116,7 @@ function Initialize-BaseEnvironment {
   Clear-ConflictingEnvVars
   $env:TEMP = $tempDir
   $env:TMP = $tempDir
-  $env:TrackFileAccess = 'false'
+  $env:TrackFileAccess = Resolve-TrackFileAccess
   $env:HARE_MSBUILD_PROCS = "$MsBuildProcs"
   $env:HARE_CL_MP_COUNT = "$ClMpCount"
   if ($Stress) {
@@ -173,7 +189,7 @@ function Resolve-VersionAndRenderProps {
   $hvArgs = if ($Mode -eq 'numeric') { ' numeric' } else { '' }
   $marker = '===HARE_VER_START==='
   $propsList = 'BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH WEASEL_BUILD PRODUCT_VERSION FILE_VERSION'
-  $cmdLine = "call `"$repoRoot\env.bat`" && call `"$repoRoot\tools\hare-version.bat`"$hvArgs && echo $marker&& set VERSION_ && set WEASEL_ && set FILE_VERSION && set PRODUCT_VERSION && cscript.exe //nologo `"$repoRoot\render.js`" `"$repoRoot\weasel.props`" $propsList"
+  $cmdLine = "call `"$repoRoot\env.bat`" && call `"$repoRoot\tools\hare-version.bat`"$hvArgs && echo $marker&& set VERSION_ && set WEASEL_ && set FILE_VERSION && set PRODUCT_VERSION && cscript.exe //nologo `"$repoRoot\render.js`" `"$repoRoot\weasel.props`" $propsList && cscript.exe //nologo `"$repoRoot\render.js`" `"$repoRoot\include\HareBuildVersion.h`" PRODUCT_VERSION"
   $output = @(& cmd.exe /d /c $cmdLine)
   $code = $LASTEXITCODE
   $started = $false
@@ -300,7 +316,7 @@ function Invoke-MsBuildSolution {
     [Parameter(Mandatory = $true)][string]$Platform,
     [Parameter(Mandatory = $true)][string]$TargetsArg
   )
-  $mpArgs = @("/m:$MsBuildProcs", '/p:CL_MP=true', "/p:CL_MPCount=$ClMpCount")
+  $mpArgs = @("/m:$MsBuildProcs", '/p:CL_MP=true', "/p:CL_MPCount=$ClMpCount", "/p:TrackFileAccess=$($env:TrackFileAccess)")
   & msbuild.exe (Join-Path $repoRoot 'weasel.sln') $TargetsArg /p:Configuration=Release "/p:Platform=$Platform" @mpArgs /nr:false /nologo /verbosity:minimal
   if ($LASTEXITCODE -ne 0) {
     throw "msbuild.exe ($Platform, $TargetsArg) failed with exit code $LASTEXITCODE"
@@ -406,7 +422,7 @@ try {
       & cmd.exe /d /c "call `"$repoRoot\tools\stage-hare-data.bat`""
       if ($LASTEXITCODE -ne 0) { throw "stage-hare-data.bat failed (exit $LASTEXITCODE)" }
     }
-    Invoke-TimedStep -Name 'Resolve version & render weasel.props (build)' -Action {
+    Invoke-TimedStep -Name 'Resolve version & render version files (build)' -Action {
       Resolve-VersionAndRenderProps -Mode 'build'
     }
     if (-not $NoBuild) {
@@ -486,8 +502,8 @@ try {
       $cppSelected = @($resolvedSuites | Where-Object { $_ -in @('skins', 'import', 'symbols', 'stage9', 'cloud') })
       if ($cppSelected.Count -gt 0) {
         if (-not $NoBuild) {
-          $verMode = if ($resolvedSuites.Contains('product') -or $resolvedSuites.Contains('live')) { 'build' } else { 'numeric' }
-          Invoke-TimedStep -Name "Resolve version & render weasel.props ($verMode)" -Action {
+          $verMode = 'build'
+          Invoke-TimedStep -Name "Resolve version & render version files ($verMode)" -Action {
             Resolve-VersionAndRenderProps -Mode $verMode
           }
           $targets = New-Object System.Collections.Generic.List[string]

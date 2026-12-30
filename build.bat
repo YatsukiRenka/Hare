@@ -196,6 +196,8 @@ set WEASEL_PROJECT_PROPERTIES=BOOST_ROOT^
 
 cscript.exe render.js weasel.props %WEASEL_PROJECT_PROPERTIES%
 if errorlevel 1 goto error
+cscript.exe //nologo render.js include\HareBuildVersion.h PRODUCT_VERSION
+if errorlevel 1 goto error
 
 del msbuild*.log
 
@@ -220,9 +222,25 @@ if defined HARE_ARCH (
   )
 )
 
+set "HARE_TFA=true"
+if defined HARE_TRACK_FILE_ACCESS (
+  if /i "%HARE_TRACK_FILE_ACCESS%"=="true" (
+    set "HARE_TFA=true"
+  ) else if "%HARE_TRACK_FILE_ACCESS%"=="1" (
+    set "HARE_TFA=true"
+  ) else if /i "%HARE_TRACK_FILE_ACCESS%"=="false" (
+    set "HARE_TFA=false"
+  ) else if "%HARE_TRACK_FILE_ACCESS%"=="0" (
+    set "HARE_TFA=false"
+  ) else (
+    echo ERROR: invalid HARE_TRACK_FILE_ACCESS="%HARE_TRACK_FILE_ACCESS%" ^(expected true, false, 1, or 0^).
+    goto error
+  )
+)
+set "TrackFileAccess=%HARE_TFA%"
 if not defined HARE_MSBUILD_PROCS set "HARE_MSBUILD_PROCS=2"
 if not defined HARE_CL_MP_COUNT set "HARE_CL_MP_COUNT=4"
-set "build_mp_option=/m:%HARE_MSBUILD_PROCS% /p:CL_MP=true /p:CL_MPCount=%HARE_CL_MP_COUNT%"
+set "build_mp_option=/m:%HARE_MSBUILD_PROCS% /p:CL_MP=true /p:CL_MPCount=%HARE_CL_MP_COUNT% /p:TrackFileAccess=%TrackFileAccess%"
 
 if %build_tests% == 1 (
   set "x64_targets=%build_option%"

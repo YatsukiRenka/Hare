@@ -32,6 +32,14 @@ local _v_quad = _v_major .. "." .. _v_minor .. "." .. _v_patch .. "." .. _v_buil
 local _v_file = os.getenv("FILE_VERSION") or _v_quad
 local _v_prod = os.getenv("PRODUCT_VERSION") or _v_quad
 
+local _build_ver_path = path.join(os.scriptdir(), "include", "HareBuildVersion.h")
+if not os.isfile(_build_ver_path) then
+  local _build_ver_tpl = io.readfile(_build_ver_path .. ".template")
+  if _build_ver_tpl then
+    io.writefile(_build_ver_path, (_build_ver_tpl:gsub("%$PRODUCT_VERSION", _v_prod)))
+  end
+end
+
 add_defines(
   "VERSION_MAJOR=" .. _v_major,
   "VERSION_MINOR=" .. _v_minor,

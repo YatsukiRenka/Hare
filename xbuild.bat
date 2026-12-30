@@ -20,6 +20,8 @@ if exist env.bat call env.bat
 if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
 call "%WEASEL_ROOT%\tools\hare-version.bat"
 if errorlevel 1 exit /b 1
+cscript.exe //nologo "%WEASEL_ROOT%\render.js" "%WEASEL_ROOT%\include\HareBuildVersion.h" PRODUCT_VERSION
+if errorlevel 1 exit /b 1
 echo PRODUCT_VERSION=%PRODUCT_VERSION%
 echo WEASEL_VERSION=%WEASEL_VERSION%
 echo WEASEL_BUILD=%WEASEL_BUILD%

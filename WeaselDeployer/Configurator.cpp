@@ -8,6 +8,7 @@
 #include "CloudSync.h"
 #include "WorkspaceDeployment.h"
 #include <WeaselConstants.h>
+#include <HareBuildVersion.h>
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
 #include <WeaselUtility.h>

@@ -7256,6 +7256,139 @@ bool RunWorkspaceDeploymentExitCodesCase(const fs::path& repo_root,
   }
   CHECK(WriteTextFile(env.user_dir / L"default.custom.yaml", ""));
 
+  // 5b) Real librime 1.19.0 Wanxiang-style weasel.yaml with exact .0000000Z
+  //     FILETIME and simulated -1s dual-clock truncation jitter.
+  {
+    const fs::path user_weasel_path = env.user_dir / L"weasel.yaml";
+    const fs::path user_custom_path = env.user_dir / L"weasel.custom.yaml";
+    const fs::path build_weasel_path = env.user_dir / L"build" / L"weasel.yaml";
+    const fs::path sidecar_path =
+        env.user_dir / L"build" / L".hare-weasel-inputs.sha256";
+
+    std::string saved_user_weasel;
+    {
+      std::ifstream in(user_weasel_path, std::ios::binary);
+      CHECK(in.is_open());
+      saved_user_weasel.assign(std::istreambuf_iterator<char>(in),
+                               std::istreambuf_iterator<char>());
+    }
+
+    CHECK(WriteTextFile(
+        user_weasel_path,
+        "config_version: \"LTS\"\n"
+        "style:\n"
+        "  font_face: >-\n"
+        "    Microsoft YaHei,\n"
+        "    Segoe UI Emoji\n"
+        "  font_point: 14\n"
+        "  color_scheme: wanxiang_test\n"
+        "  text_color: 0xFAFBF2\n"
+        "  back_color: 0xFFBBC539\n"
+        "  layout:\n"
+        "    shadow_offset_y: \"8\"\n"));
+    CHECK(WriteTextFile(user_custom_path, ""));
+
+    const FILETIME raw_ft = add_seconds_to_filetime(base_ft, -30);
+    ULARGE_INTEGER u{};
+    u.LowPart = raw_ft.dwLowDateTime;
+    u.HighPart = raw_ft.dwHighDateTime;
+    u.QuadPart = (u.QuadPart / 10000000ULL) * 10000000ULL;
+    FILETIME exact_ft{};
+    exact_ft.dwLowDateTime = u.LowPart;
+    exact_ft.dwHighDateTime = u.HighPart;
+    const int64_t exact_unix_sec =
+        static_cast<int64_t>((u.QuadPart - 116444736000000000ULL) /
+                             10000000ULL);
+    CHECK(set_file_mtime(user_weasel_path, exact_ft));
+    CHECK(set_file_mtime(user_custom_path, exact_ft));
+
+    // Fresh deploy (weasel_deploy_ok == true) succeeds and persists sidecar.
+    const auto fresh_wx = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                           env.shared_dir);
+    CHECK_MSG(fresh_wx.ok, fresh_wx.diagnostic);
+    CHECK(fs::exists(sidecar_path));
+
+    // Simulate librime writing exact_unix_sec - 1 into __build_info/timestamps.
+    std::string build_yaml;
+    {
+      std::ifstream in(build_weasel_path, std::ios::binary);
+      CHECK(in.is_open());
+      build_yaml.assign(std::istreambuf_iterator<char>(in),
+                        std::istreambuf_iterator<char>());
+    }
+    std::string patched_yaml;
+    bool in_timestamps = false;
+    bool replaced = false;
+    size_t pos = 0;
+    while (pos <= build_yaml.size()) {
+      const size_t nl = build_yaml.find('\n', pos);
+      const bool has_nl = (nl != std::string::npos);
+      std::string line =
+          has_nl ? build_yaml.substr(pos, nl - pos) : build_yaml.substr(pos);
+      if (line == "  timestamps:" || line == "  timestamps:\r") {
+        in_timestamps = true;
+      } else if (in_timestamps) {
+        if (!line.empty() && line.rfind("    ", 0) != 0) {
+          in_timestamps = false;
+        } else if (line.rfind("    weasel: ", 0) == 0) {
+          const bool has_cr = (!line.empty() && line.back() == '\r');
+          line = "    weasel: " + std::to_string(exact_unix_sec - 1) +
+                 (has_cr ? "\r" : "");
+          replaced = true;
+        }
+      }
+      patched_yaml.append(line);
+      if (has_nl)
+        patched_yaml.push_back('\n');
+      if (!has_nl)
+        break;
+      pos = nl + 1;
+    }
+    CHECK_MSG(replaced, "failed to locate timestamps/weasel in build/weasel.yaml");
+    CHECK(WriteTextFile(build_weasel_path, patched_yaml));
+
+    RimeApi spy_no_change = *rime;
+    spy_no_change.deploy_config_file = [](const char*, const char*) -> Bool {
+      return False;
+    };
+
+    // Without sidecar: -1s jitter + Wanxiang folded/quoted/hex scalars pass!
+    std::error_code mv_ec;
+    const fs::path saved_sidecar1 = env.temp_dir / L"wx_saved_sidecar.sha256";
+    fs::rename(sidecar_path, saved_sidecar1, mv_ec);
+    CHECK(!mv_ec);
+    const auto jitter_no_sidecar = hare::ExecuteWorkspaceDeployment(
+        &spy_no_change, env.user_dir, env.shared_dir);
+    CHECK_MSG(jitter_no_sidecar.ok, jitter_no_sidecar.diagnostic);
+    CHECK(jitter_no_sidecar.weasel_config_no_change_accepted);
+    CHECK(fs::exists(sidecar_path));
+
+    // With sidecar present: unchanged no-change deploy also succeeds.
+    const auto jitter_with_sidecar = hare::ExecuteWorkspaceDeployment(
+        &spy_no_change, env.user_dir, env.shared_dir);
+    CHECK_MSG(jitter_with_sidecar.ok, jitter_with_sidecar.diagnostic);
+    CHECK(jitter_with_sidecar.weasel_config_no_change_accepted);
+
+    // Stale >= 2s drift (actual - recorded == 3) without sidecar MUST fail.
+    const fs::path saved_sidecar2 = env.temp_dir / L"wx_saved_sidecar2.sha256";
+    fs::rename(sidecar_path, saved_sidecar2, mv_ec);
+    CHECK(!mv_ec);
+    CHECK(set_file_mtime(user_weasel_path,
+                         add_seconds_to_filetime(exact_ft, 2)));
+    const auto stale_drift = hare::ExecuteWorkspaceDeployment(
+        &spy_no_change, env.user_dir, env.shared_dir);
+    CHECK_MSG(!stale_drift.ok,
+              "expected failure when source timestamp drifts >= 2s");
+
+    // Restore step 2b user weasel.yaml cleanly for steps 6-7.
+    CHECK(WriteTextFile(user_weasel_path, saved_user_weasel));
+    CHECK(set_file_mtime(user_weasel_path,
+                         add_seconds_to_filetime(base_ft, -2)));
+    const auto restored_after_wx = hare::ExecuteWorkspaceDeployment(
+        rime, env.user_dir, env.shared_dir);
+    CHECK_MSG(restored_after_wx.ok, restored_after_wx.diagnostic);
+  }
+
   // 6) Real failure: missing weasel.yaml in both shared_dir and user_dir.
   const fs::path no_weasel_shared = env.temp_dir / L"no_weasel_shared";
   fs::create_directories(no_weasel_shared);

@@ -632,7 +632,8 @@ bool VerifyBuildInfoTimestamps(std::string_view staging_weasel_bytes,
       return false;
     }
   }
-  if (!active_weasel_exists || active_weasel_mtime != weasel_it->second) {
+  if (!active_weasel_exists ||
+      std::llabs(active_weasel_mtime - weasel_it->second) > 1) {
     if (out_diag) {
       *out_diag = "stale staging weasel.yaml: weasel source timestamp mismatch";
     }
@@ -650,7 +651,8 @@ bool VerifyBuildInfoTimestamps(std::string_view staging_weasel_bytes,
   }
   const auto custom_it = recorded.find("weasel.custom");
   if (custom_exists) {
-    if (custom_it == recorded.end() || custom_it->second != custom_mtime) {
+    if (custom_it == recorded.end() ||
+        std::llabs(custom_it->second - custom_mtime) > 1) {
       if (out_diag) {
         *out_diag =
             "stale staging weasel.yaml: weasel.custom timestamp mismatch";
@@ -690,7 +692,7 @@ bool VerifyBuildInfoTimestamps(std::string_view staging_weasel_bytes,
       return false;
     }
     if (found) {
-      if (actual_ts != dep_ts) {
+      if (std::llabs(actual_ts - dep_ts) > 1) {
         if (out_diag) {
           *out_diag = "stale staging weasel.yaml: timestamp mismatch for " +
                       dep_key;
@@ -794,6 +796,53 @@ bool TryParsePlainDouble(std::string_view s, double* out_double) {
   return true;
 }
 
+bool TryParsePlainUint64(std::string_view s,
+                         uint64_t* out_val,
+                         bool hex_only) {
+  if (!out_val || s.empty())
+    return false;
+  int base = 10;
+  size_t digits_start = 0;
+  if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+    base = 16;
+    digits_start = 2;
+    for (size_t i = digits_start; i < s.size(); ++i) {
+      const char c = s[i];
+      const bool is_hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                          (c >= 'A' && c <= 'F');
+      if (!is_hex)
+        return false;
+    }
+  } else {
+    if (hex_only)
+      return false;
+    for (char c : s) {
+      if (c < '0' || c > '9')
+        return false;
+    }
+  }
+  std::string copy(s);
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long v = std::strtoull(copy.c_str(), &end, base);
+  if (errno != 0 || !end || *end != '\0')
+    return false;
+  *out_val = static_cast<uint64_t>(v);
+  return true;
+}
+
+bool ScalarStringsMatch(std::string_view expected, std::string_view actual) {
+  if (expected == actual)
+    return true;
+  uint64_t expected_hex = 0;
+  uint64_t actual_num = 0;
+  if (TryParsePlainUint64(expected, &expected_hex, true) &&
+      TryParsePlainUint64(actual, &actual_num, false)) {
+    return expected_hex == actual_num;
+  }
+  return false;
+}
+
 bool VerifyCompiledScalar(RimeApi* rime,
                           RimeConfig* weasel_cfg,
                           const std::string& key,
@@ -874,7 +923,7 @@ bool VerifyCompiledScalar(RimeApi* rime,
 
   if (RIME_PROVIDED(rime, config_get_cstring)) {
     const char* actual = rime->config_get_cstring(weasel_cfg, key.c_str());
-    if (!actual || text != actual) {
+    if (!actual || !ScalarStringsMatch(text, actual)) {
       if (out_diag) {
         *out_diag = "stale compiled weasel config: string mismatch at " + key;
       }
@@ -887,7 +936,7 @@ bool VerifyCompiledScalar(RimeApi* rime,
     std::string buf((std::max<size_t>)(text.size() + 64u, 2048u), '\0');
     if (rime->config_get_string(weasel_cfg, key.c_str(), &buf[0],
                                 buf.size()) == False ||
-        text != std::string_view(buf.c_str())) {
+        !ScalarStringsMatch(text, std::string_view(buf.c_str()))) {
       if (out_diag) {
         *out_diag = "stale compiled weasel config: string mismatch at " + key;
       }

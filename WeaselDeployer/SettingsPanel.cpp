@@ -369,15 +369,15 @@ bool PickSkinImportFile(HWND owner,
   }
 
   static const COMDLG_FILTERSPEC kAllSkinSpecs[] = {
-      {L"\u76AE\u80A4\u5305\u4E0E\u9759\u6001\u56FE\u7247 (*.ssf;*.png;*.jpg;*.jpeg;*.bmp)",
-       L"*.ssf;*.png;*.jpg;*.jpeg;*.bmp"},
+      {L"\u76AE\u80A4\u5305\u4E0E\u56FE\u7247 (*.ssf;*.png;*.apng;*.jpg;*.jpeg;*.bmp)",
+       L"*.ssf;*.png;*.apng;*.jpg;*.jpeg;*.bmp"},
       {L"\u641C\u72D7\u76AE\u80A4\u5305 (*.ssf)", L"*.ssf"},
-      {L"\u9759\u6001\u56FE\u7247 (*.png;*.jpg;*.jpeg;*.bmp)",
-       L"*.png;*.jpg;*.jpeg;*.bmp"},
+      {L"\u56FE\u7247\u6587\u4EF6 (*.png;*.apng;*.jpg;*.jpeg;*.bmp)",
+       L"*.png;*.apng;*.jpg;*.jpeg;*.bmp"},
   };
   static const COMDLG_FILTERSPEC kImageOnlySpecs[] = {
-      {L"\u9759\u6001\u56FE\u7247 (*.png;*.jpg;*.jpeg;*.bmp)",
-       L"*.png;*.jpg;*.jpeg;*.bmp"},
+      {L"\u56FE\u7247\u6587\u4EF6 (*.png;*.apng;*.jpg;*.jpeg;*.bmp)",
+       L"*.png;*.apng;*.jpg;*.jpeg;*.bmp"},
   };
   if (allow_ssf) {
     dialog->SetFileTypes(_countof(kAllSkinSpecs), kAllSkinSpecs);

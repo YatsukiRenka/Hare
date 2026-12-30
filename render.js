@@ -20,10 +20,12 @@
 
 // main
 var objStream = WScript.CreateObject("ADODB.Stream");
+var fso = WScript.CreateObject("Scripting.FileSystemObject");
 var shell = WScript.CreateObject("Wscript.Shell");
 var env = shell.Environment("Process");
 
 function Render(filename, params) {
+  objStream.Type = 2;
   objStream.Charset = "utf-8";
   objStream.Open();
   objStream.LoadFromFile(filename + '.template');
@@ -31,11 +33,24 @@ function Render(filename, params) {
   objStream.Close();
 
   var output = input.template(params);
+  if (fso.FileExists(filename)) {
+    objStream.Type = 2;
+    objStream.Charset = "utf-8";
+    objStream.Open();
+    objStream.LoadFromFile(filename);
+    var existing = objStream.ReadText();
+    objStream.Close();
+    if (existing === output) {
+      return false;
+    }
+  }
+  objStream.Type = 2;
   objStream.Charset = "utf-8";
   objStream.Open();
   objStream.WriteText(output);
   objStream.SaveToFile(filename, 2);
   objStream.Close();
+  return true;
 }
 
 if (WScript.Arguments.length == 0) {
@@ -51,5 +66,5 @@ for (var i = 1; i < WScript.Arguments.length; i++) {
   params[variable] = env(variable);
   WScript.Echo(variable + "=" + params[variable]);
 }
-Render(filename, params);
-WScript.Echo("Generated " + filename);
+var changed = Render(filename, params);
+WScript.Echo((changed ? "Generated " : "Unchanged ") + filename);

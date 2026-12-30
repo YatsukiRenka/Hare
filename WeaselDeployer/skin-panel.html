@@ -6,7 +6,7 @@
   <div class="skin-catalog-header">
     <div class="skin-catalog-heading">
       <h1>皮肤</h1>
-      <p class="lede">管理本地与内置图片皮肤；可导入搜狗 .ssf 或 PNG / JPEG / BMP 图片。</p>
+      <p class="lede">管理本地与内置图片皮肤；可导入搜狗 .ssf（自动导入布局、配色、立绘与 APNG 动图）或 PNG / APNG / JPEG / BMP 图片。</p>
     </div>
     <div class="skin-catalog-actions">
       <button id="skin-btn-new" type="button">新建皮肤</button>
@@ -16,13 +16,13 @@
   </div>
 
   <div id="skin-dropzone" aria-describedby="skin-dropzone-sub">
-    <div id="skin-dropzone-title" class="skin-dropzone-title">将 .ssf 皮肤包或 PNG / JPEG / BMP 图片拖放至此导入</div>
-    <div id="skin-dropzone-sub" class="skin-dropzone-sub">支持单文件导入 · .ssf 最大 32 MiB / 单图最大 16 MiB（4096×4096 px）</div>
+    <div id="skin-dropzone-title" class="skin-dropzone-title">将 .ssf 皮肤包或 PNG / APNG / JPEG / BMP 图片拖放至此导入</div>
+    <div id="skin-dropzone-sub" class="skin-dropzone-sub">支持单文件导入 · .ssf 支持 ZIP / Skin v1 / v3 并自动还原布局配色与 APNG 动图（.ssf ≤ 32 MiB / 单图 ≤ 16 MiB）</div>
   </div>
 
   <div id="skin-empty-state" hidden>
     <h2>尚未安装任何皮肤</h2>
-    <p>将 .ssf 皮肤包或 PNG / JPEG / BMP 图片拖放到上方导入区，或点击下方按钮开始。</p>
+    <p>将 .ssf 皮肤包或 PNG / APNG / JPEG / BMP 图片拖放到上方导入区，或点击下方按钮开始。</p>
     <div class="skin-empty-actions">
       <button id="skin-empty-import" type="button" class="primary">导入文件…</button>
       <button id="skin-empty-new" type="button">新建皮肤</button>
@@ -64,10 +64,15 @@
 
   <div id="skin-asset-gallery" hidden>
     <div class="skin-gallery-head">
-      <span id="skin-gallery-title" class="skin-gallery-title">已导入素材 · 未导入搜狗坐标；请手动指定或微调</span>
+      <span id="skin-gallery-title" class="skin-gallery-title">已导入素材</span>
       <button id="skin-btn-import-more" type="button" class="compact">继续导入图片…</button>
     </div>
+    <div id="skin-import-warnings" class="skin-import-warnings" hidden></div>
     <div id="skin-gallery-strip" class="skin-gallery-strip"></div>
+    <details id="skin-gallery-other-wrap" class="skin-gallery-other" hidden>
+      <summary id="skin-gallery-other-summary">其他素材</summary>
+      <div id="skin-gallery-other-strip" class="skin-gallery-strip"></div>
+    </details>
   </div>
 
   <div id="skin-preview-pane">
@@ -90,8 +95,14 @@
         <label class="skin-toolbar-label">
           <input id="skin-toggle-guides" type="checkbox" checked> 参考线
         </label>
+        <span id="skin-anim-scrubber" class="skin-anim-scrubber" hidden>
+          <button id="skin-anim-prev" type="button" class="compact" title="上一帧">‹</button>
+          <span id="skin-anim-readout" class="skin-tabular">第 1 / 1 帧</span>
+          <button id="skin-anim-next" type="button" class="compact" title="下一帧">›</button>
+        </span>
       </div>
       <div class="skin-preview-meta">
+        <span id="skin-preview-anim-badge" class="skin-badge sprite" hidden></span>
         <span id="skin-preview-fallback-tag" class="skin-badge warn" hidden>已回退纯色</span>
         <span id="skin-preview-updating" class="skin-updating-tag" hidden>更新中…</span>
         <span id="skin-preview-readout">96 DPI (100%)</span>
@@ -199,11 +210,34 @@
             <input id="skin-slice-b" type="number" min="0" max="4096" step="1" value="0"></label>
         </div>
         <p id="skin-slice-error" class="skin-inline-error" hidden>九宫格切边超出原图：左右之和须小于原图宽度，上下之和须小于原图高度</p>
+        <div class="skin-repeat-block">
+          <div class="skin-field-head skin-field-head-row">
+            <span class="skin-field-label">中心区域填充方式</span>
+            <span class="skin-field-head-actions">
+              <span class="skin-inherit-tag" data-inherit-dark="bg_repeat" hidden>继承亮色</span>
+              <button data-reset-dark="bg_repeat" type="button" class="link-btn" hidden>重置为继承</button>
+            </span>
+          </div>
+          <div class="skin-2col">
+            <label class="skin-field"><span class="skin-field-label">水平平铺 / 拉伸</span>
+              <select id="skin-repeat-x">
+                <option value="stretch">拉伸 (stretch)</option>
+                <option value="tile">平铺 (tile)</option>
+              </select>
+            </label>
+            <label class="skin-field"><span class="skin-field-label">垂直平铺 / 拉伸</span>
+              <select id="skin-repeat-y">
+                <option value="stretch">拉伸 (stretch)</option>
+                <option value="tile">平铺 (tile)</option>
+              </select>
+            </label>
+          </div>
+        </div>
       </div>
 
       <div class="skin-block-row">
         <div class="skin-field-head skin-field-head-row">
-          <span class="skin-field-label">内容留白（DIP，0–256）</span>
+          <span class="skin-field-label">内容留白（DIP，0–512）</span>
           <span class="skin-field-head-actions">
             <span class="skin-inherit-tag" data-inherit-dark="bg_pad" hidden>继承亮色</span>
             <button data-reset-dark="bg_pad" type="button" class="link-btn" hidden>重置为继承</button>
@@ -211,24 +245,32 @@
         </div>
         <div class="skin-4col">
           <label class="skin-field"><span class="skin-field-label">左</span>
-            <input id="skin-pad-l" type="number" min="0" max="256" step="1" value="0"></label>
+            <input id="skin-pad-l" type="number" min="0" max="512" step="1" value="0"></label>
           <label class="skin-field"><span class="skin-field-label">上</span>
-            <input id="skin-pad-t" type="number" min="0" max="256" step="1" value="0"></label>
+            <input id="skin-pad-t" type="number" min="0" max="512" step="1" value="0"></label>
           <label class="skin-field"><span class="skin-field-label">右</span>
-            <input id="skin-pad-r" type="number" min="0" max="256" step="1" value="0"></label>
+            <input id="skin-pad-r" type="number" min="0" max="512" step="1" value="0"></label>
           <label class="skin-field"><span class="skin-field-label">下</span>
-            <input id="skin-pad-b" type="number" min="0" max="256" step="1" value="0"></label>
+            <input id="skin-pad-b" type="number" min="0" max="512" step="1" value="0"></label>
         </div>
       </div>
     </section>
 
     <section class="skin-span-6">
       <div class="skin-field-head skin-section-head">
-        <h2>立绘</h2>
+        <h2>立绘（最多 4 张）</h2>
         <span id="skin-sp-inherit-bar" class="skin-field-head-actions" hidden>
           <span id="skin-sp-inherit-label" class="skin-inherit-tag">继承亮色</span>
           <button id="skin-sp-reset-inherit" type="button" class="link-btn" hidden>重置为继承</button>
         </span>
+      </div>
+
+      <div class="skin-sprite-slots-bar">
+        <div id="skin-sp-slots" class="skin-segmented" role="tablist" aria-label="立绘图层槽位"></div>
+        <div class="skin-sprite-slots-actions">
+          <button id="skin-sp-add" type="button" class="compact">+ 添加立绘</button>
+          <button id="skin-sp-remove" type="button" class="compact">移除当前</button>
+        </div>
       </div>
 
       <div class="skin-asset-row">
@@ -237,7 +279,10 @@
         </div>
         <div class="skin-asset-info">
           <div id="skin-sp-filename" class="skin-asset-name">未选择立绘</div>
-          <div id="skin-sp-dims" class="skin-asset-size">—</div>
+          <div class="skin-asset-meta-line">
+            <span id="skin-sp-dims" class="skin-asset-size">—</span>
+            <span id="skin-sp-anim-tag" class="skin-badge sprite" hidden></span>
+          </div>
         </div>
         <div class="skin-asset-row-btns">
           <button id="skin-sp-pick" type="button" class="compact">更换图片…</button>
@@ -319,6 +364,82 @@
         <p id="skin-sp-fg-warn" class="skin-inline-warn" hidden>前景覆盖会绘制在候选字上方，请注意避开文字区域以免遮挡。</p>
       </div>
     </section>
+
+    <details id="skin-layout-details" class="skin-layout-details skin-span-12">
+      <summary class="skin-layout-summary">
+        <span class="skin-layout-summary-title">皮肤专属布局与字体覆盖</span>
+        <span id="skin-layout-summary-meta" class="skin-layout-summary-meta">继承普通布局</span>
+      </summary>
+      <div class="skin-layout-body">
+        <div class="skin-layout-head">
+          <p id="skin-rows-note" class="skin-rows-note" hidden></p>
+          <div class="skin-field-head-actions">
+            <span class="skin-inherit-tag" data-inherit-dark="layout" hidden>继承亮色</span>
+            <button data-reset-dark="layout" type="button" class="link-btn" hidden>重置暗色继承</button>
+            <button id="skin-layout-reset" type="button" class="compact">恢复继承普通布局</button>
+          </div>
+        </div>
+        <div class="skin-layout-grid">
+          <label class="skin-field">
+            <span class="skin-field-label">内嵌编码 (inline_preedit)</span>
+            <select id="skin-lo-inline">
+              <option value="">继承普通设置</option>
+              <option value="1">内嵌编码</option>
+              <option value="0">独立拼音行</option>
+            </select>
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">候选排列 (horizontal)</span>
+            <select id="skin-lo-horizontal">
+              <option value="">继承普通设置</option>
+              <option value="1">水平横排</option>
+              <option value="0">垂直竖排</option>
+            </select>
+          </label>
+          <label class="skin-field skin-layout-wide">
+            <span class="skin-field-label">皮肤字体 (font_face)</span>
+            <input id="skin-lo-font-face" type="text" maxlength="128" placeholder="留空继承普通字体">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">字号 (1–96 pt)</span>
+            <input id="skin-lo-font-point" type="number" min="1" max="96" step="1" placeholder="继承">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">行间距 (0–512)</span>
+            <input id="skin-lo-spacing" type="number" min="0" max="512" step="1" placeholder="继承">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">候选间距 (0–512)</span>
+            <input id="skin-lo-cand-spacing" type="number" min="0" max="512" step="1" placeholder="继承">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">序号格式 (label_format)</span>
+            <input id="skin-lo-label-format" type="text" maxlength="32" placeholder="例如 %s.">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">最小宽度 (0–4096)</span>
+            <input id="skin-lo-min-width" type="number" min="0" max="4096" step="1" placeholder="继承">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">最小高度 (0–4096)</span>
+            <input id="skin-lo-min-height" type="number" min="0" max="4096" step="1" placeholder="继承">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">边框宽度 (0–256)</span>
+            <input id="skin-lo-border" type="number" min="0" max="256" step="1" placeholder="继承">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">圆角半径 (0–256)</span>
+            <input id="skin-lo-round-corner" type="number" min="0" max="256" step="1" placeholder="继承">
+          </label>
+          <label class="skin-field">
+            <span class="skin-field-label">阴影半径 (0–256)</span>
+            <input id="skin-lo-shadow" type="number" min="0" max="256" step="1" placeholder="继承">
+          </label>
+        </div>
+        <p id="skin-layout-error" class="skin-inline-error" hidden></p>
+      </div>
+    </details>
   </div>
 </div>
 

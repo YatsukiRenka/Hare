@@ -57,7 +57,7 @@
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>d2d1.lib;dwrite.lib;d3d11.lib;dxgi.lib;dcomp.lib;shcore.lib;windowscodecs.lib;ole32.lib;imm32.lib;usp10.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>bcrypt.lib;d2d1.lib;dwrite.lib;d3d11.lib;dxgi.lib;dcomp.lib;shcore.lib;windowscodecs.lib;ole32.lib;imm32.lib;usp10.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -115,6 +115,8 @@
     <ClCompile Include="..\..\RimeWithWeasel\SkinYaml.cpp" />
     <ClCompile Include="..\..\RimeWithWeasel\SkinConfig.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinImporter.cpp" />
+    <ClCompile Include="..\..\WeaselDeployer\SsfArchive.cpp" />
+    <ClCompile Include="..\..\WeaselDeployer\SsfSkinConfig.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinCatalog.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinStore.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinPanel.cpp" />

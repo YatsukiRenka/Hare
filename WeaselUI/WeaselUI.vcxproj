@@ -293,6 +293,8 @@
     <ClCompile Include="PreviewRenderer.cpp" />
     <ClCompile Include="SkinCompositor.cpp" />
     <ClCompile Include="SkinGeometry.cpp" />
+    <ClCompile Include="SkinPng.cpp" />
+    <ClCompile Include="SkinRowLayout.cpp" />
     <ClCompile Include="SkinScene.cpp" />
     <ClCompile Include="SkinSource.cpp" />
     <ClCompile Include="StandardLayout.cpp" />
@@ -309,6 +311,8 @@
     <ClInclude Include="PreviewRenderer.h" />
     <ClInclude Include="SkinCompositor.h" />
     <ClInclude Include="SkinGeometry.h" />
+    <ClInclude Include="SkinPng.h" />
+    <ClInclude Include="SkinRowLayout.h" />
     <ClInclude Include="SkinScene.h" />
     <ClInclude Include="SkinSource.h" />
     <ClInclude Include="StandardLayout.h" />

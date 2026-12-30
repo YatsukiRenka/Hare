@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Yatsuki Renka
 
 #include "SkinCatalog.h"
+#include "../WeaselUI/SkinPng.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -120,6 +121,34 @@ bool ValidateStaticImageBytesWic(const std::string& raw,
     if (out_err)
       *out_err = "WIC imaging factory unavailable";
     return false;
+  }
+
+  // Recognize PNG/APNG before static WIC frame_count != 1 checks.
+  const auto* raw_ptr = reinterpret_cast<const uint8_t*>(raw.data());
+  if (HasPngSignature(raw_ptr, raw.size())) {
+    SkinPngLimits limits;
+    SkinAnimation anim;
+    std::string png_err;
+    if (!DecodeSkinPng(raw_ptr, raw.size(), limits, wic.Get(), 0, nullptr,
+                       &anim, &png_err)) {
+      if (out_code) {
+        *out_code =
+            (png_err.find("limit") != std::string::npos ||
+             png_err.find("budget") != std::string::npos ||
+             png_err.find("exceed") != std::string::npos ||
+             png_err.find("bounds") != std::string::npos)
+                ? "limit_exceeded"
+                : "missing_image";
+      }
+      if (out_err)
+        *out_err = png_err;
+      return false;
+    }
+    if (out_w)
+      *out_w = anim.width;
+    if (out_h)
+      *out_h = anim.height;
+    return true;
   }
 
   ComPtr<IWICStream> stream;
@@ -266,14 +295,18 @@ bool InspectSkinDirectory(const fs::path& root_dir,
   FnvMix(&rev, yaml_bytes.data(), yaml_bytes.size());
 
   std::set<std::wstring> referenced_files;
-  if (manifest.light.has_background())
-    referenced_files.insert(manifest.light.background_image);
-  if (manifest.light.has_sprite())
-    referenced_files.insert(manifest.light.sprite_image);
-  if (manifest.dark.has_background())
-    referenced_files.insert(manifest.dark.background_image);
-  if (manifest.dark.has_sprite())
-    referenced_files.insert(manifest.dark.sprite_image);
+  auto collect_variant_files = [&](const SkinVariantSpec& s) {
+    if (s.has_background())
+      referenced_files.insert(s.background_image);
+    if (s.has_preedit_background())
+      referenced_files.insert(s.preedit_background.image);
+    for (const auto& sp : s.sprites) {
+      if (sp.has_image())
+        referenced_files.insert(sp.image);
+    }
+  };
+  collect_variant_files(manifest.light);
+  collect_variant_files(manifest.dark);
 
   std::map<std::wstring, std::pair<uint32_t, uint32_t>> asset_dims;
   for (const auto& fname : referenced_files) {
@@ -307,21 +340,22 @@ bool InspectSkinDirectory(const fs::path& root_dir,
 
   auto validate_variant_runtime = [&](const SkinVariantSpec& spec) -> bool {
     uint64_t combined_pixels = 0;
-    if (spec.has_background()) {
-      const auto it = asset_dims.find(spec.background_image);
+    auto check_bg = [&](const std::wstring& image, SkinBgMode mode,
+                        const SkinInsets& slice, const char* label) -> bool {
+      if (image.empty())
+        return true;
+      const auto it = asset_dims.find(image);
       if (it == asset_dims.end()) {
         entry.diagnostic_code = "missing_image";
-        entry.diagnostic_detail = "Background asset missing";
+        entry.diagnostic_detail = std::string(label) + " asset missing";
         return false;
       }
       const uint32_t bw = it->second.first;
       const uint32_t bh = it->second.second;
-      if (spec.background_mode == SkinBgMode::NineSlice) {
-        if (static_cast<int64_t>(spec.background_slice.left) +
-                    spec.background_slice.right >=
+      if (mode == SkinBgMode::NineSlice) {
+        if (static_cast<int64_t>(slice.left) + slice.right >=
                 static_cast<int64_t>(bw) ||
-            static_cast<int64_t>(spec.background_slice.top) +
-                    spec.background_slice.bottom >=
+            static_cast<int64_t>(slice.top) + slice.bottom >=
                 static_cast<int64_t>(bh)) {
           entry.diagnostic_code = "invalid_manifest";
           entry.diagnostic_detail =
@@ -330,9 +364,20 @@ bool InspectSkinDirectory(const fs::path& root_dir,
         }
       }
       combined_pixels += static_cast<uint64_t>(bw) * static_cast<uint64_t>(bh);
+      return true;
+    };
+    if (!check_bg(spec.background_image, spec.background_mode,
+                  spec.background_slice, "Background")) {
+      return false;
     }
-    if (spec.has_sprite()) {
-      const auto it = asset_dims.find(spec.sprite_image);
+    if (!check_bg(spec.preedit_background.image, spec.preedit_background.mode,
+                  spec.preedit_background.slice, "Preedit background")) {
+      return false;
+    }
+    for (const auto& sp : spec.sprites) {
+      if (!sp.has_image())
+        continue;
+      const auto it = asset_dims.find(sp.image);
       if (it == asset_dims.end()) {
         entry.diagnostic_code = "missing_image";
         entry.diagnostic_detail = "Sprite asset missing";
@@ -639,31 +684,22 @@ bool OpenSkinDraft(const fs::path& user_dir,
   draft.author = manifest.author;
   draft.light = manifest.light;
   draft.dark = manifest.dark;
-  draft.has_dark_override =
-      (manifest.dark.background_image != manifest.light.background_image ||
-       manifest.dark.background_mode != manifest.light.background_mode ||
-       manifest.dark.background_slice != manifest.light.background_slice ||
-       manifest.dark.background_padding != manifest.light.background_padding ||
-       manifest.dark.sprite_image != manifest.light.sprite_image ||
-       manifest.dark.sprite_anchor != manifest.light.sprite_anchor ||
-       manifest.dark.sprite_pivot != manifest.light.sprite_pivot ||
-       manifest.dark.sprite_offset_x != manifest.light.sprite_offset_x ||
-       manifest.dark.sprite_offset_y != manifest.light.sprite_offset_y ||
-       manifest.dark.sprite_scale_thousandths !=
-           manifest.light.sprite_scale_thousandths ||
-       manifest.dark.sprite_z_order != manifest.light.sprite_z_order ||
-       !SkinColorsEqual(manifest.dark.colors, manifest.light.colors));
+  draft.has_dark_override = (manifest.dark != manifest.light);
   draft.raw_source_yaml = std::move(raw_yaml);
 
   std::set<std::wstring> filenames;
-  if (manifest.light.has_background())
-    filenames.insert(manifest.light.background_image);
-  if (manifest.light.has_sprite())
-    filenames.insert(manifest.light.sprite_image);
-  if (manifest.dark.has_background())
-    filenames.insert(manifest.dark.background_image);
-  if (manifest.dark.has_sprite())
-    filenames.insert(manifest.dark.sprite_image);
+  auto collect_open_files = [&](const SkinVariantSpec& s) {
+    if (s.has_background())
+      filenames.insert(s.background_image);
+    if (s.has_preedit_background())
+      filenames.insert(s.preedit_background.image);
+    for (const auto& sp : s.sprites) {
+      if (sp.has_image())
+        filenames.insert(sp.image);
+    }
+  };
+  collect_open_files(manifest.light);
+  collect_open_files(manifest.dark);
 
   size_t idx = 0;
   for (const auto& fname : filenames) {
@@ -687,6 +723,17 @@ bool OpenSkinDraft(const fs::path& user_dir,
     }
     asset.is_new = (src_kind == SkinRootKind::Shared);
     asset.png_bytes.assign(raw_bytes.begin(), raw_bytes.end());
+    if (HasPngSignature(asset.png_bytes)) {
+      SkinPngLimits png_limits;
+      SkinPngInfo png_info;
+      if (InspectSkinPng(asset.png_bytes, png_limits, &png_info)) {
+        asset.is_animated = png_info.is_animated;
+        asset.frame_count = png_info.num_frames;
+        asset.first_delay_ms =
+            png_info.frame_delays_ms.empty() ? 0u : png_info.frame_delays_ms[0];
+        asset.frame_delays_ms = png_info.frame_delays_ms;
+      }
+    }
     asset.content_revision = ComputeAssetContentRevision(asset.png_bytes);
     draft.assets.push_back(std::move(asset));
   }
@@ -704,7 +751,7 @@ SkinDraft CreateDraftFromImport(const SkinImportResult& imported,
   draft.copied_from_shared = false;
   draft.draft_revision = 1;
   draft.expected_saved_revision = 0;
-  draft.name = display_name.empty() ? AsciiToWide(draft.skin_id) : display_name;
+  draft.import_warnings = imported.warnings;
 
   for (size_t i = 0; i < imported.assets.size(); ++i) {
     SkinDraftAsset a;
@@ -714,11 +761,81 @@ SkinDraft CreateDraftFromImport(const SkinImportResult& imported,
     a.width = imported.assets[i].width;
     a.height = imported.assets[i].height;
     a.is_new = true;
+    a.is_gallery_only = imported.assets[i].is_gallery_only;
+    a.is_animated = imported.assets[i].is_animated;
+    a.frame_count = imported.assets[i].frame_count;
+    a.first_delay_ms = imported.assets[i].first_delay_ms;
+    a.frame_delays_ms = imported.assets[i].frame_delays_ms;
     a.png_bytes = imported.assets[i].png_bytes;
     a.content_revision = ComputeAssetContentRevision(a.png_bytes);
     draft.assets.push_back(std::move(a));
   }
 
+  if (imported.ssf_plan.has_value()) {
+    const SsfImportPlan& plan = *imported.ssf_plan;
+    if (!plan.name.empty()) {
+      draft.name = plan.name;
+    } else if (!display_name.empty()) {
+      draft.name = display_name;
+    } else {
+      draft.name = AsciiToWide(draft.skin_id);
+    }
+    draft.author = plan.author;
+
+    auto filename_for_index = [&](int idx) -> std::wstring {
+      if (idx < 0 || static_cast<size_t>(idx) >= draft.assets.size())
+        return std::wstring();
+      return draft.assets[static_cast<size_t>(idx)].filename;
+    };
+
+    const std::wstring bg_file = filename_for_index(plan.background_asset_index);
+    if (!bg_file.empty()) {
+      draft.light.background_image = bg_file;
+      draft.light.background_mode = plan.background_mode;
+      draft.light.background_repeat_x = plan.background_repeat_x;
+      draft.light.background_repeat_y = plan.background_repeat_y;
+      draft.light.background_slice = plan.background_slice;
+      draft.light.background_padding = plan.background_padding;
+    }
+
+    const std::wstring preedit_bg_file =
+        filename_for_index(plan.preedit_background_asset_index);
+    if (!preedit_bg_file.empty()) {
+      draft.light.preedit_background.image = preedit_bg_file;
+      draft.light.preedit_background.mode = plan.preedit_background_mode;
+      draft.light.preedit_background.repeat_x = plan.preedit_background_repeat_x;
+      draft.light.preedit_background.repeat_y = plan.preedit_background_repeat_y;
+      draft.light.preedit_background.slice = plan.preedit_background_slice;
+      draft.light.preedit_background.padding = plan.preedit_background_padding;
+    }
+
+    draft.light.sprites.clear();
+    for (const auto& sp : plan.sprites) {
+      const std::wstring sp_file = filename_for_index(sp.asset_index);
+      if (sp_file.empty())
+        continue;
+      SkinSpriteSpec spec;
+      spec.image = sp_file;
+      spec.anchor = sp.anchor;
+      spec.pivot = sp.pivot;
+      spec.offset_x = sp.offset_x;
+      spec.offset_y = sp.offset_y;
+      spec.scale_thousandths = sp.scale_thousandths;
+      spec.z_order = sp.z_order;
+      draft.light.sprites.push_back(std::move(spec));
+      if (draft.light.sprites.size() >= kSkinMaxSprites)
+        break;
+    }
+
+    draft.light.color_format = COLOR_ABGR;
+    draft.light.colors = plan.colors;
+    draft.light.layout = plan.layout;
+    draft.dark = draft.light;
+    draft.has_dark_override = false;
+    return draft;
+  }
+
+  draft.name = display_name.empty() ? AsciiToWide(draft.skin_id) : display_name;
   if (imported.suggested_background_index >= 0 &&
       static_cast<size_t>(imported.suggested_background_index) <
           draft.assets.size()) {

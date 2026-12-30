@@ -13,11 +13,44 @@ set "https_proxy="
 rem VS 2026 18.9 file tracking can leave CL.exe suspended after Tracker exits.
 set "TrackFileAccess=false"
 
+set "SYMBOL_ARGS="
+:parse_args
+if "%~1"=="" goto done_args
+if /i "%~1"=="--subcase" (
+  if "%~2"=="" (
+    echo ERROR: --subcase requires a value.
+    exit /b 1
+  )
+  set "SYMBOL_ARGS=--subcase "%~2""
+  shift
+  shift
+  goto parse_args
+)
+echo ERROR: unknown argument "%~1" ^(expected optional --subcase ^<name^>^).
+exit /b 1
+:done_args
+
 pushd "%~dp0.."
 set "HARE_ROOT=%CD%"
 if not exist "%HARE_ROOT%\.temp" mkdir "%HARE_ROOT%\.temp"
 set "TEMP=%HARE_ROOT%\.temp"
 set "TMP=%HARE_ROOT%\.temp"
+set "HARE_PLATFORMS=x64 Win32"
+if defined HARE_ARCH (
+  if /i "%HARE_ARCH%"=="x64" (
+    set "HARE_PLATFORMS=x64"
+  ) else if /i "%HARE_ARCH%"=="Win32" (
+    set "HARE_PLATFORMS=Win32"
+  ) else if /i "%HARE_ARCH%"=="both" (
+    set "HARE_PLATFORMS=x64 Win32"
+  ) else (
+    echo ERROR: invalid HARE_ARCH="%HARE_ARCH%" ^(expected x64, Win32, or both^).
+    goto error
+  )
+)
+if not defined HARE_MSBUILD_PROCS set "HARE_MSBUILD_PROCS=2"
+if not defined HARE_CL_MP_COUNT set "HARE_CL_MP_COUNT=4"
+set "HARE_MSBUILD_MP=/m:%HARE_MSBUILD_PROCS% /p:CL_MP=true /p:CL_MPCount=%HARE_CL_MP_COUNT%"
 
 call "%HARE_ROOT%\tools\stage-hare-data.bat"
 if not "%ERRORLEVEL%"=="0" goto error
@@ -48,26 +81,24 @@ if not defined VSPATH (
 call "%VSPATH%\VC\Auxiliary\Build\vcvarsall.bat" x64
 if not "%ERRORLEVEL%"=="0" goto error
 
-if not defined VERSION_MAJOR set "VERSION_MAJOR=0"
-if not defined VERSION_MINOR set "VERSION_MINOR=18"
-if not defined VERSION_PATCH set "VERSION_PATCH=0"
-if not defined PRODUCT_VERSION set "PRODUCT_VERSION=0.18.0.0"
-if not defined FILE_VERSION set "FILE_VERSION=0.18.0.0"
+call "%~dp0hare-version.bat" numeric
+if errorlevel 1 goto error
 
 set WEASEL_PROJECT_PROPERTIES=BOOST_ROOT^
   PLATFORM_TOOLSET^
   VERSION_MAJOR^
   VERSION_MINOR^
   VERSION_PATCH^
+  WEASEL_BUILD^
   PRODUCT_VERSION^
   FILE_VERSION
 cscript.exe render.js weasel.props %WEASEL_PROJECT_PROPERTIES%
 if not "%ERRORLEVEL%"=="0" goto error
 
-for %%p in (x64 Win32) do (
-  call :run_step msbuild.exe test\TestSymbolCandidates\TestSymbolCandidates.vcxproj /t:Build /p:Configuration=Release /p:Platform=%%p /p:SolutionDir="%HARE_ROOT%\\" /nr:false /nologo /verbosity:minimal
+for %%p in (%HARE_PLATFORMS%) do (
+  call :run_step msbuild.exe test\TestSymbolCandidates\TestSymbolCandidates.vcxproj /t:Build /p:Configuration=Release /p:Platform=%%p /p:SolutionDir="%HARE_ROOT%\\" %HARE_MSBUILD_MP% /nr:false /nologo /verbosity:minimal
   if errorlevel 1 goto error
-  call :run_step "msbuild\Release\%%p\TestSymbolCandidates.exe"
+  call :run_step "msbuild\Release\%%p\TestSymbolCandidates.exe" %SYMBOL_ARGS%
   if errorlevel 1 goto error
 )
 

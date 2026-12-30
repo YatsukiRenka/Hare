@@ -14,8 +14,39 @@ rem VS 2026 18.9 file tracking can leave CL.exe suspended after Tracker exits.
 rem This validation gate does not depend on incremental file-access tracking.
 set "TrackFileAccess=false"
 
+set "CLOUD_FULL=0"
+:parse_args
+if "%~1"=="" goto done_args
+if /i "%~1"=="full" (
+  set "CLOUD_FULL=1"
+  shift
+  goto parse_args
+)
+echo ERROR: unknown argument "%~1" ^(expected optional full^).
+exit /b 1
+:done_args
+
 pushd "%~dp0.."
 set "HARE_ROOT=%CD%"
+if not exist "%HARE_ROOT%\.temp" mkdir "%HARE_ROOT%\.temp"
+set "TEMP=%HARE_ROOT%\.temp"
+set "TMP=%HARE_ROOT%\.temp"
+set "HARE_PLATFORMS=x64 Win32"
+if defined HARE_ARCH (
+  if /i "%HARE_ARCH%"=="x64" (
+    set "HARE_PLATFORMS=x64"
+  ) else if /i "%HARE_ARCH%"=="Win32" (
+    set "HARE_PLATFORMS=Win32"
+  ) else if /i "%HARE_ARCH%"=="both" (
+    set "HARE_PLATFORMS=x64 Win32"
+  ) else (
+    echo ERROR: invalid HARE_ARCH="%HARE_ARCH%" ^(expected x64, Win32, or both^).
+    goto error
+  )
+)
+if not defined HARE_MSBUILD_PROCS set "HARE_MSBUILD_PROCS=2"
+if not defined HARE_CL_MP_COUNT set "HARE_CL_MP_COUNT=4"
+set "HARE_MSBUILD_MP=/m:%HARE_MSBUILD_PROCS% /p:CL_MP=true /p:CL_MPCount=%HARE_CL_MP_COUNT%"
 call env.bat
 if errorlevel 1 goto error
 
@@ -42,34 +73,34 @@ if not defined VSPATH (
 call "%VSPATH%\VC\Auxiliary\Build\vcvarsall.bat" x64
 if errorlevel 1 goto error
 
-if not defined VERSION_MAJOR set "VERSION_MAJOR=0"
-if not defined VERSION_MINOR set "VERSION_MINOR=18"
-if not defined VERSION_PATCH set "VERSION_PATCH=0"
-if not defined PRODUCT_VERSION set "PRODUCT_VERSION=0.18.0.0"
-if not defined FILE_VERSION set "FILE_VERSION=0.18.0.0"
+call "%~dp0hare-version.bat" numeric
+if errorlevel 1 goto error
 
 set WEASEL_PROJECT_PROPERTIES=BOOST_ROOT^
   PLATFORM_TOOLSET^
   VERSION_MAJOR^
   VERSION_MINOR^
   VERSION_PATCH^
+  WEASEL_BUILD^
   PRODUCT_VERSION^
   FILE_VERSION
 cscript.exe render.js weasel.props %WEASEL_PROJECT_PROPERTIES%
 if errorlevel 1 goto error
 
-for %%p in (x64 Win32) do (
-  msbuild.exe test\TestCloudSyncCore\TestCloudSyncCore.vcxproj /t:Build /p:Configuration=Debug /p:Platform=%%p /nr:false /nologo /verbosity:minimal
+for %%p in (%HARE_PLATFORMS%) do (
+  msbuild.exe test\TestCloudSyncCore\TestCloudSyncCore.vcxproj /t:Build /p:Configuration=Release /p:Platform=%%p %HARE_MSBUILD_MP% /nr:false /nologo /verbosity:minimal
   if errorlevel 1 goto error
-  "msbuild\Debug\%%p\TestCloudSyncCore.exe"
+  "msbuild\Release\%%p\TestCloudSyncCore.exe"
   if errorlevel 1 goto error
-  msbuild.exe weasel.sln /t:WeaselDeployer /p:Configuration=Release /p:Platform=%%p /nr:false /nologo /verbosity:minimal
-  if errorlevel 1 goto error
+  if "%CLOUD_FULL%"=="0" (
+    msbuild.exe weasel.sln /t:WeaselDeployer /p:Configuration=Release /p:Platform=%%p %HARE_MSBUILD_MP% /nr:false /nologo /verbosity:minimal
+    if errorlevel 1 goto error
+  )
 )
 
-if /i "%~1" == "full" (
-  for %%p in (x64 Win32) do (
-    msbuild.exe weasel.sln /t:Build /p:Configuration=Release /p:Platform=%%p /nr:false /nologo /verbosity:minimal
+if "%CLOUD_FULL%"=="1" (
+  for %%p in (%HARE_PLATFORMS%) do (
+    msbuild.exe weasel.sln /t:Build /p:Configuration=Release /p:Platform=%%p %HARE_MSBUILD_MP% /nr:false /nologo /verbosity:minimal
     if errorlevel 1 goto error
   )
 )

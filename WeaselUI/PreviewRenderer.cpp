@@ -9,6 +9,7 @@
 #include "SkinSource.h"
 #include "d2d.h"
 
+#include <WeaselStyleColor.h>
 #include <wincodec.h>
 
 #include <algorithm>
@@ -262,6 +263,18 @@ const SkinSourceCounters& PreviewRenderer::SourceCounters() const {
   return impl_->source.Counters();
 }
 
+size_t PreviewRenderer::CachedBitmapCount() const {
+  return (impl_ && impl_->d2d)
+             ? impl_->d2d->GetSkinCompositor().CachedBitmapCount()
+             : 0;
+}
+
+uint64_t PreviewRenderer::CachedBitmapBytes() const {
+  return (impl_ && impl_->d2d)
+             ? impl_->d2d->GetSkinCompositor().CachedBitmapBytes()
+             : 0;
+}
+
 uint64_t PreviewRenderer::BitmapUploads() const {
   return (impl_ && impl_->d2d) ? impl_->d2d->GetSkinCompositor().BitmapUploads()
                                : 0;
@@ -305,7 +318,7 @@ PreviewResult PreviewRenderer::Render(const PreviewRequest& request) {
     impl_->d2d->dc->SetTextAntialiasMode(
         static_cast<D2D1_TEXT_ANTIALIAS_MODE>(impl_->style.antialias_mode));
 
-    // Prepare optional skin frame and apply skin colors only on success.
+    // Prepare optional skin frame and apply skin visual style only on success.
     std::shared_ptr<const SkinFrame> active_frame;
     const SkinStylePtr requested_skin =
         request.skin ? request.skin : request.style.skin;
@@ -316,9 +329,18 @@ PreviewResult PreviewRenderer::Render(const PreviewRequest& request) {
       const SkinPrepareResult prep =
           impl_->source.Prepare(*requested_skin, *provider);
       if (prep.ok && prep.frame) {
-        active_frame = prep.frame;
-        ApplySkinColorsToStyle(active_frame->style, &impl_->style);
-        result.skin_applied = true;
+        active_frame = prep.frame->is_animated
+                           ? impl_->source.AdvanceAnimation(
+                                 request.animation_time_ms)
+                           : prep.frame;
+        if (active_frame) {
+          ApplySkinVisualStyle(active_frame->style, &impl_->style);
+          result.skin_applied = true;
+          result.is_animated = active_frame->is_animated;
+          result.frame_count = active_frame->frame_count;
+          result.first_delay_ms = active_frame->first_delay_ms;
+          result.frame_delays_ms = active_frame->frame_delays_ms;
+        }
       } else {
         result.skin_applied = false;
         result.diagnostic = prep.error_detail;
@@ -334,14 +356,16 @@ PreviewResult PreviewRenderer::Render(const PreviewRequest& request) {
                           work_area.top + 20);
     SkinInsets padding_px;
     if (active_frame && active_frame->background &&
-        active_frame->style.has_background) {
+        active_frame->style.has_background &&
+        !active_frame->style.layout.rows.present) {
       padding_px = ScaleSkinPaddingPx(active_frame->style.background.padding,
                                       impl_->d2d->m_dpiScaleLayout);
     }
 
     the<Layout> layout = CreateWeaselLayout(
         impl_->style, request.context, request.status, input_pos, impl_->d2d,
-        padding_px, work_area.IsRectEmpty() ? nullptr : &work_area);
+        padding_px, work_area.IsRectEmpty() ? nullptr : &work_area,
+        active_frame.get());
     if (!layout) {
       result.diagnostic = "Failed to create layout";
       return result;
@@ -357,18 +381,25 @@ PreviewResult PreviewRenderer::Render(const PreviewRequest& request) {
 
     SkinGeometry geom;
     if (active_frame && !request.context.empty()) {
-      geom = ComputeSkinGeometry(metrics,
-                                 BuildSkinFrameGeometryInput(*active_frame),
-                                 impl_->d2d->m_dpiScaleLayout);
+      geom = ComputeSkinGeometry(
+          metrics, BuildSkinFrameGeometryInput(*active_frame, layout.get()),
+          impl_->d2d->m_dpiScaleLayout);
       if (!geom.valid) {
         active_frame.reset();
         impl_->style = request.style;
         result.skin_applied = false;
+        result.is_animated = false;
+        result.frame_count = 1;
+        result.first_delay_ms = 0;
+        result.frame_delays_ms.clear();
         result.diagnostic = "Expanded skin surface exceeds size limits";
+        if (!impl_->style.font_face.empty()) {
+          impl_->d2d->InitDirectWriteResources();
+        }
         layout = CreateWeaselLayout(
             impl_->style, request.context, request.status, input_pos,
             impl_->d2d, SkinInsets{},
-            work_area.IsRectEmpty() ? nullptr : &work_area);
+            work_area.IsRectEmpty() ? nullptr : &work_area, nullptr);
         layout->DoLayout();
         const CSize fsz = layout->GetContentSize();
         const CRect fcr = layout->GetContentRect();
@@ -485,11 +516,37 @@ PreviewResult PreviewRenderer::Render(const PreviewRequest& request) {
     result.height = h;
     result.padded_body_rect =
         ToWinRect(LayoutToClientRect(geom.padded_body, geom.translation));
+    if (geom.has_preedit_body && !geom.preedit_body.Empty()) {
+      result.preedit_body_rect =
+          ToWinRect(LayoutToClientRect(geom.preedit_body, geom.translation));
+    }
     result.original_body_rect =
         ToWinRect(LayoutToClientRect(geom.original_body, geom.translation));
+    result.sprite_rects.clear();
+    for (const auto& sr : geom.sprite_rects) {
+      result.sprite_rects.push_back(
+          ToWinRect(LayoutToClientRect(sr, geom.translation)));
+    }
     if (geom.has_sprite) {
       result.sprite_rect =
           ToWinRect(LayoutToClientRect(geom.sprite_rect, geom.translation));
+    }
+    auto to_client_crect = [&](const CRect& r) -> RECT {
+      if (r.IsRectNull())
+        return RECT{0, 0, 0, 0};
+      return RECT{r.left + geom.translation.x, r.top + geom.translation.y,
+                  r.right + geom.translation.x, r.bottom + geom.translation.y};
+    };
+    result.preedit_rect = to_client_crect(layout->GetPreeditRect());
+    result.prepage_rect = to_client_crect(layout->GetPrepageRect());
+    result.nextpage_rect = to_client_crect(layout->GetNextpageRect());
+    const int cand_n = MIN(static_cast<int>(request.context.cinfo.candies.size()),
+                           MAX_CANDIDATES_COUNT);
+    result.candidate_rects.clear();
+    result.candidate_rects.reserve(cand_n);
+    for (int i = 0; i < cand_n; ++i) {
+      result.candidate_rects.push_back(
+          to_client_crect(layout->GetCandidateRect(i)));
     }
     result.visible_surface_rect =
         RECT{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};

@@ -6,6 +6,7 @@
 #include "UIStyleSettingsDialog.h"
 #include "DictManagementDialog.h"
 #include "CloudSync.h"
+#include "WorkspaceDeployment.h"
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
@@ -176,24 +177,43 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   }
 
   weasel::Client client;
+  bool maintenance_started = false;
   if (client.Connect()) {
     LOG(INFO) << "Turning WeaselServer into maintenance mode.";
     client.StartMaintenance();
+    maintenance_started = true;
   }
 
-  {
-    RimeApi* rime = rime_get_api();
-    // initialize default config, preset schemas
-    rime->deploy();
-    // initialize weasel config
-    rime->deploy_config_file("weasel.yaml", "config_version");
+  // Always close mutex BEFORE ending maintenance on every exit/exception.
+  struct WorkspaceMaintenanceGuard {
+    HANDLE& mutex;
+    weasel::Client& ipc_client;
+    bool& started;
+    ~WorkspaceMaintenanceGuard() {
+      if (mutex) {
+        CloseHandle(mutex);
+        mutex = NULL;
+      }
+      if (started && ipc_client.Connect()) {
+        LOG(INFO) << "Resuming service.";
+        ipc_client.EndMaintenance();
+        started = false;
+      }
+    }
+  } guard{hMutex, client, maintenance_started};
+
+  const std::filesystem::path user_dir =
+      bound_user_dir_.empty() ? WeaselUserDataPath() : bound_user_dir_;
+  const std::filesystem::path shared_dir = WeaselSharedDataPath();
+  const hare::WorkspaceDeploymentResult deploy_res =
+      hare::ExecuteWorkspaceDeployment(rime_get_api(), user_dir, shared_dir);
+  if (!deploy_res.ok) {
+    LOG(ERROR) << "Workspace deployment failed: " << deploy_res.diagnostic;
+    return 1;
   }
-
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
+  if (deploy_res.weasel_config_no_change_accepted) {
+    LOG(INFO)
+        << "Accepted no-change weasel.yaml deployment after verifying output.";
   }
   return 0;
 }

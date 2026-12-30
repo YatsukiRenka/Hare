@@ -273,6 +273,115 @@ const wchar_t* BgModeWireName(weasel::SkinBgMode m) {
   return m == weasel::SkinBgMode::NineSlice ? L"nine_slice" : L"stretch";
 }
 
+bool ParseBgRepeat(const std::wstring& text, weasel::SkinBgRepeat* out) {
+  if (!out)
+    return false;
+  if (text == L"stretch") {
+    *out = weasel::SkinBgRepeat::Stretch;
+    return true;
+  }
+  if (text == L"tile") {
+    *out = weasel::SkinBgRepeat::Tile;
+    return true;
+  }
+  return false;
+}
+
+const wchar_t* BgRepeatWireName(weasel::SkinBgRepeat r) {
+  return r == weasel::SkinBgRepeat::Tile ? L"tile" : L"stretch";
+}
+
+const char* SsfSchemeWireName(weasel::SsfSchemeKind k) {
+  switch (k) {
+    case weasel::SsfSchemeKind::kSchemeH1:
+      return "H1";
+    case weasel::SsfSchemeKind::kSchemeV1:
+      return "V1";
+    case weasel::SsfSchemeKind::kSchemeH2:
+      return "H2";
+    case weasel::SsfSchemeKind::kLegacyFallback:
+    default:
+      return "legacy";
+  }
+}
+
+bool ParseHexUint32Strict(const std::wstring& text,
+                          bool allow_0x_prefix,
+                          uint32_t* out) {
+  if (!out)
+    return false;
+  size_t pos = 0;
+  if (allow_0x_prefix && text.size() == 10u && text[0] == L'0' &&
+      (text[1] == L'x' || text[1] == L'X')) {
+    pos = 2;
+  } else if (text.size() != 8u) {
+    return false;
+  }
+  uint32_t val = 0;
+  for (size_t i = pos; i < text.size(); ++i) {
+    const wchar_t wc = text[i];
+    if (wc >= 0x7F)
+      return false;
+    const int d = HexDigit(static_cast<char>(wc));
+    if (d < 0)
+      return false;
+    val = (val << 4) | static_cast<uint32_t>(d);
+  }
+  *out = val;
+  return true;
+}
+
+std::wstring FormatHexUint32(uint32_t v, bool prefix_0x) {
+  wchar_t buf[16] = {};
+  swprintf_s(buf, prefix_0x ? L"0x%08X" : L"%08X", v);
+  return std::wstring(buf);
+}
+
+std::vector<std::wstring> SplitStrict(const std::wstring& text, wchar_t delim) {
+  std::vector<std::wstring> parts;
+  size_t start = 0;
+  while (true) {
+    const size_t pos = text.find(delim, start);
+    if (pos == std::wstring::npos) {
+      parts.push_back(text.substr(start));
+      break;
+    }
+    parts.push_back(text.substr(start, pos - start));
+    start = pos + 1;
+  }
+  return parts;
+}
+
+bool StripVersionPrefixV1(const std::wstring& text, std::wstring* out_body) {
+  if (!out_body || text.size() < 3u || text.compare(0, 3, L"v1:") != 0)
+    return false;
+  *out_body = text.substr(3);
+  return true;
+}
+
+std::wstring SubPercentEncodeWide(const std::wstring& w) {
+  const std::string enc = PercentEncodeUtf8(WideToUtf8(w));
+  return AsciiToWide(enc);
+}
+
+bool SubPercentDecodeWide(const std::wstring& raw, std::wstring* out) {
+  if (!out)
+    return false;
+  std::string utf8;
+  if (!PercentDecodeStrict(raw, &utf8))
+    return false;
+  return Utf8ToWideStrict(utf8, out);
+}
+
+bool SkinLayoutEqualExcludingRows(const weasel::SkinLayoutOverrides& a,
+                                  const weasel::SkinLayoutOverrides& b) {
+  weasel::SkinLayoutOverrides ca = a;
+  weasel::SkinLayoutOverrides cb = b;
+  ca.rows = weasel::SkinRowLayout{};
+  cb.rows = weasel::SkinRowLayout{};
+  return ca == cb;
+}
+
 bool ParseAnchor(const std::wstring& text, weasel::SkinAnchor* out) {
   if (!out)
     return false;
@@ -360,15 +469,18 @@ const wchar_t* ZOrderWireName(weasel::SkinSpriteZOrder z) {
 
 const std::set<std::wstring>& DraftParamFieldAllowlist() {
   static const std::set<std::wstring> kSet = {
-      L"name",        L"author",      L"l_bg_asset",  L"l_bg_mode",
-      L"l_bg_sl",     L"l_bg_st",     L"l_bg_sr",     L"l_bg_sb",
-      L"l_bg_pl",     L"l_bg_pt",     L"l_bg_pr",     L"l_bg_pb",
-      L"l_sp_asset",  L"l_sp_anchor", L"l_sp_pivot",  L"l_sp_ox",
-      L"l_sp_oy",     L"l_sp_scale",  L"l_sp_z",      L"d_bg_asset",
-      L"d_bg_mode",   L"d_bg_sl",     L"d_bg_st",     L"d_bg_sr",
-      L"d_bg_sb",     L"d_bg_pl",     L"d_bg_pt",     L"d_bg_pr",
-      L"d_bg_pb",     L"d_sp_asset",  L"d_sp_anchor", L"d_sp_pivot",
-      L"d_sp_ox",     L"d_sp_oy",     L"d_sp_scale",  L"d_sp_z",
+      L"name",         L"author",       L"l_bg_asset",   L"l_bg_mode",
+      L"l_bg_sl",      L"l_bg_st",      L"l_bg_sr",      L"l_bg_sb",
+      L"l_bg_pl",      L"l_bg_pt",      L"l_bg_pr",      L"l_bg_pb",
+      L"l_sp_asset",   L"l_sp_anchor",  L"l_sp_pivot",   L"l_sp_ox",
+      L"l_sp_oy",      L"l_sp_scale",   L"l_sp_z",       L"l_repeat",
+      L"l_preedit_bg", L"l_sprites",    L"l_layout",     L"l_rows",
+      L"l_colors",     L"d_bg_asset",   L"d_bg_mode",    L"d_bg_sl",
+      L"d_bg_st",      L"d_bg_sr",      L"d_bg_sb",      L"d_bg_pl",
+      L"d_bg_pt",      L"d_bg_pr",      L"d_bg_pb",      L"d_sp_asset",
+      L"d_sp_anchor",  L"d_sp_pivot",   L"d_sp_ox",      L"d_sp_oy",
+      L"d_sp_scale",   L"d_sp_z",       L"d_repeat",     L"d_preedit_bg",
+      L"d_sprites",    L"d_layout",     L"d_rows",       L"d_colors",
   };
   return kSet;
 }
@@ -380,6 +492,20 @@ std::wstring FieldOrEmpty(const SkinFields& fields, const wchar_t* key) {
 
 bool HasField(const SkinFields& fields, const wchar_t* key) {
   return fields.find(key) != fields.end();
+}
+
+bool HasAnyLegacySpriteField(const SkinFields& fields, bool dark) {
+  if (dark) {
+    return HasField(fields, L"d_sp_asset") ||
+           HasField(fields, L"d_sp_anchor") ||
+           HasField(fields, L"d_sp_pivot") || HasField(fields, L"d_sp_ox") ||
+           HasField(fields, L"d_sp_oy") || HasField(fields, L"d_sp_scale") ||
+           HasField(fields, L"d_sp_z");
+  }
+  return HasField(fields, L"l_sp_asset") || HasField(fields, L"l_sp_anchor") ||
+         HasField(fields, L"l_sp_pivot") || HasField(fields, L"l_sp_ox") ||
+         HasField(fields, L"l_sp_oy") || HasField(fields, L"l_sp_scale") ||
+         HasField(fields, L"l_sp_z");
 }
 
 size_t CountCodePoints(const std::wstring& text) {
@@ -486,6 +612,558 @@ std::string AssetIdForFilename(const weasel::SkinDraft& draft,
     return {};
   const auto* a = FindDraftAssetByFilename(draft, filename);
   return a ? a->asset_id : std::string();
+}
+
+std::wstring EncodeRepeatGroup(weasel::SkinBgRepeat rx,
+                               weasel::SkinBgRepeat ry) {
+  return std::wstring(L"v1:") + BgRepeatWireName(rx) + L"," +
+         BgRepeatWireName(ry);
+}
+
+bool ParseRepeatGroup(const std::wstring& text,
+                      weasel::SkinBgRepeat* out_rx,
+                      weasel::SkinBgRepeat* out_ry) {
+  std::wstring body;
+  if (!out_rx || !out_ry || !StripVersionPrefixV1(text, &body) || body.empty())
+    return false;
+  const auto parts = SplitStrict(body, L',');
+  if (parts.size() != 2u)
+    return false;
+  weasel::SkinBgRepeat rx, ry;
+  if (!ParseBgRepeat(parts[0], &rx) || !ParseBgRepeat(parts[1], &ry))
+    return false;
+  *out_rx = rx;
+  *out_ry = ry;
+  return true;
+}
+
+std::wstring EncodeSpritesGroup(const weasel::SkinDraft& draft,
+                                const std::vector<weasel::SkinSpriteSpec>& list) {
+  std::wstring out = L"v1:";
+  bool first = true;
+  for (const auto& sp : list) {
+    if (!sp.has_image())
+      continue;
+    const std::string aid = AssetIdForFilename(draft, sp.image);
+    if (aid.empty())
+      continue;
+    if (!first)
+      out.push_back(L';');
+    first = false;
+    out += AsciiToWide(aid);
+    out.push_back(L',');
+    out += AnchorWireName(sp.anchor);
+    out.push_back(L',');
+    out += AnchorWireName(sp.pivot);
+    out.push_back(L',');
+    out += std::to_wstring(sp.offset_x);
+    out.push_back(L',');
+    out += std::to_wstring(sp.offset_y);
+    out.push_back(L',');
+    out += FormatScaleDecimal(sp.scale_thousandths);
+    out.push_back(L',');
+    out += ZOrderWireName(sp.z_order);
+  }
+  return out;
+}
+
+bool ParseSpritesGroup(const std::wstring& text,
+                       const weasel::SkinDraft& draft,
+                       std::vector<weasel::SkinSpriteSpec>* out_list) {
+  std::wstring body;
+  if (!out_list || !StripVersionPrefixV1(text, &body))
+    return false;
+  std::vector<weasel::SkinSpriteSpec> parsed;
+  if (body.empty()) {
+    *out_list = std::move(parsed);
+    return true;
+  }
+  const auto items = SplitStrict(body, L';');
+  if (items.size() > weasel::kSkinMaxSprites)
+    return false;
+  for (const auto& item : items) {
+    if (item.empty())
+      return false;
+    const auto cols = SplitStrict(item, L',');
+    if (cols.size() != 7u)
+      return false;
+    std::string aid;
+    if (cols[0].empty() || !WideToAsciiStrict(cols[0], &aid))
+      return false;
+    const auto* asset = FindDraftAssetById(draft, aid);
+    if (!asset)
+      return false;
+    weasel::SkinSpriteSpec sp;
+    sp.image = asset->filename;
+    if (!ParseAnchor(cols[1], &sp.anchor) || !ParseAnchor(cols[2], &sp.pivot) ||
+        !ParseIntRangeStrict(cols[3], weasel::kSkinOffsetMin,
+                             weasel::kSkinOffsetMax, &sp.offset_x) ||
+        !ParseIntRangeStrict(cols[4], weasel::kSkinOffsetMin,
+                             weasel::kSkinOffsetMax, &sp.offset_y) ||
+        !ParseScaleToThousandthsStrict(cols[5], &sp.scale_thousandths) ||
+        !ParseZOrder(cols[6], &sp.z_order)) {
+      return false;
+    }
+    parsed.push_back(std::move(sp));
+  }
+  *out_list = std::move(parsed);
+  return true;
+}
+
+std::wstring EncodePreeditBgGroup(const weasel::SkinDraft& draft,
+                                  const weasel::SkinBackgroundSpec& bg) {
+  if (!bg.has_image())
+    return L"v1:";
+  const std::string aid = AssetIdForFilename(draft, bg.image);
+  if (aid.empty())
+    return L"v1:";
+  std::wstring out = L"v1:";
+  out += AsciiToWide(aid);
+  out.push_back(L',');
+  out += BgModeWireName(bg.mode);
+  out.push_back(L',');
+  out += BgRepeatWireName(bg.repeat_x);
+  out.push_back(L',');
+  out += BgRepeatWireName(bg.repeat_y);
+  out.push_back(L',');
+  out += std::to_wstring(bg.slice.left);
+  out.push_back(L',');
+  out += std::to_wstring(bg.slice.top);
+  out.push_back(L',');
+  out += std::to_wstring(bg.slice.right);
+  out.push_back(L',');
+  out += std::to_wstring(bg.slice.bottom);
+  out.push_back(L',');
+  out += std::to_wstring(bg.padding.left);
+  out.push_back(L',');
+  out += std::to_wstring(bg.padding.top);
+  out.push_back(L',');
+  out += std::to_wstring(bg.padding.right);
+  out.push_back(L',');
+  out += std::to_wstring(bg.padding.bottom);
+  return out;
+}
+
+bool ParsePreeditBgGroup(const std::wstring& text,
+                         const weasel::SkinDraft& draft,
+                         weasel::SkinBackgroundSpec* out_bg) {
+  std::wstring body;
+  if (!out_bg || !StripVersionPrefixV1(text, &body))
+    return false;
+  if (body.empty()) {
+    *out_bg = weasel::SkinBackgroundSpec{};
+    return true;
+  }
+  const auto cols = SplitStrict(body, L',');
+  if (cols.size() != 12u)
+    return false;
+  std::string aid;
+  if (cols[0].empty() || !WideToAsciiStrict(cols[0], &aid))
+    return false;
+  const auto* asset = FindDraftAssetById(draft, aid);
+  if (!asset)
+    return false;
+  weasel::SkinBackgroundSpec bg;
+  bg.image = asset->filename;
+  if (!ParseBgMode(cols[1], &bg.mode) ||
+      !ParseBgRepeat(cols[2], &bg.repeat_x) ||
+      !ParseBgRepeat(cols[3], &bg.repeat_y) ||
+      !ParseIntRangeStrict(cols[4], 0,
+                           static_cast<int>(weasel::kSkinImageMaxDimension),
+                           &bg.slice.left) ||
+      !ParseIntRangeStrict(cols[5], 0,
+                           static_cast<int>(weasel::kSkinImageMaxDimension),
+                           &bg.slice.top) ||
+      !ParseIntRangeStrict(cols[6], 0,
+                           static_cast<int>(weasel::kSkinImageMaxDimension),
+                           &bg.slice.right) ||
+      !ParseIntRangeStrict(cols[7], 0,
+                           static_cast<int>(weasel::kSkinImageMaxDimension),
+                           &bg.slice.bottom) ||
+      !ParseIntRangeStrict(cols[8], weasel::kSkinPaddingMin,
+                           weasel::kSkinPaddingMax, &bg.padding.left) ||
+      !ParseIntRangeStrict(cols[9], weasel::kSkinPaddingMin,
+                           weasel::kSkinPaddingMax, &bg.padding.top) ||
+      !ParseIntRangeStrict(cols[10], weasel::kSkinPaddingMin,
+                           weasel::kSkinPaddingMax, &bg.padding.right) ||
+      !ParseIntRangeStrict(cols[11], weasel::kSkinPaddingMin,
+                           weasel::kSkinPaddingMax, &bg.padding.bottom)) {
+    return false;
+  }
+  *out_bg = std::move(bg);
+  return true;
+}
+
+std::wstring EncodeLayoutGroup(const weasel::SkinLayoutOverrides& l) {
+  std::wstring out = L"v1:";
+  bool first = true;
+  auto add = [&](const wchar_t* k, const std::wstring& v) {
+    if (!first)
+      out.push_back(L';');
+    first = false;
+    out += k;
+    out.push_back(L'=');
+    out += v;
+  };
+  if (l.has(weasel::kSkinLayoutInlinePreedit))
+    add(L"inline_preedit", l.inline_preedit ? L"1" : L"0");
+  if (l.has(weasel::kSkinLayoutHorizontal))
+    add(L"horizontal", l.horizontal ? L"1" : L"0");
+  if (l.has(weasel::kSkinLayoutSpacing))
+    add(L"spacing", std::to_wstring(l.spacing));
+  if (l.has(weasel::kSkinLayoutCandidateSpacing))
+    add(L"candidate_spacing", std::to_wstring(l.candidate_spacing));
+  if (l.has(weasel::kSkinLayoutHiliteSpacing))
+    add(L"hilite_spacing", std::to_wstring(l.hilite_spacing));
+  if (l.has(weasel::kSkinLayoutMarginX))
+    add(L"margin_x", std::to_wstring(l.margin_x));
+  if (l.has(weasel::kSkinLayoutMarginY))
+    add(L"margin_y", std::to_wstring(l.margin_y));
+  if (l.has(weasel::kSkinLayoutHilitePaddingX))
+    add(L"hilite_padding_x", std::to_wstring(l.hilite_padding_x));
+  if (l.has(weasel::kSkinLayoutHilitePaddingY))
+    add(L"hilite_padding_y", std::to_wstring(l.hilite_padding_y));
+  if (l.has(weasel::kSkinLayoutMinWidth))
+    add(L"min_width", std::to_wstring(l.min_width));
+  if (l.has(weasel::kSkinLayoutMinHeight))
+    add(L"min_height", std::to_wstring(l.min_height));
+  if (l.has(weasel::kSkinLayoutBorder))
+    add(L"border", std::to_wstring(l.border));
+  if (l.has(weasel::kSkinLayoutRoundCorner))
+    add(L"round_corner", std::to_wstring(l.round_corner));
+  if (l.has(weasel::kSkinLayoutRoundCornerEx))
+    add(L"round_corner_ex", std::to_wstring(l.round_corner_ex));
+  if (l.has(weasel::kSkinLayoutShadowRadius))
+    add(L"shadow_radius", std::to_wstring(l.shadow_radius));
+  if (l.has(weasel::kSkinLayoutFontFace))
+    add(L"font_face", SubPercentEncodeWide(l.font_face));
+  if (l.has(weasel::kSkinLayoutFontPoint))
+    add(L"font_point", std::to_wstring(l.font_point));
+  if (l.has(weasel::kSkinLayoutLabelFormat))
+    add(L"label_format", SubPercentEncodeWide(l.label_format));
+  if (l.has(weasel::kSkinLayoutSeparatorColor))
+    add(L"separator_color", FormatHexUint32(l.separator_color, true));
+  if (l.has(weasel::kSkinLayoutSeparatorLeft))
+    add(L"separator_left", std::to_wstring(l.separator_left));
+  if (l.has(weasel::kSkinLayoutSeparatorRight))
+    add(L"separator_right", std::to_wstring(l.separator_right));
+  return out;
+}
+
+bool ParseLayoutGroup(const std::wstring& text,
+                      const weasel::SkinRowLayout& preserved_rows,
+                      weasel::SkinLayoutOverrides* out_layout) {
+  std::wstring body;
+  if (!out_layout || !StripVersionPrefixV1(text, &body))
+    return false;
+  weasel::SkinLayoutOverrides parsed;
+  parsed.rows = preserved_rows;
+  if (body.empty()) {
+    *out_layout = std::move(parsed);
+    return true;
+  }
+  const auto items = SplitStrict(body, L';');
+  if (items.size() > 32u)
+    return false;
+  std::set<std::wstring> seen;
+  for (const auto& item : items) {
+    if (item.empty())
+      return false;
+    const size_t eq = item.find(L'=');
+    if (eq == std::wstring::npos || eq == 0)
+      return false;
+    const std::wstring k = item.substr(0, eq);
+    const std::wstring v = item.substr(eq + 1);
+    if (!seen.insert(k).second)
+      return false;
+
+    auto parse_bool = [&](uint32_t bit, bool* dst) -> bool {
+      if (v == L"1") {
+        *dst = true;
+      } else if (v == L"0") {
+        *dst = false;
+      } else {
+        return false;
+      }
+      parsed.mask |= bit;
+      return true;
+    };
+    auto parse_int = [&](uint32_t bit, int lo, int hi, int* dst) -> bool {
+      if (!ParseIntRangeStrict(v, lo, hi, dst))
+        return false;
+      parsed.mask |= bit;
+      return true;
+    };
+
+    bool ok = false;
+    if (k == L"inline_preedit")
+      ok = parse_bool(weasel::kSkinLayoutInlinePreedit, &parsed.inline_preedit);
+    else if (k == L"horizontal")
+      ok = parse_bool(weasel::kSkinLayoutHorizontal, &parsed.horizontal);
+    else if (k == L"spacing")
+      ok = parse_int(weasel::kSkinLayoutSpacing, weasel::kSkinLayoutSpacingMin,
+                     weasel::kSkinLayoutSpacingMax, &parsed.spacing);
+    else if (k == L"candidate_spacing")
+      ok = parse_int(weasel::kSkinLayoutCandidateSpacing,
+                     weasel::kSkinLayoutSpacingMin,
+                     weasel::kSkinLayoutSpacingMax, &parsed.candidate_spacing);
+    else if (k == L"hilite_spacing")
+      ok = parse_int(weasel::kSkinLayoutHiliteSpacing,
+                     weasel::kSkinLayoutSpacingMin,
+                     weasel::kSkinLayoutSpacingMax, &parsed.hilite_spacing);
+    else if (k == L"margin_x")
+      ok = parse_int(weasel::kSkinLayoutMarginX, weasel::kSkinLayoutMarginMin,
+                     weasel::kSkinLayoutMarginMax, &parsed.margin_x);
+    else if (k == L"margin_y")
+      ok = parse_int(weasel::kSkinLayoutMarginY, weasel::kSkinLayoutMarginMin,
+                     weasel::kSkinLayoutMarginMax, &parsed.margin_y);
+    else if (k == L"hilite_padding_x")
+      ok = parse_int(weasel::kSkinLayoutHilitePaddingX,
+                     weasel::kSkinLayoutMarginMin, weasel::kSkinLayoutMarginMax,
+                     &parsed.hilite_padding_x);
+    else if (k == L"hilite_padding_y")
+      ok = parse_int(weasel::kSkinLayoutHilitePaddingY,
+                     weasel::kSkinLayoutMarginMin, weasel::kSkinLayoutMarginMax,
+                     &parsed.hilite_padding_y);
+    else if (k == L"min_width")
+      ok = parse_int(weasel::kSkinLayoutMinWidth, weasel::kSkinLayoutMinSizeMin,
+                     weasel::kSkinLayoutMinSizeMax, &parsed.min_width);
+    else if (k == L"min_height")
+      ok = parse_int(weasel::kSkinLayoutMinHeight,
+                     weasel::kSkinLayoutMinSizeMin,
+                     weasel::kSkinLayoutMinSizeMax, &parsed.min_height);
+    else if (k == L"border")
+      ok = parse_int(weasel::kSkinLayoutBorder, weasel::kSkinLayoutChromeMin,
+                     weasel::kSkinLayoutChromeMax, &parsed.border);
+    else if (k == L"round_corner")
+      ok = parse_int(weasel::kSkinLayoutRoundCorner,
+                     weasel::kSkinLayoutChromeMin, weasel::kSkinLayoutChromeMax,
+                     &parsed.round_corner);
+    else if (k == L"round_corner_ex")
+      ok = parse_int(weasel::kSkinLayoutRoundCornerEx,
+                     weasel::kSkinLayoutChromeMin, weasel::kSkinLayoutChromeMax,
+                     &parsed.round_corner_ex);
+    else if (k == L"shadow_radius")
+      ok = parse_int(weasel::kSkinLayoutShadowRadius,
+                     weasel::kSkinLayoutChromeMin, weasel::kSkinLayoutChromeMax,
+                     &parsed.shadow_radius);
+    else if (k == L"font_face") {
+      std::wstring decoded;
+      ok = SubPercentDecodeWide(v, &decoded) &&
+           weasel::IsValidSkinFontFace(decoded);
+      if (ok) {
+        parsed.font_face = std::move(decoded);
+        parsed.mask |= weasel::kSkinLayoutFontFace;
+      }
+    } else if (k == L"font_point")
+      ok = parse_int(weasel::kSkinLayoutFontPoint,
+                     weasel::kSkinLayoutFontPointMin,
+                     weasel::kSkinLayoutFontPointMax, &parsed.font_point);
+    else if (k == L"label_format") {
+      std::wstring decoded;
+      ok = SubPercentDecodeWide(v, &decoded) &&
+           weasel::IsValidSkinLabelFormat(decoded);
+      if (ok) {
+        parsed.label_format = std::move(decoded);
+        parsed.mask |= weasel::kSkinLayoutLabelFormat;
+      }
+    } else if (k == L"separator_color") {
+      ok = ParseHexUint32Strict(v, true, &parsed.separator_color);
+      if (ok)
+        parsed.mask |= weasel::kSkinLayoutSeparatorColor;
+    } else if (k == L"separator_left")
+      ok = parse_int(weasel::kSkinLayoutSeparatorLeft,
+                     weasel::kSkinLayoutSeparatorInsetMin,
+                     weasel::kSkinLayoutSeparatorInsetMax,
+                     &parsed.separator_left);
+    else if (k == L"separator_right")
+      ok = parse_int(weasel::kSkinLayoutSeparatorRight,
+                     weasel::kSkinLayoutSeparatorInsetMin,
+                     weasel::kSkinLayoutSeparatorInsetMax,
+                     &parsed.separator_right);
+    if (!ok)
+      return false;
+  }
+  if (!weasel::IsValidSkinLayoutOverrides(parsed))
+    return false;
+  *out_layout = std::move(parsed);
+  return true;
+}
+
+std::wstring EncodeRowsGroup(const weasel::SkinRowLayout& rows) {
+  if (!rows.present)
+    return L"v1:";
+  const auto& p = rows.preedit_margins;
+  const auto& c = rows.candidate_margins;
+  return L"v1:" + std::to_wstring(p.top) + L"," + std::to_wstring(p.bottom) +
+         L"," + std::to_wstring(p.left) + L"," + std::to_wstring(p.right) +
+         L"," + std::to_wstring(c.top) + L"," + std::to_wstring(c.bottom) +
+         L"," + std::to_wstring(c.left) + L"," + std::to_wstring(c.right) +
+         L"," + std::to_wstring(rows.font_size_px);
+}
+
+bool ParseRowsGroup(const std::wstring& text, weasel::SkinRowLayout* out_rows) {
+  std::wstring body;
+  if (!out_rows || !StripVersionPrefixV1(text, &body))
+    return false;
+  if (body.empty()) {
+    *out_rows = weasel::SkinRowLayout{};
+    return true;
+  }
+  const auto cols = SplitStrict(body, L',');
+  if (cols.size() != 9u)
+    return false;
+  weasel::SkinRowLayout r;
+  r.present = true;
+  if (!ParseIntRangeStrict(cols[0], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.preedit_margins.top) ||
+      !ParseIntRangeStrict(cols[1], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.preedit_margins.bottom) ||
+      !ParseIntRangeStrict(cols[2], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.preedit_margins.left) ||
+      !ParseIntRangeStrict(cols[3], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.preedit_margins.right) ||
+      !ParseIntRangeStrict(cols[4], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.candidate_margins.top) ||
+      !ParseIntRangeStrict(cols[5], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.candidate_margins.bottom) ||
+      !ParseIntRangeStrict(cols[6], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.candidate_margins.left) ||
+      !ParseIntRangeStrict(cols[7], weasel::kSkinLayoutRowMarginMin,
+                           weasel::kSkinLayoutRowMarginMax,
+                           &r.candidate_margins.right) ||
+      !ParseIntRangeStrict(cols[8], weasel::kSkinLayoutRowFontSizeMin,
+                           weasel::kSkinLayoutRowFontSizeMax,
+                           &r.font_size_px)) {
+    return false;
+  }
+  if (!weasel::IsValidSkinRowLayout(r))
+    return false;
+  *out_rows = r;
+  return true;
+}
+
+std::wstring EncodeColorsGroup(const weasel::SkinColorOverrides& c) {
+  std::wstring out = L"v1:";
+  bool first = true;
+  for (size_t i = 0; i < weasel::kSkinColorCount; ++i) {
+    if ((c.mask & (1u << i)) == 0)
+      continue;
+    if (!first)
+      out.push_back(L';');
+    first = false;
+    out += std::to_wstring(i);
+    out.push_back(L'=');
+    out += FormatHexUint32(c.colors[i], false);
+  }
+  return out;
+}
+
+bool ParseColorsGroup(const std::wstring& text,
+                      weasel::SkinColorOverrides* out_colors) {
+  std::wstring body;
+  if (!out_colors || !StripVersionPrefixV1(text, &body))
+    return false;
+  weasel::SkinColorOverrides parsed;
+  if (body.empty()) {
+    *out_colors = parsed;
+    return true;
+  }
+  const auto items = SplitStrict(body, L';');
+  if (items.size() > weasel::kSkinColorCount)
+    return false;
+  for (const auto& item : items) {
+    if (item.empty())
+      return false;
+    const size_t eq = item.find(L'=');
+    if (eq == std::wstring::npos || eq == 0)
+      return false;
+    int idx = -1;
+    uint32_t abgr = 0;
+    if (!ParseIntRangeStrict(item.substr(0, eq), 0,
+                             static_cast<int>(weasel::kSkinColorCount - 1),
+                             &idx) ||
+        !ParseHexUint32Strict(item.substr(eq + 1), false, &abgr)) {
+      return false;
+    }
+    const uint32_t bit = 1u << static_cast<uint32_t>(idx);
+    if ((parsed.mask & bit) != 0)
+      return false;
+    parsed.mask |= bit;
+    parsed.colors[static_cast<size_t>(idx)] = abgr;
+  }
+  *out_colors = parsed;
+  return true;
+}
+
+std::wstring EncodeFrameDelaysToken(const std::vector<uint32_t>& delays) {
+  std::wstring out;
+  for (size_t i = 0; i < delays.size(); ++i) {
+    if (i > 0)
+      out.push_back(L'-');
+    out += std::to_wstring(delays[i]);
+  }
+  return out;
+}
+
+std::wstring EncodeAssetsGroup(const std::vector<weasel::SkinDraftAsset>& list) {
+  std::wstring out = L"v1:";
+  for (size_t i = 0; i < list.size(); ++i) {
+    const auto& a = list[i];
+    if (i > 0)
+      out.push_back(L';');
+    out += AsciiToWide(a.asset_id);
+    out.push_back(L',');
+    out += SubPercentEncodeWide(a.source_label);
+    out.push_back(L',');
+    out += std::to_wstring(a.width);
+    out.push_back(L',');
+    out += std::to_wstring(a.height);
+    out.push_back(L',');
+    out += a.is_gallery_only ? L"1" : L"0";
+    out.push_back(L',');
+    out += a.is_animated ? L"1" : L"0";
+    out.push_back(L',');
+    out += std::to_wstring(a.frame_count);
+    out.push_back(L',');
+    out += std::to_wstring(a.first_delay_ms);
+    if (a.is_animated && a.frame_delays_ms.size() > 1) {
+      out.push_back(L',');
+      out += EncodeFrameDelaysToken(a.frame_delays_ms);
+    }
+  }
+  return out;
+}
+
+std::wstring EncodeWarningsGroup(const std::vector<std::string>& warnings) {
+  std::wstring out = L"v1:";
+  for (size_t i = 0; i < warnings.size(); ++i) {
+    if (i > 0)
+      out.push_back(L';');
+    const std::string enc = PercentEncodeUtf8(warnings[i]);
+    out += AsciiToWide(enc);
+  }
+  return out;
+}
+
+std::wstring EncodeSpriteRectsGroup(const std::vector<RECT>& rects) {
+  std::wstring out = L"v1:";
+  for (size_t i = 0; i < rects.size(); ++i) {
+    if (i > 0)
+      out.push_back(L';');
+    out += std::to_wstring(rects[i].left) + L"," +
+           std::to_wstring(rects[i].top) + L"," +
+           std::to_wstring(rects[i].right) + L"," +
+           std::to_wstring(rects[i].bottom);
+  }
+  return out;
 }
 
 std::string MakeUniqueDraftAssetId(const weasel::SkinDraft& draft) {
@@ -651,7 +1329,8 @@ bool ValidateSkinVerbFields(const std::wstring& verb,
   static const std::set<std::wstring> kOpenAllowed = {L"request", L"id",
                                                       L"copy", L"new"};
   static const std::set<std::wstring> kImportAllowed = {
-      L"request", L"source", L"mode", L"variant", L"draft", L"revision"};
+      L"request", L"source", L"mode", L"variant", L"draft", L"revision",
+      L"slot"};
   static const std::set<std::wstring> kClearAllowed = {L"request"};
   static const std::set<std::wstring> kDiscardAllowed = {L"request", L"draft",
                                                          L"revision"};
@@ -696,7 +1375,8 @@ bool ValidateSkinVerbFields(const std::wstring& verb,
 
   if (verb == L"skin.preview") {
     static const std::set<std::wstring> kPreviewCore = {
-        L"request", L"draft", L"revision", L"preview_theme", L"dpi"};
+        L"request", L"draft", L"revision", L"preview_theme", L"dpi",
+        L"animMs",  L"animFrame"};
     return check_set(kPreviewCore, true);
   }
   if (verb == L"skin.save") {
@@ -869,7 +1549,8 @@ bool BuildPreviewFrameMessages(uint64_t request_id,
                                uint64_t frame_id,
                                const weasel::PreviewResult& result,
                                bool has_image,
-                               std::vector<std::wstring>* out_messages) {
+                               std::vector<std::wstring>* out_messages,
+                               uint64_t animation_time_ms) {
   if (!out_messages)
     return false;
   out_messages->clear();
@@ -907,6 +1588,14 @@ bool BuildPreviewFrameMessages(uint64_t request_id,
   frame[L"sp_t"] = std::to_wstring(result.sprite_rect.top);
   frame[L"sp_r"] = std::to_wstring(result.sprite_rect.right);
   frame[L"sp_b"] = std::to_wstring(result.sprite_rect.bottom);
+  frame[L"sprite_rects"] = EncodeSpriteRectsGroup(result.sprite_rects);
+  frame[L"is_animated"] = result.is_animated ? L"1" : L"0";
+  frame[L"frame_count"] = std::to_wstring(result.frame_count);
+  frame[L"first_delay_ms"] = std::to_wstring(result.first_delay_ms);
+  if (result.is_animated && result.frame_delays_ms.size() > 1) {
+    frame[L"frame_delays_ms"] = EncodeFrameDelaysToken(result.frame_delays_ms);
+  }
+  frame[L"anim_ms"] = std::to_wstring(animation_time_ms);
   frame[L"tx"] = std::to_wstring(result.translation.x);
   frame[L"ty"] = std::to_wstring(result.translation.y);
   frame[L"byte_length"] = std::to_wstring(raw_bytes);
@@ -1053,10 +1742,13 @@ weasel::Status MakeCanonicalSkinPreviewStatus() {
   return st;
 }
 
-bool DownsamplePngToThumbnail(const std::vector<uint8_t>& src_png,
-                              uint32_t max_w,
-                              uint32_t max_h,
-                              std::vector<uint8_t>* out_png) {
+namespace {
+
+bool DownsamplePngToThumbnailImpl(const std::vector<uint8_t>& src_png,
+                                  uint32_t max_w,
+                                  uint32_t max_h,
+                                  bool force_static_reencode,
+                                  std::vector<uint8_t>* out_png) {
   if (!out_png || src_png.empty() || max_w == 0 || max_h == 0)
     return false;
   out_png->clear();
@@ -1085,24 +1777,33 @@ bool DownsamplePngToThumbnail(const std::vector<uint8_t>& src_png,
     return false;
   }
 
-  if (w <= max_w && h <= max_h) {
+  if (!force_static_reencode && w <= max_w && h <= max_h) {
     *out_png = src_png;
     return true;
   }
 
   const double scale_x = static_cast<double>(max_w) / static_cast<double>(w);
   const double scale_y = static_cast<double>(max_h) / static_cast<double>(h);
-  const double scale = (std::min)(scale_x, scale_y);
-  const UINT dst_w = (std::max<UINT>)(1u, static_cast<UINT>(std::llround(w * scale)));
-  const UINT dst_h = (std::max<UINT>)(1u, static_cast<UINT>(std::llround(h * scale)));
+  const double scale = (std::min)(1.0, (std::min)(scale_x, scale_y));
+  const UINT dst_w =
+      (std::max<UINT>)(1u, static_cast<UINT>(std::llround(w * scale)));
+  const UINT dst_h =
+      (std::max<UINT>)(1u, static_cast<UINT>(std::llround(h * scale)));
 
-  ComPtr<IWICBitmapScaler> scaler;
+  ComPtr<IWICBitmapSource> source = frame;
+  if (dst_w != w || dst_h != h) {
+    ComPtr<IWICBitmapScaler> scaler;
+    if (FAILED(wic->CreateBitmapScaler(scaler.ReleaseAndGetAddressOf())) ||
+        FAILED(scaler->Initialize(frame.Get(), dst_w, dst_h,
+                                  WICBitmapInterpolationModeFant))) {
+      return false;
+    }
+    source = scaler;
+  }
+
   ComPtr<IWICFormatConverter> converter;
-  if (FAILED(wic->CreateBitmapScaler(scaler.ReleaseAndGetAddressOf())) ||
-      FAILED(scaler->Initialize(frame.Get(), dst_w, dst_h,
-                                WICBitmapInterpolationModeFant)) ||
-      FAILED(wic->CreateFormatConverter(converter.ReleaseAndGetAddressOf())) ||
-      FAILED(converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppBGRA,
+  if (FAILED(wic->CreateFormatConverter(converter.ReleaseAndGetAddressOf())) ||
+      FAILED(converter->Initialize(source.Get(), GUID_WICPixelFormat32bppBGRA,
                                    WICBitmapDitherTypeNone, nullptr, 0.0,
                                    WICBitmapPaletteTypeMedianCut))) {
     return false;
@@ -1155,6 +1856,15 @@ bool DownsamplePngToThumbnail(const std::vector<uint8_t>& src_png,
     return false;
   }
   return true;
+}
+
+}  // namespace
+
+bool DownsamplePngToThumbnail(const std::vector<uint8_t>& src_png,
+                              uint32_t max_w,
+                              uint32_t max_h,
+                              std::vector<uint8_t>* out_png) {
+  return DownsamplePngToThumbnailImpl(src_png, max_w, max_h, false, out_png);
 }
 
 class SkinPanelController::PersistentDraftAssetProvider final
@@ -1619,6 +2329,7 @@ void SkinPanelController::HandleOpen(uint64_t request_id,
     draft_asset_provider_->Bind(&(*active_draft_), true);
     active_draft_shared_readonly_ = false;
     active_draft_from_ssf_ = false;
+    active_draft_ssf_scheme_.clear();
     active_draft_source_skin_id_.clear();
     dark_overrides_ = DarkOverrideMask{};
     last_preview_request_id_ = 0;
@@ -1663,6 +2374,7 @@ void SkinPanelController::HandleOpen(uint64_t request_id,
 
   active_draft_shared_readonly_ = (in_shared && !copy_shared);
   active_draft_from_ssf_ = false;
+  active_draft_ssf_scheme_.clear();
   active_draft_source_skin_id_ = skin_id;
   if (active_draft_shared_readonly_) {
     draft.skin_id = skin_id;
@@ -1676,23 +2388,35 @@ void SkinPanelController::HandleOpen(uint64_t request_id,
         draft.dark.background_image != draft.light.background_image;
     dark_overrides_.bg_mode =
         draft.dark.background_mode != draft.light.background_mode;
+    dark_overrides_.bg_repeat =
+        draft.dark.background_repeat_x != draft.light.background_repeat_x ||
+        draft.dark.background_repeat_y != draft.light.background_repeat_y;
     dark_overrides_.bg_slice =
         draft.dark.background_slice != draft.light.background_slice;
     dark_overrides_.bg_pad =
         draft.dark.background_padding != draft.light.background_padding;
-    dark_overrides_.sp_asset =
-        draft.dark.sprite_image != draft.light.sprite_image;
-    dark_overrides_.sp_anchor =
-        draft.dark.sprite_anchor != draft.light.sprite_anchor;
-    dark_overrides_.sp_pivot =
-        draft.dark.sprite_pivot != draft.light.sprite_pivot;
-    dark_overrides_.sp_offset =
-        draft.dark.sprite_offset_x != draft.light.sprite_offset_x ||
-        draft.dark.sprite_offset_y != draft.light.sprite_offset_y;
-    dark_overrides_.sp_scale = draft.dark.sprite_scale_thousandths !=
-                               draft.light.sprite_scale_thousandths;
-    dark_overrides_.sp_z =
-        draft.dark.sprite_z_order != draft.light.sprite_z_order;
+    dark_overrides_.preedit_bg =
+        draft.dark.preedit_background != draft.light.preedit_background;
+    dark_overrides_.sprites = draft.dark.sprites != draft.light.sprites;
+    const weasel::SkinSpriteSpec light_sp =
+        draft.light.sprites.empty() ? weasel::SkinSpriteSpec{}
+                                    : draft.light.sprites[0];
+    const weasel::SkinSpriteSpec dark_sp =
+        draft.dark.sprites.empty() ? weasel::SkinSpriteSpec{}
+                                   : draft.dark.sprites[0];
+    dark_overrides_.sp_asset = dark_sp.image != light_sp.image;
+    dark_overrides_.sp_anchor = dark_sp.anchor != light_sp.anchor;
+    dark_overrides_.sp_pivot = dark_sp.pivot != light_sp.pivot;
+    dark_overrides_.sp_offset = dark_sp.offset_x != light_sp.offset_x ||
+                                dark_sp.offset_y != light_sp.offset_y;
+    dark_overrides_.sp_scale =
+        dark_sp.scale_thousandths != light_sp.scale_thousandths;
+    dark_overrides_.sp_z = dark_sp.z_order != light_sp.z_order;
+    dark_overrides_.layout =
+        !SkinLayoutEqualExcludingRows(draft.dark.layout, draft.light.layout);
+    dark_overrides_.rows = draft.dark.layout.rows != draft.light.layout.rows;
+    dark_overrides_.colors =
+        !SkinColorsEqual(draft.dark.colors, draft.light.colors);
   }
 
   active_draft_ = std::move(draft);
@@ -1728,6 +2452,8 @@ void SkinPanelController::SendDraft(uint64_t request_id,
   out[L"readonly"] = active_draft_shared_readonly_ ? L"1" : L"0";
   out[L"is_new"] = d.is_new_skin ? L"1" : L"0";
   out[L"from_ssf"] = active_draft_from_ssf_ ? L"1" : L"0";
+  if (!active_draft_ssf_scheme_.empty())
+    out[L"ssf_scheme"] = AsciiToWide(active_draft_ssf_scheme_);
   out[L"copied"] = d.copied_from_shared ? L"1" : L"0";
   out[L"active"] = is_active ? L"1" : L"0";
   out[L"revision"] = std::to_wstring(d.draft_revision);
@@ -1748,19 +2474,26 @@ void SkinPanelController::SendDraft(uint64_t request_id,
   out[L"l_bg_pt"] = std::to_wstring(d.light.background_padding.top);
   out[L"l_bg_pr"] = std::to_wstring(d.light.background_padding.right);
   out[L"l_bg_pb"] = std::to_wstring(d.light.background_padding.bottom);
+  out[L"l_repeat"] =
+      EncodeRepeatGroup(d.light.background_repeat_x, d.light.background_repeat_y);
+  out[L"l_preedit_bg"] = EncodePreeditBgGroup(d, d.light.preedit_background);
 
-  out[L"l_sp_asset"] = AsciiToWide(AssetIdForFilename(d, d.light.sprite_image));
-  out[L"l_sp_anchor"] = AnchorWireName(d.light.sprite_anchor);
-  out[L"l_sp_pivot"] = AnchorWireName(d.light.sprite_pivot);
-  out[L"l_sp_ox"] = std::to_wstring(d.light.sprite_offset_x);
-  out[L"l_sp_oy"] = std::to_wstring(d.light.sprite_offset_y);
-  out[L"l_sp_scale"] = FormatScaleDecimal(d.light.sprite_scale_thousandths);
-  out[L"l_sp_z"] = ZOrderWireName(d.light.sprite_z_order);
+  const weasel::SkinSpriteSpec light_sp =
+      d.light.sprites.empty() ? weasel::SkinSpriteSpec{} : d.light.sprites[0];
+  out[L"l_sp_asset"] = AsciiToWide(AssetIdForFilename(d, light_sp.image));
+  out[L"l_sprites"] = EncodeSpritesGroup(d, d.light.sprites);
+  out[L"l_layout"] = EncodeLayoutGroup(d.light.layout);
+  out[L"l_rows"] = EncodeRowsGroup(d.light.layout.rows);
+  out[L"l_colors"] = EncodeColorsGroup(d.light.colors);
 
   if (dark_overrides_.bg_asset)
     out[L"d_bg_asset"] = AsciiToWide(AssetIdForFilename(d, d.dark.background_image));
   if (dark_overrides_.bg_mode)
     out[L"d_bg_mode"] = BgModeWireName(d.dark.background_mode);
+  if (dark_overrides_.bg_repeat) {
+    out[L"d_repeat"] =
+        EncodeRepeatGroup(d.dark.background_repeat_x, d.dark.background_repeat_y);
+  }
   if (dark_overrides_.bg_slice) {
     out[L"d_bg_sl"] = std::to_wstring(d.dark.background_slice.left);
     out[L"d_bg_st"] = std::to_wstring(d.dark.background_slice.top);
@@ -1773,29 +2506,26 @@ void SkinPanelController::SendDraft(uint64_t request_id,
     out[L"d_bg_pr"] = std::to_wstring(d.dark.background_padding.right);
     out[L"d_bg_pb"] = std::to_wstring(d.dark.background_padding.bottom);
   }
-  if (dark_overrides_.sp_asset)
-    out[L"d_sp_asset"] = AsciiToWide(AssetIdForFilename(d, d.dark.sprite_image));
-  if (dark_overrides_.sp_anchor)
-    out[L"d_sp_anchor"] = AnchorWireName(d.dark.sprite_anchor);
-  if (dark_overrides_.sp_pivot)
-    out[L"d_sp_pivot"] = AnchorWireName(d.dark.sprite_pivot);
-  if (dark_overrides_.sp_offset) {
-    out[L"d_sp_ox"] = std::to_wstring(d.dark.sprite_offset_x);
-    out[L"d_sp_oy"] = std::to_wstring(d.dark.sprite_offset_y);
+  if (dark_overrides_.preedit_bg)
+    out[L"d_preedit_bg"] = EncodePreeditBgGroup(d, d.dark.preedit_background);
+  if (dark_overrides_.sprites || dark_overrides_.sp_asset ||
+      dark_overrides_.sp_anchor || dark_overrides_.sp_pivot ||
+      dark_overrides_.sp_offset || dark_overrides_.sp_scale ||
+      dark_overrides_.sp_z) {
+    out[L"d_sprites"] = EncodeSpritesGroup(d, d.dark.sprites);
   }
-  if (dark_overrides_.sp_scale)
-    out[L"d_sp_scale"] = FormatScaleDecimal(d.dark.sprite_scale_thousandths);
-  if (dark_overrides_.sp_z)
-    out[L"d_sp_z"] = ZOrderWireName(d.dark.sprite_z_order);
+  if (dark_overrides_.layout)
+    out[L"d_layout"] = EncodeLayoutGroup(d.dark.layout);
+  if (dark_overrides_.rows)
+    out[L"d_rows"] = EncodeRowsGroup(d.dark.layout.rows);
+  if (dark_overrides_.colors)
+    out[L"d_colors"] = EncodeColorsGroup(d.dark.colors);
+
+  if (!d.import_warnings.empty())
+    out[L"warnings"] = EncodeWarningsGroup(d.import_warnings);
 
   out[L"asset_count"] = std::to_wstring(d.assets.size());
-  for (size_t i = 0; i < d.assets.size(); ++i) {
-    const std::wstring idx = std::to_wstring(i);
-    out[L"asset_id." + idx] = AsciiToWide(d.assets[i].asset_id);
-    out[L"asset_label." + idx] = d.assets[i].source_label;
-    out[L"asset_w." + idx] = std::to_wstring(d.assets[i].width);
-    out[L"asset_h." + idx] = std::to_wstring(d.assets[i].height);
-  }
+  out[L"assets"] = EncodeAssetsGroup(d.assets);
 
   callbacks_.post_message(EncodeSkinMessage(L"skin.draft", out));
 }
@@ -1808,10 +2538,12 @@ void SkinPanelController::SendDraftAssetThumbnails(
     if (asset.png_bytes.empty())
       continue;
     std::vector<uint8_t> send_png;
-    if (asset.png_bytes.size() <= kSkinFrameInlineMaxBytes) {
+    if (!asset.is_animated &&
+        asset.png_bytes.size() <= kSkinFrameInlineMaxBytes) {
       send_png = asset.png_bytes;
     } else {
-      DownsamplePngToThumbnail(asset.png_bytes, 640u, 400u, &send_png);
+      DownsamplePngToThumbnailImpl(asset.png_bytes, 640u, 400u, true,
+                                   &send_png);
     }
     if (send_png.empty())
       continue;
@@ -1870,6 +2602,16 @@ void SkinPanelController::HandleImport(
     }
   }
 
+  int sprite_slot = 0;
+  if (HasField(fields, L"slot")) {
+    if (!ParseIntRangeStrict(FieldOrEmpty(fields, L"slot"), 0,
+                             static_cast<int>(weasel::kSkinMaxSprites - 1),
+                             &sprite_slot)) {
+      SendResult(request_id, L"import", false, L"skin_protocol_error");
+      return;
+    }
+  }
+
   const bool allow_ssf = (mode == L"new" || mode == L"add");
   fs::path target_path;
 
@@ -1899,7 +2641,8 @@ void SkinPanelController::HandleImport(
   const std::wstring ext = ToLowerExtension(target_path);
   const bool is_ssf = (ext == L".ssf");
   const bool is_img =
-      (ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".bmp");
+      (ext == L".png" || ext == L".apng" || ext == L".jpg" ||
+       ext == L".jpeg" || ext == L".bmp");
   if ((!is_ssf && !is_img) || (is_ssf && !allow_ssf)) {
     SendResult(request_id, L"import", false, L"skin_import_unsupported_format");
     return;
@@ -1909,13 +2652,13 @@ void SkinPanelController::HandleImport(
 
   RunWorker(
       L"busy_skin_import", request_id, L"import", L"skin_import_invalid_archive",
-      [this, request_id, target_path, is_ssf, mode, variant, display_stem,
-       expected_draft_id, req_revision]() -> std::function<void()> {
+      [this, request_id, target_path, is_ssf, mode, variant, sprite_slot,
+       display_stem, expected_draft_id, req_revision]() -> std::function<void()> {
         weasel::SkinImportResult imp =
             is_ssf ? weasel::ImportSsfFile(target_path)
                    : weasel::ImportStandaloneImageFile(target_path);
-        return [this, request_id, mode, variant, display_stem, is_ssf,
-                expected_draft_id, req_revision,
+        return [this, request_id, mode, variant, sprite_slot, display_stem,
+                is_ssf, expected_draft_id, req_revision,
                 imp = std::move(imp)]() mutable {
           if (!imp.ok || imp.assets.empty()) {
             SendResult(request_id, L"import", false,
@@ -1933,6 +2676,14 @@ void SkinPanelController::HandleImport(
             draft_asset_provider_->Bind(&(*active_draft_), true);
             active_draft_shared_readonly_ = false;
             active_draft_from_ssf_ = is_ssf;
+            if (is_ssf) {
+              active_draft_ssf_scheme_ =
+                  imp.ssf_plan.has_value()
+                      ? SsfSchemeWireName(imp.ssf_plan->scheme_kind)
+                      : "legacy";
+            } else {
+              active_draft_ssf_scheme_.clear();
+            }
             active_draft_source_skin_id_.clear();
             dark_overrides_ = DarkOverrideMask{};
             last_preview_request_id_ = 0;
@@ -1945,6 +2696,9 @@ void SkinPanelController::HandleImport(
             }
             if (is_ssf)
               active_draft_from_ssf_ = true;
+            for (const auto& w : imp.warnings) {
+              active_draft_->import_warnings.push_back(w);
+            }
             std::wstring first_filename;
             std::string first_asset_id;
             for (auto& imported : imp.assets) {
@@ -1955,6 +2709,11 @@ void SkinPanelController::HandleImport(
               a.width = imported.width;
               a.height = imported.height;
               a.is_new = true;
+              a.is_gallery_only = imported.is_gallery_only;
+              a.is_animated = imported.is_animated;
+              a.frame_count = imported.frame_count;
+              a.first_delay_ms = imported.first_delay_ms;
+              a.frame_delays_ms = imported.frame_delays_ms;
               a.png_bytes = std::move(imported.png_bytes);
               a.content_revision =
                   weasel::ComputeAssetContentRevision(a.png_bytes);
@@ -1964,6 +2723,7 @@ void SkinPanelController::HandleImport(
               }
               active_draft_->assets.push_back(std::move(a));
             }
+            size_t effective_slot = static_cast<size_t>(sprite_slot);
             if (!first_filename.empty()) {
               if (mode == L"background") {
                 if (variant == L"dark") {
@@ -1976,14 +2736,29 @@ void SkinPanelController::HandleImport(
                     active_draft_->dark.background_image = first_filename;
                 }
               } else if (mode == L"sprite") {
+                auto set_slot_sprite = [&](weasel::SkinVariantSpec* v) -> size_t {
+                  if (effective_slot < v->sprites.size()) {
+                    v->sprites[effective_slot].image = first_filename;
+                    return effective_slot;
+                  }
+                  if (v->sprites.size() < weasel::kSkinMaxSprites) {
+                    weasel::SkinSpriteSpec sp;
+                    sp.image = first_filename;
+                    v->sprites.push_back(std::move(sp));
+                    return v->sprites.size() - 1u;
+                  }
+                  v->sprites.back().image = first_filename;
+                  return v->sprites.size() - 1u;
+                };
                 if (variant == L"dark") {
-                  active_draft_->dark.sprite_image = first_filename;
+                  effective_slot = set_slot_sprite(&active_draft_->dark);
                   active_draft_->has_dark_override = true;
+                  dark_overrides_.sprites = true;
                   dark_overrides_.sp_asset = true;
                 } else {
-                  active_draft_->light.sprite_image = first_filename;
-                  if (!dark_overrides_.sp_asset)
-                    active_draft_->dark.sprite_image = first_filename;
+                  effective_slot = set_slot_sprite(&active_draft_->light);
+                  if (!dark_overrides_.sprites && !dark_overrides_.sp_asset)
+                    active_draft_->dark.sprites = active_draft_->light.sprites;
                 }
               }
             }
@@ -1993,6 +2768,8 @@ void SkinPanelController::HandleImport(
             draft_extra[L"imported_mode"] = mode;
             draft_extra[L"imported_variant"] = variant;
             draft_extra[L"imported_asset"] = AsciiToWide(first_asset_id);
+            if (mode == L"sprite")
+              draft_extra[L"imported_slot"] = std::to_wstring(effective_slot);
             draft_extra[L"dirty"] = L"1";
           }
 
@@ -2006,9 +2783,23 @@ void SkinPanelController::HandleImport(
 const wchar_t* SkinPanelController::ApplyWireFieldsToDraft(
     const SkinFields& fields,
     weasel::SkinDraft* draft,
-    bool require_any_image) {
+    bool require_any_image,
+    std::wstring* out_error_field) {
+  auto fail = [&](const wchar_t* code, const wchar_t* field_name) -> const wchar_t* {
+    if (out_error_field && field_name)
+      *out_error_field = field_name;
+    return code;
+  };
+  if (out_error_field)
+    out_error_field->clear();
   if (!draft)
     return L"skin_not_found";
+
+  // Reject ambiguous simultaneous legacy singular sprite + grouped sprites!
+  if (HasField(fields, L"l_sprites") && HasAnyLegacySpriteField(fields, false))
+    return fail(L"skin_protocol_error", L"l_sprites");
+  if (HasField(fields, L"d_sprites") && HasAnyLegacySpriteField(fields, true))
+    return fail(L"skin_protocol_error", L"d_sprites");
 
   weasel::SkinDraft updated = *draft;
   DarkOverrideMask next_ov;
@@ -2016,13 +2807,13 @@ const wchar_t* SkinPanelController::ApplyWireFieldsToDraft(
   if (HasField(fields, L"name")) {
     const std::wstring name = FieldOrEmpty(fields, L"name");
     if (CountCodePoints(name) > weasel::kSkinMetadataMaxChars)
-      return L"skin_invalid_draft";
+      return fail(L"skin_invalid_draft", L"name");
     updated.name = name;
   }
   if (HasField(fields, L"author")) {
     const std::wstring author = FieldOrEmpty(fields, L"author");
     if (CountCodePoints(author) > weasel::kSkinMetadataMaxChars)
-      return L"skin_invalid_draft";
+      return fail(L"skin_invalid_draft", L"author");
     updated.author = author;
   }
 
@@ -2046,12 +2837,18 @@ const wchar_t* SkinPanelController::ApplyWireFieldsToDraft(
   // Light variant fields
   if (HasField(fields, L"l_bg_asset") &&
       !resolve_asset_field(L"l_bg_asset", &updated.light.background_image)) {
-    return L"skin_invalid_draft";
+    return fail(L"skin_invalid_draft", L"l_bg_asset");
   }
   if (HasField(fields, L"l_bg_mode") &&
       !ParseBgMode(FieldOrEmpty(fields, L"l_bg_mode"),
                    &updated.light.background_mode)) {
-    return L"skin_invalid_draft";
+    return fail(L"skin_invalid_draft", L"l_bg_mode");
+  }
+  if (HasField(fields, L"l_repeat") &&
+      !ParseRepeatGroup(FieldOrEmpty(fields, L"l_repeat"),
+                        &updated.light.background_repeat_x,
+                        &updated.light.background_repeat_y)) {
+    return fail(L"skin_invalid_draft", L"l_repeat");
   }
   auto parse_insets = [&](const wchar_t* kl, const wchar_t* kt,
                           const wchar_t* kr, const wchar_t* kb, int min_v,
@@ -2076,73 +2873,120 @@ const wchar_t* SkinPanelController::ApplyWireFieldsToDraft(
   if (!parse_insets(L"l_bg_sl", L"l_bg_st", L"l_bg_sr", L"l_bg_sb", 0,
                     static_cast<int>(weasel::kSkinImageMaxDimension),
                     &updated.light.background_slice)) {
-    return L"skin_slice_invalid";
+    return fail(L"skin_slice_invalid", L"l_bg_slice");
   }
   if (!parse_insets(L"l_bg_pl", L"l_bg_pt", L"l_bg_pr", L"l_bg_pb",
                     weasel::kSkinPaddingMin, weasel::kSkinPaddingMax,
                     &updated.light.background_padding)) {
-    return L"skin_invalid_draft";
+    return fail(L"skin_invalid_draft", L"l_bg_padding");
   }
-  if (HasField(fields, L"l_sp_asset") &&
-      !resolve_asset_field(L"l_sp_asset", &updated.light.sprite_image)) {
-    return L"skin_invalid_draft";
-  }
-  if (HasField(fields, L"l_sp_anchor") &&
-      !ParseAnchor(FieldOrEmpty(fields, L"l_sp_anchor"),
-                   &updated.light.sprite_anchor)) {
-    return L"skin_invalid_draft";
-  }
-  if (HasField(fields, L"l_sp_pivot") &&
-      !ParseAnchor(FieldOrEmpty(fields, L"l_sp_pivot"),
-                   &updated.light.sprite_pivot)) {
-    return L"skin_invalid_draft";
-  }
-  if (HasField(fields, L"l_sp_ox") &&
-      !ParseIntRangeStrict(FieldOrEmpty(fields, L"l_sp_ox"),
-                           weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
-                           &updated.light.sprite_offset_x)) {
-    return L"skin_invalid_draft";
-  }
-  if (HasField(fields, L"l_sp_oy") &&
-      !ParseIntRangeStrict(FieldOrEmpty(fields, L"l_sp_oy"),
-                           weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
-                           &updated.light.sprite_offset_y)) {
-    return L"skin_invalid_draft";
-  }
-  if (HasField(fields, L"l_sp_scale") &&
-      !ParseScaleToThousandthsStrict(FieldOrEmpty(fields, L"l_sp_scale"),
-                                     &updated.light.sprite_scale_thousandths)) {
-    return L"skin_invalid_draft";
-  }
-  if (HasField(fields, L"l_sp_z") &&
-      !ParseZOrder(FieldOrEmpty(fields, L"l_sp_z"),
-                   &updated.light.sprite_z_order)) {
-    return L"skin_invalid_draft";
+  if (HasField(fields, L"l_preedit_bg") &&
+      !ParsePreeditBgGroup(FieldOrEmpty(fields, L"l_preedit_bg"), updated,
+                           &updated.light.preedit_background)) {
+    return fail(L"skin_invalid_draft", L"l_preedit_bg");
   }
 
-  // Dark variant inherits geometry/assets from light unless explicitly
-  // provided in wire fields, while always preserving existing dark.colors
-  // (which the editor page does not post).
+  if (HasField(fields, L"l_sprites")) {
+    if (!ParseSpritesGroup(FieldOrEmpty(fields, L"l_sprites"), updated,
+                           &updated.light.sprites)) {
+      return fail(L"skin_invalid_draft", L"l_sprites");
+    }
+  } else if (HasAnyLegacySpriteField(fields, false)) {
+    weasel::SkinSpriteSpec light_sp =
+        updated.light.sprites.empty() ? weasel::SkinSpriteSpec{}
+                                      : updated.light.sprites[0];
+    if (HasField(fields, L"l_sp_asset") &&
+        !resolve_asset_field(L"l_sp_asset", &light_sp.image)) {
+      return fail(L"skin_invalid_draft", L"l_sp_asset");
+    }
+    if (HasField(fields, L"l_sp_anchor") &&
+        !ParseAnchor(FieldOrEmpty(fields, L"l_sp_anchor"), &light_sp.anchor)) {
+      return fail(L"skin_invalid_draft", L"l_sp_anchor");
+    }
+    if (HasField(fields, L"l_sp_pivot") &&
+        !ParseAnchor(FieldOrEmpty(fields, L"l_sp_pivot"), &light_sp.pivot)) {
+      return fail(L"skin_invalid_draft", L"l_sp_pivot");
+    }
+    if (HasField(fields, L"l_sp_ox") &&
+        !ParseIntRangeStrict(FieldOrEmpty(fields, L"l_sp_ox"),
+                             weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
+                             &light_sp.offset_x)) {
+      return fail(L"skin_invalid_draft", L"l_sp_ox");
+    }
+    if (HasField(fields, L"l_sp_oy") &&
+        !ParseIntRangeStrict(FieldOrEmpty(fields, L"l_sp_oy"),
+                             weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
+                             &light_sp.offset_y)) {
+      return fail(L"skin_invalid_draft", L"l_sp_oy");
+    }
+    if (HasField(fields, L"l_sp_scale") &&
+        !ParseScaleToThousandthsStrict(FieldOrEmpty(fields, L"l_sp_scale"),
+                                       &light_sp.scale_thousandths)) {
+      return fail(L"skin_invalid_draft", L"l_sp_scale");
+    }
+    if (HasField(fields, L"l_sp_z") &&
+        !ParseZOrder(FieldOrEmpty(fields, L"l_sp_z"), &light_sp.z_order)) {
+      return fail(L"skin_invalid_draft", L"l_sp_z");
+    }
+    if (light_sp.has_image()) {
+      if (updated.light.sprites.empty())
+        updated.light.sprites.push_back(light_sp);
+      else
+        updated.light.sprites[0] = light_sp;
+    } else if (HasField(fields, L"l_sp_asset")) {
+      updated.light.sprites.clear();
+    }
+  }
+
+  if (HasField(fields, L"l_layout")) {
+    if (!ParseLayoutGroup(FieldOrEmpty(fields, L"l_layout"),
+                          updated.light.layout.rows, &updated.light.layout)) {
+      return fail(L"skin_invalid_draft", L"l_layout");
+    }
+  }
+  if (HasField(fields, L"l_rows")) {
+    if (!ParseRowsGroup(FieldOrEmpty(fields, L"l_rows"),
+                        &updated.light.layout.rows)) {
+      return fail(L"skin_invalid_draft", L"l_rows");
+    }
+  }
+  if (HasField(fields, L"l_colors")) {
+    if (!ParseColorsGroup(FieldOrEmpty(fields, L"l_colors"),
+                          &updated.light.colors)) {
+      return fail(L"skin_invalid_draft", L"l_colors");
+    }
+  }
+
+  // Dark variant inherits geometry/assets/layout from light unless explicitly
+  // provided in wire fields. Preserve existing dark.colors when d_colors is
+  // not sent so legacy callers never clobber dark color overrides.
   const weasel::SkinColorOverrides preserved_dark_colors = draft->dark.colors;
   updated.dark = updated.light;
   updated.dark.colors = preserved_dark_colors;
   if (HasField(fields, L"d_bg_asset")) {
     if (!resolve_asset_field(L"d_bg_asset", &updated.dark.background_image))
-      return L"skin_invalid_draft";
+      return fail(L"skin_invalid_draft", L"d_bg_asset");
     next_ov.bg_asset = true;
   }
   if (HasField(fields, L"d_bg_mode")) {
     if (!ParseBgMode(FieldOrEmpty(fields, L"d_bg_mode"),
                      &updated.dark.background_mode))
-      return L"skin_invalid_draft";
+      return fail(L"skin_invalid_draft", L"d_bg_mode");
     next_ov.bg_mode = true;
+  }
+  if (HasField(fields, L"d_repeat")) {
+    if (!ParseRepeatGroup(FieldOrEmpty(fields, L"d_repeat"),
+                          &updated.dark.background_repeat_x,
+                          &updated.dark.background_repeat_y))
+      return fail(L"skin_invalid_draft", L"d_repeat");
+    next_ov.bg_repeat = true;
   }
   if (HasField(fields, L"d_bg_sl") || HasField(fields, L"d_bg_st") ||
       HasField(fields, L"d_bg_sr") || HasField(fields, L"d_bg_sb")) {
     if (!parse_insets(L"d_bg_sl", L"d_bg_st", L"d_bg_sr", L"d_bg_sb", 0,
                       static_cast<int>(weasel::kSkinImageMaxDimension),
                       &updated.dark.background_slice)) {
-      return L"skin_slice_invalid";
+      return fail(L"skin_slice_invalid", L"d_bg_slice");
     }
     next_ov.bg_slice = true;
   }
@@ -2151,73 +2995,135 @@ const wchar_t* SkinPanelController::ApplyWireFieldsToDraft(
     if (!parse_insets(L"d_bg_pl", L"d_bg_pt", L"d_bg_pr", L"d_bg_pb",
                       weasel::kSkinPaddingMin, weasel::kSkinPaddingMax,
                       &updated.dark.background_padding)) {
-      return L"skin_invalid_draft";
+      return fail(L"skin_invalid_draft", L"d_bg_padding");
     }
     next_ov.bg_pad = true;
   }
-  if (HasField(fields, L"d_sp_asset")) {
-    if (!resolve_asset_field(L"d_sp_asset", &updated.dark.sprite_image))
-      return L"skin_invalid_draft";
-    next_ov.sp_asset = true;
+  if (HasField(fields, L"d_preedit_bg")) {
+    if (!ParsePreeditBgGroup(FieldOrEmpty(fields, L"d_preedit_bg"), updated,
+                             &updated.dark.preedit_background))
+      return fail(L"skin_invalid_draft", L"d_preedit_bg");
+    next_ov.preedit_bg = true;
   }
-  if (HasField(fields, L"d_sp_anchor")) {
-    if (!ParseAnchor(FieldOrEmpty(fields, L"d_sp_anchor"),
-                     &updated.dark.sprite_anchor))
-      return L"skin_invalid_draft";
-    next_ov.sp_anchor = true;
+
+  if (HasField(fields, L"d_sprites")) {
+    if (!ParseSpritesGroup(FieldOrEmpty(fields, L"d_sprites"), updated,
+                           &updated.dark.sprites))
+      return fail(L"skin_invalid_draft", L"d_sprites");
+    next_ov.sprites = true;
+  } else if (HasAnyLegacySpriteField(fields, true)) {
+    weasel::SkinSpriteSpec dark_sp =
+        updated.dark.sprites.empty() ? weasel::SkinSpriteSpec{}
+                                     : updated.dark.sprites[0];
+    if (HasField(fields, L"d_sp_asset")) {
+      if (!resolve_asset_field(L"d_sp_asset", &dark_sp.image))
+        return fail(L"skin_invalid_draft", L"d_sp_asset");
+      next_ov.sp_asset = true;
+    }
+    if (HasField(fields, L"d_sp_anchor")) {
+      if (!ParseAnchor(FieldOrEmpty(fields, L"d_sp_anchor"), &dark_sp.anchor))
+        return fail(L"skin_invalid_draft", L"d_sp_anchor");
+      next_ov.sp_anchor = true;
+    }
+    if (HasField(fields, L"d_sp_pivot")) {
+      if (!ParseAnchor(FieldOrEmpty(fields, L"d_sp_pivot"), &dark_sp.pivot))
+        return fail(L"skin_invalid_draft", L"d_sp_pivot");
+      next_ov.sp_pivot = true;
+    }
+    if (HasField(fields, L"d_sp_ox") || HasField(fields, L"d_sp_oy")) {
+      if (HasField(fields, L"d_sp_ox") &&
+          !ParseIntRangeStrict(FieldOrEmpty(fields, L"d_sp_ox"),
+                               weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
+                               &dark_sp.offset_x))
+        return fail(L"skin_invalid_draft", L"d_sp_ox");
+      if (HasField(fields, L"d_sp_oy") &&
+          !ParseIntRangeStrict(FieldOrEmpty(fields, L"d_sp_oy"),
+                               weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
+                               &dark_sp.offset_y))
+        return fail(L"skin_invalid_draft", L"d_sp_oy");
+      next_ov.sp_offset = true;
+    }
+    if (HasField(fields, L"d_sp_scale")) {
+      if (!ParseScaleToThousandthsStrict(FieldOrEmpty(fields, L"d_sp_scale"),
+                                         &dark_sp.scale_thousandths))
+        return fail(L"skin_invalid_draft", L"d_sp_scale");
+      next_ov.sp_scale = true;
+    }
+    if (HasField(fields, L"d_sp_z")) {
+      if (!ParseZOrder(FieldOrEmpty(fields, L"d_sp_z"), &dark_sp.z_order))
+        return fail(L"skin_invalid_draft", L"d_sp_z");
+      next_ov.sp_z = true;
+    }
+    if (dark_sp.has_image()) {
+      if (updated.dark.sprites.empty())
+        updated.dark.sprites.push_back(dark_sp);
+      else
+        updated.dark.sprites[0] = dark_sp;
+    } else if (HasField(fields, L"d_sp_asset")) {
+      updated.dark.sprites.clear();
+    }
+    next_ov.sprites = true;
   }
-  if (HasField(fields, L"d_sp_pivot")) {
-    if (!ParseAnchor(FieldOrEmpty(fields, L"d_sp_pivot"),
-                     &updated.dark.sprite_pivot))
-      return L"skin_invalid_draft";
-    next_ov.sp_pivot = true;
+
+  if (HasField(fields, L"d_layout")) {
+    if (!ParseLayoutGroup(FieldOrEmpty(fields, L"d_layout"),
+                          updated.dark.layout.rows, &updated.dark.layout))
+      return fail(L"skin_invalid_draft", L"d_layout");
+    next_ov.layout = true;
   }
-  if (HasField(fields, L"d_sp_ox") || HasField(fields, L"d_sp_oy")) {
-    if (HasField(fields, L"d_sp_ox") &&
-        !ParseIntRangeStrict(FieldOrEmpty(fields, L"d_sp_ox"),
-                             weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
-                             &updated.dark.sprite_offset_x))
-      return L"skin_invalid_draft";
-    if (HasField(fields, L"d_sp_oy") &&
-        !ParseIntRangeStrict(FieldOrEmpty(fields, L"d_sp_oy"),
-                             weasel::kSkinOffsetMin, weasel::kSkinOffsetMax,
-                             &updated.dark.sprite_offset_y))
-      return L"skin_invalid_draft";
-    next_ov.sp_offset = true;
+  if (HasField(fields, L"d_rows")) {
+    if (!ParseRowsGroup(FieldOrEmpty(fields, L"d_rows"),
+                        &updated.dark.layout.rows))
+      return fail(L"skin_invalid_draft", L"d_rows");
+    next_ov.rows = true;
   }
-  if (HasField(fields, L"d_sp_scale")) {
-    if (!ParseScaleToThousandthsStrict(FieldOrEmpty(fields, L"d_sp_scale"),
-                                       &updated.dark.sprite_scale_thousandths))
-      return L"skin_invalid_draft";
-    next_ov.sp_scale = true;
-  }
-  if (HasField(fields, L"d_sp_z")) {
-    if (!ParseZOrder(FieldOrEmpty(fields, L"d_sp_z"),
-                     &updated.dark.sprite_z_order))
-      return L"skin_invalid_draft";
-    next_ov.sp_z = true;
+  if (HasField(fields, L"d_colors")) {
+    if (!ParseColorsGroup(FieldOrEmpty(fields, L"d_colors"),
+                          &updated.dark.colors))
+      return fail(L"skin_invalid_draft", L"d_colors");
+    next_ov.colors = true;
+  } else {
+    next_ov.colors =
+        !SkinColorsEqual(updated.dark.colors, updated.light.colors);
   }
 
   updated.has_dark_override =
-      next_ov.bg_asset || next_ov.bg_mode || next_ov.bg_slice ||
-      next_ov.bg_pad || next_ov.sp_asset || next_ov.sp_anchor ||
-      next_ov.sp_pivot || next_ov.sp_offset || next_ov.sp_scale ||
-      next_ov.sp_z ||
+      next_ov.bg_asset || next_ov.bg_mode || next_ov.bg_repeat ||
+      next_ov.bg_slice || next_ov.bg_pad || next_ov.preedit_bg ||
+      next_ov.sp_asset || next_ov.sp_anchor || next_ov.sp_pivot ||
+      next_ov.sp_offset || next_ov.sp_scale || next_ov.sp_z ||
+      next_ov.sprites || next_ov.layout || next_ov.rows || next_ov.colors ||
       !SkinColorsEqual(updated.dark.colors, updated.light.colors);
 
-  auto check_variant_slice = [&](const weasel::SkinVariantSpec& v) -> const wchar_t* {
-    if (v.has_background() && v.background_mode == weasel::SkinBgMode::NineSlice) {
-      const auto* bg = FindDraftAssetByFilename(updated, v.background_image);
+  auto check_bg_slice = [&](const std::wstring& img, weasel::SkinBgMode mode,
+                            const weasel::SkinInsets& slice,
+                            const wchar_t* field_name) -> const wchar_t* {
+    if (!img.empty() && mode == weasel::SkinBgMode::NineSlice) {
+      const auto* bg = FindDraftAssetByFilename(updated, img);
       if (!bg || bg->width == 0 || bg->height == 0)
-        return L"skin_invalid_draft";
-      if (static_cast<int64_t>(v.background_slice.left) +
-                  v.background_slice.right >=
+        return fail(L"skin_invalid_draft", field_name);
+      if (static_cast<int64_t>(slice.left) + slice.right >=
               static_cast<int64_t>(bg->width) ||
-          static_cast<int64_t>(v.background_slice.top) +
-                  v.background_slice.bottom >=
+          static_cast<int64_t>(slice.top) + slice.bottom >=
               static_cast<int64_t>(bg->height)) {
-        return L"skin_slice_invalid";
+        return fail(L"skin_slice_invalid", field_name);
       }
+    }
+    return nullptr;
+  };
+
+  auto check_variant_slice = [&](const weasel::SkinVariantSpec& v,
+                                 bool is_dark) -> const wchar_t* {
+    if (const wchar_t* err = check_bg_slice(
+            v.background_image, v.background_mode, v.background_slice,
+            is_dark ? L"d_bg_slice" : L"l_bg_slice")) {
+      return err;
+    }
+    if (const wchar_t* err = check_bg_slice(
+            v.preedit_background.image, v.preedit_background.mode,
+            v.preedit_background.slice,
+            is_dark ? L"d_preedit_bg" : L"l_preedit_bg")) {
+      return err;
     }
     return nullptr;
   };
@@ -2225,14 +3131,14 @@ const wchar_t* SkinPanelController::ApplyWireFieldsToDraft(
   if (require_any_image) {
     if (!updated.light.has_any_image() ||
         (updated.has_dark_override && !updated.dark.has_any_image())) {
-      return L"skin_missing_asset";
+      return fail(L"skin_missing_asset", L"l_bg_asset");
     }
   }
 
-  if (const wchar_t* err = check_variant_slice(updated.light))
+  if (const wchar_t* err = check_variant_slice(updated.light, false))
     return err;
   if (updated.has_dark_override) {
-    if (const wchar_t* err = check_variant_slice(updated.dark))
+    if (const wchar_t* err = check_variant_slice(updated.dark, true))
       return err;
   }
 
@@ -2279,29 +3185,56 @@ weasel::SkinStylePtr SkinPanelController::BuildDraftSkinStyle(
     }
     style->background.asset.revision = EffectiveAssetContentRevision(bg);
     style->background.mode = spec.background_mode;
+    style->background.repeat_x = spec.background_repeat_x;
+    style->background.repeat_y = spec.background_repeat_y;
     style->background.slice = spec.background_slice;
     style->background.padding = spec.background_padding;
   }
 
-  if (spec.has_sprite()) {
-    const auto* sp = FindDraftAssetByFilename(draft, spec.sprite_image);
-    style->has_sprite = true;
-    style->sprite.asset.root = style->root;
-    style->sprite.asset.skin_id = style->skin_id;
-    style->sprite.asset.filename = spec.sprite_image;
-    if (sp) {
-      style->sprite.asset.width = sp->width;
-      style->sprite.asset.height = sp->height;
-      style->sprite.asset.file_size = sp->png_bytes.size();
+  if (spec.has_preedit_background()) {
+    const auto* pbg =
+        FindDraftAssetByFilename(draft, spec.preedit_background.image);
+    style->has_preedit_background = true;
+    style->preedit_background.asset.root = style->root;
+    style->preedit_background.asset.skin_id = style->skin_id;
+    style->preedit_background.asset.filename = spec.preedit_background.image;
+    if (pbg) {
+      style->preedit_background.asset.width = pbg->width;
+      style->preedit_background.asset.height = pbg->height;
+      style->preedit_background.asset.file_size = pbg->png_bytes.size();
     }
-    style->sprite.asset.revision = EffectiveAssetContentRevision(sp);
-    style->sprite.anchor = spec.sprite_anchor;
-    style->sprite.pivot = spec.sprite_pivot;
-    style->sprite.offset_x = spec.sprite_offset_x;
-    style->sprite.offset_y = spec.sprite_offset_y;
-    style->sprite.scale_thousandths = spec.sprite_scale_thousandths;
-    style->sprite.z_order = spec.sprite_z_order;
+    style->preedit_background.asset.revision = EffectiveAssetContentRevision(pbg);
+    style->preedit_background.mode = spec.preedit_background.mode;
+    style->preedit_background.repeat_x = spec.preedit_background.repeat_x;
+    style->preedit_background.repeat_y = spec.preedit_background.repeat_y;
+    style->preedit_background.slice = spec.preedit_background.slice;
+    style->preedit_background.padding = spec.preedit_background.padding;
   }
+
+  for (const auto& sp_spec : spec.sprites) {
+    if (!sp_spec.has_image())
+      continue;
+    const auto* sp = FindDraftAssetByFilename(draft, sp_spec.image);
+    weasel::SkinSprite out_sp;
+    out_sp.asset.root = style->root;
+    out_sp.asset.skin_id = style->skin_id;
+    out_sp.asset.filename = sp_spec.image;
+    if (sp) {
+      out_sp.asset.width = sp->width;
+      out_sp.asset.height = sp->height;
+      out_sp.asset.file_size = sp->png_bytes.size();
+    }
+    out_sp.asset.revision = EffectiveAssetContentRevision(sp);
+    out_sp.anchor = sp_spec.anchor;
+    out_sp.pivot = sp_spec.pivot;
+    out_sp.offset_x = sp_spec.offset_x;
+    out_sp.offset_y = sp_spec.offset_y;
+    out_sp.scale_thousandths = sp_spec.scale_thousandths;
+    out_sp.z_order = sp_spec.z_order;
+    style->sprites.push_back(std::move(out_sp));
+  }
+
+  style->layout = spec.layout;
 
   return style;
 }
@@ -2348,10 +3281,39 @@ void SkinPanelController::HandlePreview(uint64_t request_id,
     }
   }
 
+  uint64_t anim_ms = 0;
+  bool has_explicit_anim_ms = false;
+  if (HasField(fields, L"animMs")) {
+    if (!ParseUint64Strict(FieldOrEmpty(fields, L"animMs"), &anim_ms) ||
+        anim_ms > 86400000ULL) {
+      SendResult(request_id, L"preview", false, L"skin_protocol_error",
+                 nullptr, {{L"field", L"animMs"}});
+      return;
+    }
+    has_explicit_anim_ms = true;
+  }
+
+  std::optional<uint32_t> anim_frame_index;
+  if (HasField(fields, L"animFrame")) {
+    int parsed_frame = 0;
+    if (!ParseIntRangeStrict(FieldOrEmpty(fields, L"animFrame"), 0,
+                             static_cast<int>(weasel::kSkinApngMaxFrames - 1),
+                             &parsed_frame)) {
+      SendResult(request_id, L"preview", false, L"skin_protocol_error",
+                 nullptr, {{L"field", L"animFrame"}});
+      return;
+    }
+    anim_frame_index = static_cast<uint32_t>(parsed_frame);
+  }
+
   if (!active_draft_shared_readonly_) {
-    if (const wchar_t* err =
-            ApplyWireFieldsToDraft(fields, &(*active_draft_), false)) {
-      SendResult(request_id, L"preview", false, err);
+    std::wstring err_field;
+    if (const wchar_t* err = ApplyWireFieldsToDraft(fields, &(*active_draft_),
+                                                    false, &err_field)) {
+      SkinFields extra;
+      if (!err_field.empty())
+        extra[L"field"] = err_field;
+      SendResult(request_id, L"preview", false, err, nullptr, extra);
       return;
     }
     active_draft_->draft_revision = revision;
@@ -2366,6 +3328,9 @@ void SkinPanelController::HandlePreview(uint64_t request_id,
   pending.revision = revision;
   pending.dark_preview = dark_preview;
   pending.dpi = static_cast<UINT>(dpi_int);
+  pending.animation_time_ms = anim_ms;
+  pending.animation_frame_index = anim_frame_index;
+  pending.has_explicit_anim_ms = has_explicit_anim_ms;
   pending_preview_ = pending;
   SchedulePreviewTick();
 }
@@ -2407,6 +3372,44 @@ void SkinPanelController::RunPendingPreview() {
   const weasel::SkinStylePtr skin_style =
       BuildDraftSkinStyle(*active_draft_, req_meta.dark_preview, &has_image);
 
+  uint64_t effective_anim_ms = req_meta.animation_time_ms;
+  if (req_meta.animation_frame_index.has_value() &&
+      !req_meta.has_explicit_anim_ms) {
+    const weasel::SkinVariantSpec& spec =
+        (req_meta.dark_preview && active_draft_->has_dark_override)
+            ? active_draft_->dark
+            : active_draft_->light;
+    const weasel::SkinDraftAsset* anim_asset = nullptr;
+    auto pick_if_animated = [&](const std::wstring& fname) {
+      if (anim_asset || fname.empty())
+        return;
+      const auto* found = FindDraftAssetByFilename(*active_draft_, fname);
+      if (found && found->is_animated && found->frame_count > 1)
+        anim_asset = found;
+    };
+    pick_if_animated(spec.background_image);
+    pick_if_animated(spec.preedit_background.image);
+    for (const auto& sp : spec.sprites) {
+      pick_if_animated(sp.image);
+    }
+    if (anim_asset) {
+      const size_t idx =
+          static_cast<size_t>(*req_meta.animation_frame_index) %
+          static_cast<size_t>(anim_asset->frame_count);
+      uint64_t start_ms = 0;
+      if (anim_asset->frame_delays_ms.size() == anim_asset->frame_count) {
+        for (size_t i = 0; i < idx; ++i) {
+          start_ms += anim_asset->frame_delays_ms[i];
+        }
+      } else if (anim_asset->first_delay_ms > 0) {
+        start_ms = static_cast<uint64_t>(idx) * anim_asset->first_delay_ms;
+      }
+      effective_anim_ms = start_ms;
+    } else {
+      effective_anim_ms = 0;
+    }
+  }
+
   weasel::PreviewRequest req;
   if (!callbacks_.load_base_style ||
       !callbacks_.load_base_style(req_meta.dark_preview, &req.style)) {
@@ -2423,6 +3426,7 @@ void SkinPanelController::RunPendingPreview() {
   req.dpi = req_meta.dpi;
   req.include_png = has_image;
   req.include_pixels = false;
+  req.animation_time_ms = effective_anim_ms;
   req.draft_revision = req_meta.revision;
   req.request_id = req_meta.request_id;
 
@@ -2445,7 +3449,7 @@ void SkinPanelController::RunPendingPreview() {
   const uint64_t fid = next_frame_id_++;
   if (!BuildPreviewFrameMessages(req_meta.request_id, req_meta.draft_id,
                                  req_meta.revision, fid, pr, has_image,
-                                 &messages)) {
+                                 &messages, effective_anim_ms)) {
     SendResult(req_meta.request_id, L"preview", false, L"skin_preview_failed");
     return;
   }
@@ -2479,10 +3483,16 @@ void SkinPanelController::HandleSave(uint64_t request_id,
     SendResult(request_id, L"save", false, L"skin_readonly_shared");
     return;
   }
-  if (const wchar_t* err =
-          ApplyWireFieldsToDraft(fields, &(*active_draft_), true)) {
-    SendResult(request_id, L"save", false, err);
-    return;
+  {
+    std::wstring err_field;
+    if (const wchar_t* err = ApplyWireFieldsToDraft(fields, &(*active_draft_),
+                                                    true, &err_field)) {
+      SkinFields extra;
+      if (!err_field.empty())
+        extra[L"field"] = err_field;
+      SendResult(request_id, L"save", false, err, nullptr, extra);
+      return;
+    }
   }
   active_draft_->draft_revision = req_revision;
 
@@ -2572,10 +3582,16 @@ void SkinPanelController::HandleApply(uint64_t request_id,
       SendResult(request_id, L"apply", false, L"skin_readonly_shared");
       return;
     }
-    if (const wchar_t* err =
-            ApplyWireFieldsToDraft(fields, &(*active_draft_), true)) {
-      SendResult(request_id, L"apply", false, err);
-      return;
+    {
+      std::wstring err_field;
+      if (const wchar_t* err = ApplyWireFieldsToDraft(fields, &(*active_draft_),
+                                                      true, &err_field)) {
+        SkinFields extra;
+        if (!err_field.empty())
+          extra[L"field"] = err_field;
+        SendResult(request_id, L"apply", false, err, nullptr, extra);
+        return;
+      }
     }
     active_draft_->draft_revision = req_revision;
 
@@ -2830,6 +3846,7 @@ void SkinPanelController::HandleDiscard(uint64_t request_id,
   draft_asset_provider_->Bind(nullptr, true);
   active_draft_shared_readonly_ = false;
   active_draft_from_ssf_ = false;
+  active_draft_ssf_scheme_.clear();
   active_draft_source_skin_id_.clear();
   dark_overrides_ = DarkOverrideMask{};
   pending_preview_.reset();

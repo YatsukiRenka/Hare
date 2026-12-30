@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace weasel {
 
@@ -19,28 +20,100 @@ struct SkinYamlNode;
 struct SkinColorOverrides {
   uint32_t mask = 0;
   std::array<uint32_t, kSkinColorCount> colors{};
+
+  bool operator==(const SkinColorOverrides& rhs) const {
+    if (mask != rhs.mask)
+      return false;
+    for (size_t i = 0; i < kSkinColorCount; ++i) {
+      if ((mask & (1u << i)) && colors[i] != rhs.colors[i])
+        return false;
+    }
+    return true;
+  }
+  bool operator!=(const SkinColorOverrides& rhs) const {
+    return !(*this == rhs);
+  }
+};
+
+struct SkinBackgroundSpec {
+  std::wstring image;
+  SkinBgMode mode = SkinBgMode::Stretch;
+  SkinBgRepeat repeat_x = SkinBgRepeat::Stretch;
+  SkinBgRepeat repeat_y = SkinBgRepeat::Stretch;
+  SkinInsets slice;
+  SkinInsets padding;
+
+  bool has_image() const { return !image.empty(); }
+
+  bool operator==(const SkinBackgroundSpec& rhs) const {
+    return image == rhs.image && mode == rhs.mode && repeat_x == rhs.repeat_x &&
+           repeat_y == rhs.repeat_y && slice == rhs.slice &&
+           padding == rhs.padding;
+  }
+  bool operator!=(const SkinBackgroundSpec& rhs) const {
+    return !(*this == rhs);
+  }
+};
+
+struct SkinSpriteSpec {
+  std::wstring image;
+  SkinAnchor anchor = SkinAnchor::TopRight;
+  SkinAnchor pivot = SkinAnchor::BottomLeft;
+  int offset_x = 0;
+  int offset_y = 0;
+  int scale_thousandths = kSkinScaleThousandthsDefault;
+  SkinSpriteZOrder z_order = SkinSpriteZOrder::BehindText;
+
+  bool has_image() const { return !image.empty(); }
+
+  bool operator==(const SkinSpriteSpec& rhs) const {
+    return image == rhs.image && anchor == rhs.anchor && pivot == rhs.pivot &&
+           offset_x == rhs.offset_x && offset_y == rhs.offset_y &&
+           scale_thousandths == rhs.scale_thousandths && z_order == rhs.z_order;
+  }
+  bool operator!=(const SkinSpriteSpec& rhs) const { return !(*this == rhs); }
 };
 
 struct SkinVariantSpec {
   std::wstring background_image;
   SkinBgMode background_mode = SkinBgMode::Stretch;
+  SkinBgRepeat background_repeat_x = SkinBgRepeat::Stretch;
+  SkinBgRepeat background_repeat_y = SkinBgRepeat::Stretch;
   SkinInsets background_slice;
   SkinInsets background_padding;
 
-  std::wstring sprite_image;
-  SkinAnchor sprite_anchor = SkinAnchor::TopRight;
-  SkinAnchor sprite_pivot = SkinAnchor::BottomLeft;
-  int sprite_offset_x = 0;
-  int sprite_offset_y = 0;
-  int sprite_scale_thousandths = kSkinScaleThousandthsDefault;
-  SkinSpriteZOrder sprite_z_order = SkinSpriteZOrder::BehindText;
+  SkinBackgroundSpec preedit_background;
+  std::vector<SkinSpriteSpec> sprites;
 
   ColorFormat color_format = COLOR_ABGR;
   SkinColorOverrides colors;
+  SkinLayoutOverrides layout;
 
   bool has_background() const { return !background_image.empty(); }
-  bool has_sprite() const { return !sprite_image.empty(); }
-  bool has_any_image() const { return has_background() || has_sprite(); }
+  bool has_preedit_background() const { return preedit_background.has_image(); }
+  bool has_sprites() const { return !sprites.empty(); }
+  bool has_any_image() const {
+    if (has_background() || has_preedit_background())
+      return true;
+    for (const auto& sp : sprites) {
+      if (sp.has_image())
+        return true;
+    }
+    return false;
+  }
+
+  bool operator==(const SkinVariantSpec& rhs) const {
+    return background_image == rhs.background_image &&
+           background_mode == rhs.background_mode &&
+           background_repeat_x == rhs.background_repeat_x &&
+           background_repeat_y == rhs.background_repeat_y &&
+           background_slice == rhs.background_slice &&
+           background_padding == rhs.background_padding &&
+           preedit_background == rhs.preedit_background &&
+           sprites == rhs.sprites && colors == rhs.colors &&
+           layout == rhs.layout;
+  }
+  bool operator!=(const SkinVariantSpec& rhs) const { return !(*this == rhs); }
 };
 
 struct SkinManifest {

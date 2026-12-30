@@ -839,6 +839,10 @@ window.chrome.webview.addEventListener('message', (event) => {
     send('panel.ready', {});
   }
   function scheduleReady() {
+    if (document.hidden || document.visibilityState === 'hidden') {
+      setTimeout(emitReady, 0);
+      return;
+    }
     setTimeout(emitReady, 150);
     requestAnimationFrame(() => requestAnimationFrame(emitReady));
   }

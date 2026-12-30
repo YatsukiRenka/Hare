@@ -13,7 +13,7 @@
     busy: '另一项部署、保存、导入或云同步任务正在运行，请等待完成后重试。',
     conflict: 'default.custom.yaml 或方案目录已被外部修改。当前草稿已保留，请核对或重新载入后再保存。',
     draft_conflict: 'default.custom.yaml 当前正被其他工作区的未保存草稿占用。',
-    base_file_conflict: '检测到用户目录与共享目录存在受保护的基础文件冲突，已中止部署以防原文件被移走。',
+    base_file_conflict: '检测到用户目录存在旧版基础配置（default.yaml 或 weasel.yaml 的 config_version 低于共享目录），继续部署会被 Rime 移入 trash；请移除旧副本改用 *.custom.yaml 或提高其 config_version 后重试。',
     unsupported_yaml: '现有 default.custom.yaml 包含暂不支持自动改写的结构（如别名、合并键或重叠路径），原文件未改动。',
     validation_failed: '配置未通过校验（如方案列表为空或包含无效项），请修正后重试。',
     invalid_key: '快捷键格式不受支持。请使用如 Control+grave、Control+Shift+grave、F4 等合法 Rime 快捷键。',

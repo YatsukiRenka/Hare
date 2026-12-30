@@ -51,6 +51,12 @@
     <ClInclude Include="SkinImporter.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SsfArchive.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SsfSkinConfig.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SkinPanel.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -141,6 +147,9 @@
     <ClInclude Include="UserDictionarySnapshot.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="WorkspaceDeployment.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="stdafx.cpp">
@@ -150,6 +159,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Configurator.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="WorkspaceDeployment.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SwitcherSettingsDialog.cpp">
@@ -174,6 +186,12 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SkinImporter.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SsfArchive.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SsfSkinConfig.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SkinPanel.cpp">

@@ -14,7 +14,7 @@
     saved_pending_reload: '配置已保存并部署，但未检测到正在运行的紫毫输入法服务；待服务启动后生效。',
     busy: '另一项部署、保存、导入或云同步任务正在运行，请等待完成后重试。',
     conflict: '目标配置文件已被外部修改或被其他标签页占用。当前草稿已保留，请核对或重新载入。',
-    base_file_conflict: '检测到用户目录与共享目录存在受保护的基础文件冲突，已中止部署以防原文件被移走。',
+    base_file_conflict: '检测到用户目录存在旧版基础配置（default.yaml 或 weasel.yaml 的 config_version 低于共享目录），继续部署会被 Rime 移入 trash；请移除旧副本改用 *.custom.yaml 或提高其 config_version 后重试。',
     unsupported_yaml: '现有自定义 YAML 包含暂不支持自动改写的结构，原文件未改动；请改用「高级文本」编辑。',
     validation_failed: '配置或 YAML 语法未通过校验，请修正标红项后重试。',
     backup_failed: '写入前创建备份失败，已中止操作，原配置文件未被改动。',

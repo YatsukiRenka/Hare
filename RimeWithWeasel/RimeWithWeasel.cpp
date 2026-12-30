@@ -139,6 +139,7 @@ void RimeWithWeaselHandler::Initialize() {
       m_base_style = m_ui->style();
       for (auto& pair : m_session_status_map) {
         pair.second.__synced = false;
+        pair.second.__skin_synced_active = false;
       }
       // Warm up UI resources with finalized style to avoid first-show latency.
       m_ui->Refresh();
@@ -210,6 +211,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
     _RefreshTrayIcon(session_id, _UpdateUICallback);
     session_status.status = status;
     session_status.__synced = false;
+    session_status.__skin_synced_active = false;
     rime_api->free_status(&status);
   }
   m_ui->style() = session_status.style;
@@ -268,6 +270,7 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
       _UpdateInlinePreeditStatus(pair.first);
       pair.second.status = status;
       pair.second.__synced = false;
+      pair.second.__skin_synced_active = false;
       rime_api->free_status(&status);
     }
   }
@@ -455,8 +458,8 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
       }
     }
   }
-  // inline preedit
-  bool inline_preedit = session_status.style.inline_preedit;
+  // inline preedit (effective: ordinary style + active skin override)
+  bool inline_preedit = _ComputeEffectiveInlinePreedit(session_status.style);
   rime_api->set_option(session_id, "inline_preedit", Bool(inline_preedit));
   // show soft cursor on weasel panel but not inline
   rime_api->set_option(session_id, "soft_cursor", Bool(!inline_preedit));
@@ -649,7 +652,8 @@ void RimeWithWeaselHandler::_LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
   if (!ignore_app_name && m_last_app_name == app_name)
     return;
   m_last_app_name = app_name;
-  bool inline_preedit = session_status.style.inline_preedit;
+  const bool prev_effective_inline =
+      _ComputeEffectiveInlinePreedit(session_status.style);
   bool found = false;
   if (!app_name.empty()) {
     auto it = m_app_options.find(app_name);
@@ -657,8 +661,6 @@ void RimeWithWeaselHandler::_LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
       AppOptions& options(m_app_options[it->first]);
       for (const auto& pair : options) {
         if (pair.first == "inline_preedit") {
-          rime_api->set_option(session_id, pair.first.c_str(),
-                               Bool(pair.second));
           session_status.style.inline_preedit = Bool(pair.second);
           found = true;
           break;
@@ -684,7 +686,9 @@ void RimeWithWeaselHandler::_LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
       rime_api->free_status(&status);
     }
   }
-  if (session_status.style.inline_preedit != inline_preedit)
+  const bool next_effective_inline =
+      _ComputeEffectiveInlinePreedit(session_status.style);
+  if (ignore_app_name || next_effective_inline != prev_effective_inline)
     _UpdateInlinePreeditStatus(ipc_id);
 }
 
@@ -917,27 +921,24 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     rime_api->free_context(&ctx);
   }
 
-  // configuration information
-  actions.push_back("config");
-  body.append(L"config.inline_preedit=")
-      .append(std::to_wstring((int)session_status.style.inline_preedit))
-      .append(L"\n");
-
-  // style
-  bool syncing_style = false;
-  bool skin_overflowed = false;
-  if (!session_status.__synced) {
+  // configuration & style information (kept atomic with IPC skin transmission)
+  bool syncing_style = !session_status.__synced;
+  std::wstring serialized_style;
+  if (syncing_style) {
     std::wstringstream ss;
     boost::archive::text_woarchive oa(ss);
     oa << session_status.style;
-
-    actions.push_back("style");
-    body.append(L"style=").append(ss.str()).append(L"\n");
-    const SkinResponseAppendResult skin_res =
-        TryAppendSkinResponseAction(actions, body, session_status.style.skin);
-    skin_overflowed = (session_status.style.skin != nullptr &&
-                       skin_res != SkinResponseAppendResult::kAppendedSkin);
-    syncing_style = true;
+    serialized_style = ss.str();
+  }
+  const SkinSyncPlan sync_plan = AppendConfigAndStyleResponseActions(
+      actions, body, session_status.style, serialized_style, syncing_style,
+      session_status.__skin_synced_active);
+  if (!!rime_api->get_option(session_id, "inline_preedit") !=
+      sync_plan.effective_inline_preedit) {
+    rime_api->set_option(session_id, "inline_preedit",
+                         Bool(sync_plan.effective_inline_preedit));
+    rime_api->set_option(session_id, "soft_cursor",
+                         Bool(!sync_plan.effective_inline_preedit));
   }
 
   // summarize: send header first to avoid vector head-insert cost
@@ -961,8 +962,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
   if (!eat(body))
     return false;
 
-  if (syncing_style && !skin_overflowed) {
-    session_status.__synced = true;
+  if (syncing_style) {
+    session_status.__skin_synced_active = sync_plan.skin_transmitted;
+    const bool retryable_pipe_overflow =
+        sync_plan.skin_overflowed &&
+        weasel::CanEncodeSkinWireRecord(session_status.style.skin);
+    if (!retryable_pipe_overflow) {
+      session_status.__synced = true;
+    }
   }
 
   return true;
@@ -1472,14 +1479,12 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
     stat.full_shape = !!status.is_full_shape;
     if (schema_id != m_last_schema_id) {
       session_status.__synced = false;
+      session_status.__skin_synced_active = false;
       m_last_schema_id = schema_id;
       if (schema_id != ".default") {  // don't load for schema select menu
-        bool inline_preedit = session_status.style.inline_preedit;
         _LoadSchemaSpecificSettings(ipc_id, schema_id);
         _LoadAppInlinePreeditSet(ipc_id, true);
-        if (session_status.style.inline_preedit != inline_preedit)
-          // in case of inline_preedit set in schema
-          _UpdateInlinePreeditStatus(ipc_id);
+        _UpdateInlinePreeditStatus(ipc_id);
         // refresh icon after schema changed
         _RefreshTrayIcon(session_id, _UpdateUICallback);
         m_ui->style() = session_status.style;
@@ -1520,13 +1525,22 @@ void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
   }
 }
 
+bool RimeWithWeaselHandler::_ComputeEffectiveInlinePreedit(
+    const weasel::UIStyle& style) const {
+  const weasel::SkinStyle* effective_skin =
+      (style.skin && weasel::CanEncodeSkinWireRecord(style.skin))
+          ? style.skin.get()
+          : nullptr;
+  return weasel::ComputeEffectiveSkinInlinePreedit(style, effective_skin);
+}
+
 void RimeWithWeaselHandler::_UpdateInlinePreeditStatus(WeaselSessionId ipc_id) {
   if (!m_ui)
     return;
   SessionStatus& session_status = get_session_status(ipc_id);
   RimeSessionId session_id = session_status.session_id;
-  // set inline_preedit option
-  bool inline_preedit = session_status.style.inline_preedit;
+  // set inline_preedit option using effective skin-aware decision
+  bool inline_preedit = _ComputeEffectiveInlinePreedit(session_status.style);
   rime_api->set_option(session_id, "inline_preedit", Bool(inline_preedit));
   // show soft cursor on weasel panel but not inline
   rime_api->set_option(session_id, "soft_cursor", Bool(!inline_preedit));

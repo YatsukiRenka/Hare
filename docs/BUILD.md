@@ -7,17 +7,39 @@ pwsh tools\install-deps.ps1     # 预编译 librime + Boost 源码 + output\data
 cmd  /c tools\build-boost.bat   # 编译 Boost 静态库，约 10 分钟
 ```
 
-## 日常构建
+## 版本与日常构建
+
+版本号以仓库根目录的 [VERSION](../VERSION) 为唯一权威来源（`0.1.0`），由 `tools\hare-version.bat` 校验并派生 `VERSION_MAJOR`、`VERSION_MINOR`、`VERSION_PATCH`、`WEASEL_VERSION`、`WEASEL_BUILD`、`FILE_VERSION` 与 `PRODUCT_VERSION`（默认基于精确可达标签 `refs/tags/<version>` 计算提交偏移，无匹配标签时 `WEASEL_BUILD=0`；测试脚本使用 `numeric` 模式）。
 
 ```powershell
-cmd /c tools\build-hare.bat              # x64 + Win32，Release
-cmd /c tools\build-hare.bat rebuild      # 全量重建
-cmd /c tools\build-hare.bat installer    # 另外打 NSIS 安装包
+cmd /c tools\build-hare.bat                 # x64 + Win32 产品目标，Release
+cmd /c tools\build-hare.bat tests           # x64 + Win32 完整解决方案（含全部 7 个 Release 测试工程）
+cmd /c tools\build-hare.bat rebuild         # 全量重建产品目标
+cmd /c tools\build-hare.bat installer       # 构建产品并打 NSIS 安装包
+cmd /c tools\build-hare.bat installer-only  # 校验已有产物与 Lua 资源并直接打 NSIS 安装包（零 C++ 编译）
 ```
 
-产物落在 `output\`：`HareServer.exe`、`HareDeployer.exe`、`HareSetup.exe`、`hare.dll`（Win32 TSF）、`harex64.dll`（x64 TSF），以及安装/卸载语言配置脚本 `WeaselLanguageProfile.ps1`。
+可通过环境变量控制单架构与并行度：`HARE_ARCH=x64`（或 `Win32`，留空为双架构）、`HARE_MSBUILD_PROCS`（默认 `2`）、`HARE_CL_MP_COUNT`（默认 `4`）。
+
+产物落在 `output\`：`HareServer.exe`、`HareDeployer.exe`、`HareSetup.exe`、`hare.dll`（Win32 TSF）、`harex64.dll`（x64 TSF），以及安装/卸载语言配置脚本 `WeaselLanguageProfile.ps1`；安装包落在 `output\archives\hare-<PRODUCT_VERSION>-installer.exe`。
 
 **不要直接调用 `build.bat`**，它需要包装脚本准备的环境，见下。
+
+## 统一验证入口
+
+```powershell
+# 日常开发：单次初始化 VS 环境，默认 x64 快速验证
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Changed
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite skins
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite stage9 -Case workspace_deployment_exit_codes
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -InstallerOnly
+
+# 发版前门禁：每架构单次 weasel.sln 全图构建 + 全 7 套双架构测试 + 版本脚本测试 + 安装包
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full -Stress
+```
+
+`tools\verify-hare.ps1` 启动时检测电源状态（电池供电时发出减速告警），并单次导入 Visual Studio 环境以消除重复初始化。单项套件也保留独立批处理入口（均支持 `HARE_ARCH=x64` / `Win32`）：
 
 ## 云同步核心测试
 
@@ -26,15 +48,16 @@ cmd /c tools\test-cloud-sync.bat
 cmd /c tools\test-cloud-sync.bat full   # 另加完整 x64、Win32 Release solution build
 ```
 
-默认入口分别构建并运行 x64、Win32 的 `TestCloudSyncCore`，再定向编译两种架构的 Release `HareDeployer`；`full` 另外构建完整的双架构 Release solution。测试覆盖快照加密封装与名称认证、远端快照路径/重复冲突、S3 前缀规范化与返回键边界、本地条件创建，以及批量文件提交失败时的回滚和临时/备份文件清理。脚本直接调用 MSBuild，不调用会清理日志的上游 `build.bat`。
+默认入口构建并运行 x64、Win32 的 Release `TestCloudSyncCore`，再定向编译两种架构的 Release `HareDeployer`；`full` 模式跳过重复的独立 `WeaselDeployer` 编译，直接执行完整的双架构 Release solution 构建。测试覆盖快照加密封装与名称认证、远端快照路径/重复冲突、S3 前缀规范化与返回键边界、本地条件创建，以及批量文件提交失败时的回滚和临时/备份文件清理。
 
 ## 皮肤核心与渲染测试
 
 ```powershell
 cmd /c tools\test-skins.bat
+cmd /c tools\test-skins.bat --stress    # 运行完整 10,000 × 3 帧持续稳定性压测
 ```
 
-依次构建并运行 x64、Win32 的 Release `TestSkinCore` 与 `TestSkinRender`，所有步骤严格校验精确退出码 `0`。测试覆盖 `skin.yaml` v1 解析与安全路径隔离、`UIStyle` 与 IPC `skin` 协议兼容、`.ssf` 受限解包与保注释 `weasel.custom.yaml` 补丁及回滚、WebView2 皮肤面板控制器协议，以及基于 WARP Direct2D 的九宫格与立绘渲染、实窗与离屏预览逐像素一致性及 10,000 帧普通样式与皮肤样式对比稳定性验证。脚本直接调用 MSBuild，不调用上游 `build.bat`。
+依次构建并运行 x64、Win32 的 Release `TestSkinCore` 与 `TestSkinRender`（所有步骤校验精确退出码 `0`）。测试覆盖 `skin.yaml` v1 扩展字段与安全路径隔离、`UIStyle` 与 IPC v1/v2 `skin` 线协议及超限降级一致性、搜狗 `.ssf`（ZIP / Skin v1 / 加密 Skin v3）与 `skin.ini` 语义导入、保注释 `weasel.custom.yaml` 补丁及回滚、WebView2 皮肤面板桥接与变帧时长 APNG 定位、基于 WARP Direct2D 的九宫格拉伸/平铺与立绘排版、纯 C++/WIC APNG 帧合成与跨皮肤 32 MiB 峰值预算、真实 `WeaselPanel` 窗口抓图与离屏预览逐像素一致性，以及持续帧渲染稳定性验证（默认快速模式 200 帧，`--stress` 或 `HARE_TEST_STRESS=1` 为 10,000 帧）。
 
 ## 设置启动与本地数据导入测试
 
@@ -65,14 +88,23 @@ cmd /c tools\test-stage9.bat
 - 基于 `RimeLeversApi` 的方案发现、启用排序、热键/每页候选数、Stage 8 展开键冲突检测（含未编译基础方案叠加与锁内漂移复验）、一键受检重新部署、词典管理 `/dict` 交接与白名单外部工具目录证据分级
 - DirectWrite 系统字体枚举与复合字体表达式保留、WARP Direct2D 离屏实时预览与部署后样式逐像素一致性（`mismatched_pixels == 0`）
 - 24 项内置通用描述符、`hare-settings.yaml` v1 发现与安全边界校验、跨页统一搜索、3,072 字节分片高级 YAML 编辑器及部署后序列精确顺序回读、单目标恢复解锁与跨方案草稿保护
+- 基于 `librime 1.19.0` 规则的 `config_version` 受保护基础文件冲突判定、`Configurator::UpdateWorkspace` 部署退出码与输入指纹校验，以及多语言任务栏菜单资源一致性
 
-脚本直接调用 MSBuild，不调用上游 `build.bat`。
+脚本支持 `--case <name>` 定向运行单个子用例，并支持 `HARE_SKIP_DEPLOYER=1` 跳过重复编译 `HareDeployer`。
+
+## 版本与安装脚本测试
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File test\TestHareVersion.ps1
+```
+
+验证 `tools\hare-version.bat`（标签计数、边界校验、`numeric` 模式）、`update\bump-version.{ps1,sh}`、`render.js` 内容不变跳过写入、`tools\verify-hare.ps1 -Changed` 套件路由以及 `output\install.nsi` 静态安全检查。
 
 ## 工具链
 
 | 组件 | 版本 / 位置 | 说明 |
 |---|---|---|
-| Visual Studio | 2026 Enterprise 18.9 | 包装脚本用 `vswhere` 自动定位 |
+| Visual Studio | 2026 Enterprise 18.10.1 | 包装脚本用 `vswhere` 自动定位 |
 | 平台工具集 | **v145**（MSVC 14.51） | 见下方「工具集命名」 |
 | Windows SDK | 10.0.26100.0 | |
 | Boost | 1.91.0，静态，`vc145` 标签 | 只编 serialization 与 thread |
@@ -115,7 +147,7 @@ VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + *
 
 ### MSBuild 文件跟踪
 
-Visual Studio 2026 18.9 的 `Tracker.exe` 在这台机器上会在启动编译器后退出，留下唯一线程处于 `Suspended` 的 `CL.exe`，MSBuild 随后永久等待。`tools\build-hare.bat`、`tools\test-cloud-sync.bat`、`tools\test-skins.bat`、`tools\test-settings-import.bat`、`tools\test-symbols.bat` 与 `tools\test-stage9.bat` 均显式设置 `TrackFileAccess=false` 绕过该跟踪器；这只关闭增量构建的文件访问日志，不改变编译、链接或测试内容。
+Visual Studio 2026 18.9 的 `Tracker.exe` 在启用文件跟踪时曾出现退出后留下 `Suspended` 状态 `CL.exe` 的现象，因此当前包装脚本仍显式设置 `TrackFileAccess=false` 并配合 `/m:2 /p:CL_MP=true /p:CL_MPCount=4` 保证稳定并行构建；`render.js` 仅在目标内容实际变化时写入 `weasel.props` 以保持时间戳稳定。本机升级至 VS 2026 18.10.1 后隔离探针已验证 `TrackFileAccess=true` 配合 `CL_MP=true` 稳定无挂起，可在完成全局版本宏隔离后启用真增量构建。
 
 ### 批处理文件必须是纯 ASCII
 
@@ -159,4 +191,4 @@ upstream    https://github.com/rime/weasel.git
 
 用 **merge 而非 rebase**，保留改动历史，冲突时只需处理紫毫碰过的那几处。
 
-改动集中度是可维护性的关键：新功能尽量写进新文件，在上游文件里只留一个调用点。相关的历史数据见 `docs/ROADMAP.md`。
+改动集中度是可维护性的关键：新功能尽量写进新文件，在上游文件里只留一个调用点。

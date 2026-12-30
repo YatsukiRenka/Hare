@@ -110,6 +110,10 @@ const char* BgModeName(SkinBgMode m) {
   return m == SkinBgMode::NineSlice ? "nine_slice" : "stretch";
 }
 
+const char* BgRepeatName(SkinBgRepeat r) {
+  return r == SkinBgRepeat::Tile ? "tile" : "stretch";
+}
+
 const char* AnchorName(SkinAnchor a) {
   switch (a) {
     case SkinAnchor::TopLeft:
@@ -297,38 +301,58 @@ bool ValidateVariantDraft(const SkinDraft& draft,
       *err = "Variant must specify at least one image";
     return false;
   }
+  if (spec.sprites.size() > kSkinMaxSprites) {
+    if (err)
+      *err = "Sprite count exceeds maximum of 4";
+    return false;
+  }
+  if (!IsValidSkinLayoutOverrides(spec.layout)) {
+    if (err)
+      *err = "Layout overrides failed validation";
+    return false;
+  }
+
   uint64_t total_pixels = 0;
-  if (spec.has_background()) {
-    if (!IsValidSkinAssetFilename(spec.background_image)) {
+  auto validate_bg = [&](const std::wstring& image, SkinBgMode mode,
+                         SkinBgRepeat rx, SkinBgRepeat ry,
+                         const SkinInsets& slice, const SkinInsets& padding,
+                         const char* label) -> bool {
+    if (image.empty())
+      return true;
+    if (!IsValidSkinAssetFilename(image)) {
       if (err)
-        *err = "Invalid background filename";
+        *err = std::string("Invalid ") + label + " filename";
       return false;
     }
-    if (!IsValidSkinInsets(spec.background_padding, kSkinPaddingMin,
-                           kSkinPaddingMax) ||
-        !IsValidSkinInsets(spec.background_slice, 0,
+    if ((mode != SkinBgMode::Stretch && mode != SkinBgMode::NineSlice) ||
+        (rx != SkinBgRepeat::Stretch && rx != SkinBgRepeat::Tile) ||
+        (ry != SkinBgRepeat::Stretch && ry != SkinBgRepeat::Tile)) {
+      if (err)
+        *err = std::string("Invalid ") + label + " mode or repeat";
+      return false;
+    }
+    if (!IsValidSkinInsets(padding, kSkinPaddingMin, kSkinPaddingMax) ||
+        !IsValidSkinInsets(slice, 0,
                            static_cast<int>(kSkinImageMaxDimension))) {
       if (err)
-        *err = "Background slice or padding out of bounds";
+        *err = std::string(label) + " slice or padding out of bounds";
       return false;
     }
-    const SkinDraftAsset* asset =
-        FindAssetByFilename(draft, spec.background_image);
+    const SkinDraftAsset* asset = FindAssetByFilename(draft, image);
     if (!asset || asset->width == 0 || asset->height == 0 ||
         asset->width > kSkinImageMaxDimension ||
         asset->height > kSkinImageMaxDimension ||
         static_cast<uint64_t>(asset->width) * asset->height >
             kSkinImageMaxPixels) {
       if (err)
-        *err = "Background asset missing or exceeds dimension limits";
+        *err = std::string(label) +
+               " asset missing or exceeds dimension limits";
       return false;
     }
-    if (spec.background_mode == SkinBgMode::NineSlice) {
-      if (static_cast<int64_t>(spec.background_slice.left) +
-                  spec.background_slice.right >=
+    if (mode == SkinBgMode::NineSlice) {
+      if (static_cast<int64_t>(slice.left) + slice.right >=
               static_cast<int64_t>(asset->width) ||
-          static_cast<int64_t>(spec.background_slice.top) +
-                  spec.background_slice.bottom >=
+          static_cast<int64_t>(slice.top) + slice.bottom >=
               static_cast<int64_t>(asset->height)) {
         if (err)
           *err = "Nine-slice borders leave non-positive center";
@@ -336,25 +360,38 @@ bool ValidateVariantDraft(const SkinDraft& draft,
       }
     }
     total_pixels += static_cast<uint64_t>(asset->width) * asset->height;
+    return true;
+  };
+
+  if (!validate_bg(spec.background_image, spec.background_mode,
+                   spec.background_repeat_x, spec.background_repeat_y,
+                   spec.background_slice, spec.background_padding,
+                   "background")) {
+    return false;
+  }
+  if (!validate_bg(spec.preedit_background.image, spec.preedit_background.mode,
+                   spec.preedit_background.repeat_x,
+                   spec.preedit_background.repeat_y,
+                   spec.preedit_background.slice,
+                   spec.preedit_background.padding, "preedit_background")) {
+    return false;
   }
 
-  if (spec.has_sprite()) {
-    if (!IsValidSkinAssetFilename(spec.sprite_image)) {
+  for (const auto& sp : spec.sprites) {
+    if (!sp.has_image() || !IsValidSkinAssetFilename(sp.image)) {
       if (err)
         *err = "Invalid sprite filename";
       return false;
     }
-    if (spec.sprite_offset_x < kSkinOffsetMin ||
-        spec.sprite_offset_x > kSkinOffsetMax ||
-        spec.sprite_offset_y < kSkinOffsetMin ||
-        spec.sprite_offset_y > kSkinOffsetMax ||
-        spec.sprite_scale_thousandths < kSkinScaleThousandthsMin ||
-        spec.sprite_scale_thousandths > kSkinScaleThousandthsMax) {
+    if (sp.offset_x < kSkinOffsetMin || sp.offset_x > kSkinOffsetMax ||
+        sp.offset_y < kSkinOffsetMin || sp.offset_y > kSkinOffsetMax ||
+        sp.scale_thousandths < kSkinScaleThousandthsMin ||
+        sp.scale_thousandths > kSkinScaleThousandthsMax) {
       if (err)
         *err = "Sprite offset or scale out of bounds";
       return false;
     }
-    const SkinDraftAsset* asset = FindAssetByFilename(draft, spec.sprite_image);
+    const SkinDraftAsset* asset = FindAssetByFilename(draft, sp.image);
     if (!asset || asset->width == 0 || asset->height == 0 ||
         asset->width > kSkinImageMaxDimension ||
         asset->height > kSkinImageMaxDimension ||
@@ -675,40 +712,153 @@ bool SerializeSkinDraftYaml(const SkinDraft& draft,
   if (!author_utf8.empty())
     oss << "author: " << QuoteYamlDouble(author_utf8) << "\n";
 
-  auto write_bg = [&](const SkinVariantSpec& s, const char* indent) -> bool {
-    if (!s.has_background())
+  auto write_bg_fields = [&](const char* key, const std::wstring& image,
+                             SkinBgMode mode, SkinBgRepeat rx, SkinBgRepeat ry,
+                             const SkinInsets& slice, const SkinInsets& padding,
+                             const char* indent) -> bool {
+    if (image.empty())
       return true;
     std::string img_u8;
-    if (!WideToUtf8Strict(s.background_image, &img_u8))
+    if (!WideToUtf8Strict(image, &img_u8))
       return false;
-    oss << indent << "background:\n";
+    oss << indent << key << ":\n";
     oss << indent << "  image: " << QuoteYamlDouble(img_u8) << "\n";
-    oss << indent << "  mode: " << BgModeName(s.background_mode) << "\n";
-    oss << indent << "  slice: [" << s.background_slice.left << ", "
-        << s.background_slice.top << ", " << s.background_slice.right << ", "
-        << s.background_slice.bottom << "]\n";
-    oss << indent << "  padding: [" << s.background_padding.left << ", "
-        << s.background_padding.top << ", " << s.background_padding.right
-        << ", " << s.background_padding.bottom << "]\n";
+    oss << indent << "  mode: " << BgModeName(mode) << "\n";
+    if (rx != SkinBgRepeat::Stretch)
+      oss << indent << "  repeat_x: " << BgRepeatName(rx) << "\n";
+    if (ry != SkinBgRepeat::Stretch)
+      oss << indent << "  repeat_y: " << BgRepeatName(ry) << "\n";
+    oss << indent << "  slice: [" << slice.left << ", " << slice.top << ", "
+        << slice.right << ", " << slice.bottom << "]\n";
+    oss << indent << "  padding: [" << padding.left << ", " << padding.top
+        << ", " << padding.right << ", " << padding.bottom << "]\n";
     return true;
   };
 
-  auto write_sp = [&](const SkinVariantSpec& s, const char* indent) -> bool {
-    if (!s.has_sprite())
+  auto write_bg = [&](const SkinVariantSpec& s, const char* indent) -> bool {
+    return write_bg_fields("background", s.background_image, s.background_mode,
+                           s.background_repeat_x, s.background_repeat_y,
+                           s.background_slice, s.background_padding, indent);
+  };
+
+  auto write_preedit_bg = [&](const SkinVariantSpec& s,
+                              const char* indent) -> bool {
+    return write_bg_fields("preedit_background", s.preedit_background.image,
+                           s.preedit_background.mode,
+                           s.preedit_background.repeat_x,
+                           s.preedit_background.repeat_y,
+                           s.preedit_background.slice,
+                           s.preedit_background.padding, indent);
+  };
+
+  auto write_sprites = [&](const SkinVariantSpec& s,
+                           const char* indent) -> bool {
+    if (s.sprites.empty())
       return true;
-    std::string img_u8;
-    if (!WideToUtf8Strict(s.sprite_image, &img_u8))
-      return false;
-    oss << indent << "sprite:\n";
-    oss << indent << "  image: " << QuoteYamlDouble(img_u8) << "\n";
-    oss << indent << "  anchor: " << AnchorName(s.sprite_anchor) << "\n";
-    oss << indent << "  pivot: " << AnchorName(s.sprite_pivot) << "\n";
-    oss << indent << "  offset: [" << s.sprite_offset_x << ", "
-        << s.sprite_offset_y << "]\n";
-    oss << indent
-        << "  scale: " << FormatScaleThousandths(s.sprite_scale_thousandths)
-        << "\n";
-    oss << indent << "  z_order: " << ZOrderName(s.sprite_z_order) << "\n";
+    if (s.sprites.size() == 1) {
+      const auto& sp = s.sprites[0];
+      std::string img_u8;
+      if (!WideToUtf8Strict(sp.image, &img_u8))
+        return false;
+      oss << indent << "sprite:\n";
+      oss << indent << "  image: " << QuoteYamlDouble(img_u8) << "\n";
+      oss << indent << "  anchor: " << AnchorName(sp.anchor) << "\n";
+      oss << indent << "  pivot: " << AnchorName(sp.pivot) << "\n";
+      oss << indent << "  offset: [" << sp.offset_x << ", " << sp.offset_y
+          << "]\n";
+      oss << indent
+          << "  scale: " << FormatScaleThousandths(sp.scale_thousandths)
+          << "\n";
+      oss << indent << "  z_order: " << ZOrderName(sp.z_order) << "\n";
+      return true;
+    }
+    oss << indent << "sprites:\n";
+    for (const auto& sp : s.sprites) {
+      std::string img_u8;
+      if (!WideToUtf8Strict(sp.image, &img_u8))
+        return false;
+      oss << indent << "  - image: " << QuoteYamlDouble(img_u8) << "\n";
+      oss << indent << "    anchor: " << AnchorName(sp.anchor) << "\n";
+      oss << indent << "    pivot: " << AnchorName(sp.pivot) << "\n";
+      oss << indent << "    offset: [" << sp.offset_x << ", " << sp.offset_y
+          << "]\n";
+      oss << indent
+          << "    scale: " << FormatScaleThousandths(sp.scale_thousandths)
+          << "\n";
+      oss << indent << "    z_order: " << ZOrderName(sp.z_order) << "\n";
+    }
+    return true;
+  };
+
+  auto write_layout = [&](const SkinVariantSpec& s,
+                          const char* indent) -> bool {
+    const auto& l = s.layout;
+    if (!l.has_any())
+      return true;
+    oss << indent << "layout:\n";
+    if (l.has(kSkinLayoutInlinePreedit))
+      oss << indent << "  inline_preedit: "
+          << (l.inline_preedit ? "true" : "false") << "\n";
+    if (l.has(kSkinLayoutHorizontal))
+      oss << indent << "  horizontal: " << (l.horizontal ? "true" : "false")
+          << "\n";
+    if (l.has(kSkinLayoutSpacing))
+      oss << indent << "  spacing: " << l.spacing << "\n";
+    if (l.has(kSkinLayoutCandidateSpacing))
+      oss << indent << "  candidate_spacing: " << l.candidate_spacing << "\n";
+    if (l.has(kSkinLayoutHiliteSpacing))
+      oss << indent << "  hilite_spacing: " << l.hilite_spacing << "\n";
+    if (l.has(kSkinLayoutMarginX))
+      oss << indent << "  margin_x: " << l.margin_x << "\n";
+    if (l.has(kSkinLayoutMarginY))
+      oss << indent << "  margin_y: " << l.margin_y << "\n";
+    if (l.has(kSkinLayoutHilitePaddingX))
+      oss << indent << "  hilite_padding_x: " << l.hilite_padding_x << "\n";
+    if (l.has(kSkinLayoutHilitePaddingY))
+      oss << indent << "  hilite_padding_y: " << l.hilite_padding_y << "\n";
+    if (l.has(kSkinLayoutMinWidth))
+      oss << indent << "  min_width: " << l.min_width << "\n";
+    if (l.has(kSkinLayoutMinHeight))
+      oss << indent << "  min_height: " << l.min_height << "\n";
+    if (l.has(kSkinLayoutBorder))
+      oss << indent << "  border: " << l.border << "\n";
+    if (l.has(kSkinLayoutRoundCorner))
+      oss << indent << "  round_corner: " << l.round_corner << "\n";
+    if (l.has(kSkinLayoutRoundCornerEx))
+      oss << indent << "  round_corner_ex: " << l.round_corner_ex << "\n";
+    if (l.has(kSkinLayoutShadowRadius))
+      oss << indent << "  shadow_radius: " << l.shadow_radius << "\n";
+    if (l.has(kSkinLayoutFontFace)) {
+      std::string u8;
+      if (!WideToUtf8Strict(l.font_face, &u8))
+        return false;
+      oss << indent << "  font_face: " << QuoteYamlDouble(u8) << "\n";
+    }
+    if (l.has(kSkinLayoutFontPoint))
+      oss << indent << "  font_point: " << l.font_point << "\n";
+    if (l.has(kSkinLayoutLabelFormat)) {
+      std::string u8;
+      if (!WideToUtf8Strict(l.label_format, &u8))
+        return false;
+      oss << indent << "  label_format: " << QuoteYamlDouble(u8) << "\n";
+    }
+    if (l.has(kSkinLayoutSeparatorColor))
+      oss << indent << "  separator_color: "
+          << QuoteYamlDouble(FormatHexColor8(l.separator_color)) << "\n";
+    if (l.has(kSkinLayoutSeparatorLeft))
+      oss << indent << "  separator_left: " << l.separator_left << "\n";
+    if (l.has(kSkinLayoutSeparatorRight))
+      oss << indent << "  separator_right: " << l.separator_right << "\n";
+    if (l.rows.present) {
+      const auto& pm = l.rows.preedit_margins;
+      const auto& cm = l.rows.candidate_margins;
+      oss << indent << "  rows:\n";
+      oss << indent << "    preedit_margins: [" << pm.top << ", " << pm.bottom
+          << ", " << pm.left << ", " << pm.right << "]\n";
+      oss << indent << "    candidate_margins: [" << cm.top << ", " << cm.bottom
+          << ", " << cm.left << ", " << cm.right << "]\n";
+      oss << indent << "    font_size_px: " << l.rows.font_size_px << "\n";
+    }
     return true;
   };
 
@@ -726,16 +876,21 @@ bool SerializeSkinDraftYaml(const SkinDraft& draft,
     }
   };
 
-  if (!write_bg(draft.light, "") || !write_sp(draft.light, "")) {
+  if (!write_bg(draft.light, "") || !write_preedit_bg(draft.light, "") ||
+      !write_sprites(draft.light, "")) {
     if (error_detail)
       *error_detail = "Failed to encode light variant filenames";
     return false;
   }
   write_colors(draft.light, "");
+  if (!write_layout(draft.light, "")) {
+    if (error_detail)
+      *error_detail = "Failed to encode light variant layout";
+    return false;
+  }
 
   const bool emit_dark =
-      draft.has_dark_override ||
-      !SkinColorsEqual(draft.dark.colors, draft.light.colors);
+      draft.has_dark_override || (draft.dark != draft.light);
   if (emit_dark) {
     oss << "dark:\n";
     if (eff_dark.has_background()) {
@@ -744,13 +899,25 @@ bool SerializeSkinDraftYaml(const SkinDraft& draft,
     } else if (draft.light.has_background()) {
       oss << "  background:\n    image: \"\"\n";
     }
-    if (eff_dark.has_sprite()) {
-      if (!write_sp(eff_dark, "  "))
+    if (eff_dark.has_preedit_background()) {
+      if (!write_preedit_bg(eff_dark, "  "))
         return false;
-    } else if (draft.light.has_sprite()) {
-      oss << "  sprite:\n    image: \"\"\n";
+    } else if (draft.light.has_preedit_background()) {
+      oss << "  preedit_background:\n    image: \"\"\n";
+    }
+    if (eff_dark.has_sprites()) {
+      if (!write_sprites(eff_dark, "  "))
+        return false;
+    } else if (draft.light.has_sprites()) {
+      oss << "  sprites: []\n";
     }
     write_colors(eff_dark, "  ");
+    if (eff_dark.layout.has_any()) {
+      if (!write_layout(eff_dark, "  "))
+        return false;
+    } else if (draft.light.layout.has_any()) {
+      oss << "  layout: null\n";
+    }
   }
 
   const std::string yaml = oss.str();
@@ -785,8 +952,12 @@ SkinPublishResult PublishSkin(const fs::path& user_dir,
   auto add_variant_assets = [&](const SkinVariantSpec& s) {
     if (s.has_background())
       needed_assets.insert(s.background_image);
-    if (s.has_sprite())
-      needed_assets.insert(s.sprite_image);
+    if (s.has_preedit_background())
+      needed_assets.insert(s.preedit_background.image);
+    for (const auto& sp : s.sprites) {
+      if (sp.has_image())
+        needed_assets.insert(sp.image);
+    }
   };
   add_variant_assets(draft.light);
   if (draft.has_dark_override)

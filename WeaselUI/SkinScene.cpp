@@ -6,6 +6,7 @@
 #include "FullScreenLayout.h"
 #include "HorizontalLayout.h"
 #include "SkinCompositor.h"
+#include "SkinRowLayout.h"
 #include "VHorizontalLayout.h"
 #include "VerticalLayout.h"
 
@@ -140,6 +141,45 @@ void DrawTextOutScene(D2D& d2d,
   d2d.DrawTextLayout(pTextLayout, offsetx, offsety, color);
 }
 
+void DrawPageIndicatorsScene(const WeaselSceneParams& p,
+                             int candidate_count,
+                             const WeaselReversedOffsets& rev) {
+  D2D& d2d = *p.d2d;
+  const UIStyle& style = *p.style;
+  Layout& layout = *p.layout;
+  PtTextFormat& pTextFormat = d2d.pPreeditFormat;
+
+  if (!candidate_count || layout.IsInlinePreedit() ||
+      !ColorNotTransparent(static_cast<uint32_t>(style.prevpage_color)) ||
+      !ColorNotTransparent(static_cast<uint32_t>(style.nextpage_color))) {
+    return;
+  }
+  CRect prc = layout.GetPrepageRect();
+  CRect nrc = layout.GetNextpageRect();
+  if (prc.IsRectNull() && nrc.IsRectNull())
+    return;
+
+  if (!prc.IsRectNull()) {
+    const std::wstring pre = L"<";
+    if (p.is_reversed)
+      prc.OffsetRect(0, rev.preedit_y);
+    const uint32_t color = p.ctx->cinfo.currentPage
+                               ? static_cast<uint32_t>(style.prevpage_color)
+                               : static_cast<uint32_t>(style.text_color);
+    DrawTextOutScene(d2d, style, prc, pre, pre.length(), color, pTextFormat);
+  }
+
+  if (!nrc.IsRectNull()) {
+    const std::wstring next = L">";
+    if (p.is_reversed)
+      nrc.OffsetRect(0, rev.preedit_y);
+    const uint32_t color = p.ctx->cinfo.is_last_page
+                               ? static_cast<uint32_t>(style.text_color)
+                               : static_cast<uint32_t>(style.nextpage_color);
+    DrawTextOutScene(d2d, style, nrc, next, next.length(), color, pTextFormat);
+  }
+}
+
 void DrawPreeditScene(const WeaselSceneParams& p,
                       const Text& text,
                       bool is_preedit,
@@ -210,26 +250,8 @@ void DrawPreeditScene(const WeaselSceneParams& p,
                      static_cast<uint32_t>(style.text_color), pTextFormat);
   }
 
-  if (candidate_count && !style.inline_preedit &&
-      ColorNotTransparent(static_cast<uint32_t>(style.prevpage_color)) &&
-      ColorNotTransparent(static_cast<uint32_t>(style.nextpage_color))) {
-    const std::wstring pre = L"<";
-    const std::wstring next = L">";
-    CRect prc = layout.GetPrepageRect();
-    if (p.is_reversed)
-      prc.OffsetRect(0, rev.preedit_y);
-    uint32_t color = p.ctx->cinfo.currentPage
-                         ? static_cast<uint32_t>(style.prevpage_color)
-                         : static_cast<uint32_t>(style.text_color);
-    DrawTextOutScene(d2d, style, prc, pre, pre.length(), color, pTextFormat);
-
-    CRect nrc = layout.GetNextpageRect();
-    if (p.is_reversed)
-      nrc.OffsetRect(0, rev.preedit_y);
-    color = p.ctx->cinfo.is_last_page
-                ? static_cast<uint32_t>(style.text_color)
-                : static_cast<uint32_t>(style.nextpage_color);
-    DrawTextOutScene(d2d, style, nrc, next, next.length(), color, pTextFormat);
+  if (!layout.UsesSkinRowLayout()) {
+    DrawPageIndicatorsScene(p, candidate_count, rev);
   }
 }
 
@@ -408,8 +430,15 @@ the<Layout> CreateWeaselLayout(const UIStyle& style,
                                const CRect& input_pos,
                                an<D2D>& pD2D,
                                const SkinInsets& skin_padding_px,
-                               const CRect* explicit_work_area) {
+                               const CRect* explicit_work_area,
+                               const SkinFrame* skin_frame) {
   the<Layout> layout;
+  if (!IS_FULLSCREENLAYOUT(style) && skin_frame &&
+      skin_frame->style.layout.rows.present && !ctx.empty()) {
+    layout =
+        std::make_unique<SkinRowsLayout>(style, ctx, status, pD2D, *skin_frame);
+    return layout;
+  }
   if (style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT ||
       style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN) {
     layout = std::make_unique<VHorizontalLayout>(style, ctx, status, pD2D);
@@ -454,21 +483,60 @@ bool ComputeWeaselHideCandidates(const UIStyle& style,
          (margin_negative && !show_tips && !show_schema_menu);
 }
 
-SkinFrameGeometryInput BuildSkinFrameGeometryInput(const SkinFrame& frame) {
+SkinFrameGeometryInput BuildSkinFrameGeometryInput(const SkinFrame& frame,
+                                                   const Layout* layout) {
   SkinFrameGeometryInput in;
   if (frame.background && frame.style.has_background) {
     in.has_background = true;
     in.padding_dip = frame.style.background.padding;
+    in.bg_src_width = frame.background->width;
+    in.bg_src_height = frame.background->height;
+    in.bg_mode = frame.style.background.mode;
   }
-  if (frame.sprite && frame.style.has_sprite) {
+  if (frame.style.layout.has(kSkinLayoutMinWidth))
+    in.min_width_dip = frame.style.layout.min_width;
+  if (frame.style.layout.has(kSkinLayoutMinHeight))
+    in.min_height_dip = frame.style.layout.min_height;
+
+  if (layout && layout->UsesSkinRowLayout()) {
+    in.padding_already_applied = true;
+    CRect pbr;
+    if (layout->GetSkinPreeditBodyRect(&pbr)) {
+      in.has_preedit_body = true;
+      in.preedit_body_override = {pbr.left, pbr.top, pbr.right, pbr.bottom};
+    }
+    CRect cbr;
+    if (layout->GetSkinCandidateBodyRect(&cbr)) {
+      in.candidate_body_override = {cbr.left, cbr.top, cbr.right, cbr.bottom};
+    }
+  }
+
+  const size_t sprite_count =
+      (std::min)(frame.sprites.size(), frame.style.sprites.size());
+  in.sprites.reserve(sprite_count);
+  for (size_t i = 0; i < sprite_count && i < kSkinMaxSprites; ++i) {
+    SkinSpriteGeometryInput sp_in;
+    if (frame.sprites[i]) {
+      sp_in.src_width = frame.sprites[i]->width;
+      sp_in.src_height = frame.sprites[i]->height;
+    }
+    sp_in.anchor = frame.style.sprites[i].anchor;
+    sp_in.pivot = frame.style.sprites[i].pivot;
+    sp_in.offset_x_dip = frame.style.sprites[i].offset_x;
+    sp_in.offset_y_dip = frame.style.sprites[i].offset_y;
+    sp_in.scale_thousandths = frame.style.sprites[i].scale_thousandths;
+    in.sprites.push_back(sp_in);
+  }
+  if (!in.sprites.empty() && in.sprites[0].src_width > 0 &&
+      in.sprites[0].src_height > 0) {
     in.has_sprite = true;
-    in.sprite_src_width = frame.sprite->width;
-    in.sprite_src_height = frame.sprite->height;
-    in.sprite_anchor = frame.style.sprite.anchor;
-    in.sprite_pivot = frame.style.sprite.pivot;
-    in.sprite_offset_x_dip = frame.style.sprite.offset_x;
-    in.sprite_offset_y_dip = frame.style.sprite.offset_y;
-    in.sprite_scale_thousandths = frame.style.sprite.scale_thousandths;
+    in.sprite_src_width = in.sprites[0].src_width;
+    in.sprite_src_height = in.sprites[0].src_height;
+    in.sprite_anchor = in.sprites[0].anchor;
+    in.sprite_pivot = in.sprites[0].pivot;
+    in.sprite_offset_x_dip = in.sprites[0].offset_x_dip;
+    in.sprite_offset_y_dip = in.sprites[0].offset_y_dip;
+    in.sprite_scale_thousandths = in.sprites[0].scale_thousandths;
   }
   return in;
 }
@@ -561,26 +629,57 @@ void DrawWeaselScene(const WeaselSceneParams& p) {
           static_cast<uint32_t>(DpiScaleInt(scale, style.border));
       IsToRoundStruct roundInfo;
 
-      // 3. Draw background shadow and ordinary or skin base fill.
-      DrawHighlightRectScene(d2d, style, bg_rect, bg_radius, 0,
-                             static_cast<uint32_t>(style.back_color),
-                             static_cast<uint32_t>(style.shadow_color), 0,
-                             roundInfo);
+      // 3. Draw ordinary background, shadow and border only when effective
+      //    style permits them (transparent colors draw nothing).
+      const bool has_ordinary_chrome =
+          ColorNotTransparent(static_cast<uint32_t>(style.back_color)) ||
+          (ColorNotTransparent(static_cast<uint32_t>(style.shadow_color)) &&
+           DpiScaleInt(scale, style.shadow_radius) != 0);
+      if (has_ordinary_chrome && !bg_rect.IsRectEmpty()) {
+        DrawHighlightRectScene(d2d, style, bg_rect, bg_radius, 0,
+                               static_cast<uint32_t>(style.back_color),
+                               static_cast<uint32_t>(style.shadow_color), 0,
+                               roundInfo);
+      }
+      if (!skin_on && !bg_rect.IsRectEmpty()) {
+        DrawBorderOnlyScene(d2d, bg_rect, bg_radius, bg_border,
+                            static_cast<uint32_t>(style.border_color),
+                            roundInfo);
+      }
 
-      // 4. Draw image background clipped to the same rounded background geometry.
+      // 4. Draw image background(s) without rounded clipping.
       if (skin_on) {
         d2d.GetSkinCompositor().DrawBackgroundImage(
             d2d, *p.skin_frame, *p.skin_geom, bg_radius, roundInfo);
+        if (!bg_rect.IsRectEmpty()) {
+          DrawBorderOnlyScene(d2d, bg_rect, bg_radius, bg_border,
+                              static_cast<uint32_t>(style.border_color),
+                              roundInfo);
+        }
       }
 
-      // 5. Draw existing border.
-      DrawBorderOnlyScene(d2d, bg_rect, bg_radius, bg_border,
-                          static_cast<uint32_t>(style.border_color), roundInfo);
-
-      // 6. Draw behind_text illustration without background clipping mask.
+      // 5. Draw behind_text illustrations in source order.
       if (skin_on) {
         d2d.GetSkinCompositor().DrawSprite(d2d, *p.skin_frame, *p.skin_geom,
                                            SkinSpriteZOrder::BehindText);
+      }
+
+      // 6. Draw optional explicit separator (1 physical-pixel horizontal line).
+      if (skin_on &&
+          p.skin_frame->style.layout.has(kSkinLayoutSeparatorColor) &&
+          ColorNotTransparent(p.skin_frame->style.layout.separator_color)) {
+        int sep_y = 0;
+        int sep_x0 = 0;
+        int sep_x1 = 0;
+        if (layout.GetSkinSeparatorLine(&sep_y, &sep_x0, &sep_x1) &&
+            sep_x1 > sep_x0) {
+          d2d.SetBrushColor(p.skin_frame->style.layout.separator_color);
+          const float y_center = static_cast<float>(sep_y) + 0.5f;
+          d2d.dc->DrawLine(
+              D2D1::Point2F(static_cast<float>(sep_x0), y_center),
+              D2D1::Point2F(static_cast<float>(sep_x1), y_center),
+              d2d.m_pBrush.Get(), 1.0f);
+        }
       }
     }
 
@@ -592,8 +691,8 @@ void DrawWeaselScene(const WeaselSceneParams& p) {
       rev = &local_rev;
     }
 
-    // 7. Execute existing preedit, auxiliary text, highlights, candidates,
-    //    page controls and status icon drawing.
+    // 7. Execute preedit, auxiliary text, highlights, candidates, page
+    //    controls and status icon drawing.
     if (!layout.IsInlinePreedit() && !p.ctx->preedit.empty()) {
       DrawPreeditScene(p, p.ctx->preedit, true, candidate_count, *rev);
     }
@@ -602,6 +701,9 @@ void DrawWeaselScene(const WeaselSceneParams& p) {
     }
     if (candidate_count) {
       DrawCandidatesScene(p, candidate_count, *rev);
+      if (layout.UsesSkinRowLayout()) {
+        DrawPageIndicatorsScene(p, candidate_count, *rev);
+      }
     }
     if (layout.ShouldDisplayStatusIcon() && p.status_icon != nullptr) {
       ComPtr<ID2D1Bitmap1> pBitmap;
@@ -618,7 +720,7 @@ void DrawWeaselScene(const WeaselSceneParams& p) {
       }
     }
 
-    // 8. Draw foreground illustration.
+    // 8. Draw foreground illustrations in source order.
     if (should_draw_background && skin_on) {
       d2d.GetSkinCompositor().DrawSprite(d2d, *p.skin_frame, *p.skin_geom,
                                          SkinSpriteZOrder::Foreground);

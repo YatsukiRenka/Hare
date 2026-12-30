@@ -6,7 +6,7 @@ Windows 平台的 Rime 输入法，[小狼毫（rime/weasel）](https://github.c
 
 ## 现状
 
-云同步、静态图片皮肤、独立默认用户目录与本地数据导入、符号候选，以及整合全部日常配置的六标签现代 WebView2 设置面板均已可用。
+当前独立版本号为 `0.1.0`（见 [VERSION](VERSION)）。云同步、图片与 APNG 动图皮肤（含完整搜狗 `.ssf` 兼容）、独立默认用户目录与本地数据导入、符号候选，以及整合全部日常配置的六标签现代 WebView2 设置面板均已可用。
 
 | 功能 | 状态 |
 |---|---|
@@ -16,13 +16,13 @@ Windows 平台的 Rime 输入法，[小狼毫（rime/weasel）](https://github.c
 | 端到端加密 | 可用 |
 | 紫毫设置面板（云同步 / 外观 / 方案与部署 / 插件与开关 / 通用设置 / 数据导入） | 可用（防白屏启动、串行惰性 Rime 初始化与跨页草稿隔离） |
 | 定时同步 | 可用 |
-| 图片皮肤与皮肤面板 | 可用（整合于「外观」内，静态图、九宫格、立绘、`.ssf` 导入与实时 Direct2D 原生预览） |
+| 图片与动图皮肤（含搜狗 `.ssf`） | 可用（整合于「外观」内，PNG/JPEG/BMP/APNG 动图、九宫格拉伸与平铺、最多 4 张有序立绘、完整搜狗 `.ssf` ZIP/v1/v3 与 `skin.ini` 导入、皮肤级布局覆盖与无损纯色还原、实时 Direct2D 原生预览） |
 | 独立用户目录与数据导入 | 可用（默认 `%APPDATA%\Hare`，支持方案/词典/皮肤/`hare-settings.yaml` 与 `*.userdb.txt` 快照安全迁移） |
 | 符号候选（序号、箭头、符号键） | 可用（独立 `*hare.symbols` Lua 5.4 组件、0–20 序数 + 49 组联想符号、默认 `F8` 展开键与按方案托管开关） |
 | 配置与插件现代化面板 | 可用（Lua 模块与方案开关、方案启用排序与一键部署、纯色配色与 DirectWrite 字体布局、描述驱动通用设置、`hare-settings.yaml` v1、跨页搜索与分片高级 YAML 编辑器） |
 | 自动更新指向本项目 | 地址已改，签名与发布流水线未做 |
 
-尚无发布版本。想用得自己编译，见 [docs/BUILD.md](docs/BUILD.md)。
+从源码构建与验证方法见 [docs/BUILD.md](docs/BUILD.md)。
 
 ## 云同步
 
@@ -60,15 +60,15 @@ S3 后端已在 Cloudflare R2 上验证；当前签名 region 固定为 R2 使�
 
 主密码要求最短 10 位，不强制字符类型组合——组合规则会把人推向可预测的替换写法，实测有效熵反而更低，这也是 NIST SP 800-63B 的现行建议。
 
-## 图片皮肤
+## 图片与动图皮肤
 
-紫毫在候选窗既有的单窗口 Direct2D / DirectComposition 管线内支持静态图片皮肤，不引入额外叠加窗口：
+紫毫在候选窗既有的单窗口 Direct2D / DirectComposition 管线内支持静态图片与 APNG 动图皮肤，不引入额外叠加窗口，且 `hare.dll` / `harex64.dll` 仅依赖 Windows 系统库：
 
-- **皮肤目录与配置**：每个皮肤位于 `skins/<id>/`，包含 `skin.yaml`（v1）与静态图片（PNG、JPEG、BMP），支持九宫格拉伸背景、可溢出候选窗边界的立绘与可选暗色覆盖（未声明字段逐项继承亮色）；用户目录同名皮肤完全遮蔽共享目录。`weasel.custom.yaml` 中的 `style/skin` 指定当前皮肤，并支持逐色覆盖。
-- **WebView2 外观与皮肤面板**：位于设置面板（`HareDeployer.exe /settings`）的「外观」页，与纯色配色方案、DirectWrite 字体及布局设置统一整合，提供缩略图墙、拖放或文件选择导入（支持独立图片与搜狗 `.ssf` 仅图片提取，不解析搜狗私有布局坐标）、九宫格原图切边检视、立绘拖拽与锚点定位，以及保注释写回 `weasel.custom.yaml` 并校验部署。
-- **真实管线预览**：编辑器的实时预览由与候选窗共享同一套绘制流程的 Direct2D 离屏管线生成，保证调整出的切边与立绘位置与实际输入时一致。
-
-当前版本支持静态图；动图与过渡动画留作后续扩展。
+- **皮肤目录与配置**：每个皮肤位于 `skins/<id>/`，包含 `skin.yaml`（v1）与图片/动图资源（PNG、APNG、JPEG、BMP），支持九宫格最小尺寸保持、横纵独立拉伸或平铺、透明底图无圆角裁切、最多 4 张有序背景/前景立绘（含前景立绘内缩边距预留）、皮肤级布局/字体/配色覆盖，以及可选暗色覆盖（未声明字段逐项继承亮色）；用户目录同名皮肤完全遮蔽共享目录。清除皮肤或资产失效时无损还原用户原有的纯色配色、字体与行内预编辑设置。
+- **APNG 动图引擎**：在 `WeaselUI` 内以纯 C++ 与系统 WIC 实现帧重建与合成（支持 `SOURCE`/`OVER` 混合及 `NONE`/`BACKGROUND`/`PREVIOUS` 处置模式），单候选窗单定时器驱动，隐藏、切换或销毁时立即释放资源，并将常驻动图内存严格限制在 32 MiB 以内。
+- **完整搜狗 `.ssf` 导入**：支持普通 ZIP、Skin v1 与 CNG AES-256-CBC 加密 Skin v3 三种 `.ssf` 容器，以及 UTF-16LE / UTF-8 / CP936 编码的 `skin.ini` 语义解析（横/竖排方案选择、BGR 配色映射、BMP 色键透明、多立绘对齐与预览图自动排除），导入后生成可直接编辑的紫毫皮肤。
+- **WebView2 外观与皮肤面板**：位于设置面板（`HareDeployer.exe /settings`）的「外观」页，与纯色配色方案、DirectWrite 字体及布局设置统一整合，提供缩略图墙、拖放或文件选择导入（图片 / APNG / `.ssf`）、九宫格原图切边检视、拉伸/平铺与皮肤布局覆盖微调、多立绘槽位与变帧时长 APNG 逐帧预览，以及保注释写回 `weasel.custom.yaml` 并校验部署。
+- **真实管线预览**：编辑器的实时预览由与候选窗共享同一套绘制流程的 Direct2D 离屏管线生成，保证调整出的切边、立绘与动图帧效果与实际输入窗口逐像素一致。
 
 ## 与官方小狼毫的关系
 
@@ -84,30 +84,24 @@ S3 后端已在 Cloudflare R2 上验证；当前签名 region 固定为 R2 使�
 ## 构建
 
 ```powershell
-pwsh tools\install-deps.ps1       # 预编译 librime、Boost 源码、WebView2 SDK、共享数据
-cmd  /c tools\build-boost.bat     # 编译 Boost 静态库
-cmd  /c tools\build-hare.bat      # 构建，产物在 output\
-cmd  /c tools\build-hare.bat installer   # 另外打 NSIS 安装包
-cmd  /c tools\test-cloud-sync.bat # 双架构云同步核心测试与 Deployer 编译
-cmd  /c tools\test-skins.bat            # 双架构皮肤核心与渲染测试
-cmd  /c tools\test-settings-import.bat  # 双架构设置启动与本地数据导入（含真实 librime）测试
-cmd  /c tools\test-symbols.bat          # 双架构符号候选（真实 librime Lua 5.4）与桥接测试
-cmd  /c tools\test-stage9.bat           # 双架构配置、插件、外观像素一致性与通用设置/编辑器测试
+pwsh tools\install-deps.ps1                   # 预编译 librime、Boost 源码、WebView2 SDK、共享数据
+cmd  /c tools\build-boost.bat                 # 编译 Boost 静态库
+cmd  /c tools\build-hare.bat                  # 构建双架构产品二进制（output\）
+cmd  /c tools\build-hare.bat installer        # 构建双架构产品并打包 NSIS 安装程序
+cmd  /c tools\build-hare.bat installer-only   # 校验已有产物并直接打包 NSIS 安装程序（零 C++ 编译）
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Changed   # 按改动范围快速验证（默认 x64）
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full            # 单遍双架构全量构建、全套件测试与打包
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full -Stress    # 另含 10,000 帧持续渲染压测
 ```
 
-需要 Visual Studio 的 C++ 桌面开发工作负载，含 ATL 与 MFC。**不要直接调用 `build.bat`**——它依赖包装脚本准备的环境。详情与几个环境陷阱见 [docs/BUILD.md](docs/BUILD.md)。
+需要 Visual Studio 的 C++ 桌面开发工作负载，含 ATL 与 MFC。**不要直接调用 `build.bat`**——它依赖包装脚本准备的环境。版本号以根目录 [VERSION](VERSION) 为唯一来源，由 `tools\hare-version.bat` 统一解析。详情与环境说明见 [docs/BUILD.md](docs/BUILD.md)。
 
 设置面板用 WebView2：SDK 只取头文件与静态加载器，产物旁边不多一个 DLL；运行时 Windows 11 自带，Windows 10 上缺失时面板会明说并退出。
 
 ## 文档
 
-- [docs/CONTINUE.md](docs/CONTINUE.md) — 新机器上从克隆到跑起来的完整流程
-- [docs/DESIGN.md](docs/DESIGN.md) — 设计决策与背后的取舍
-- [docs/BUILD.md](docs/BUILD.md) — 工具链与环境陷阱
+- [docs/BUILD.md](docs/BUILD.md) — 从源码构建与环境说明
 - [docs/HARE-SETTINGS.md](docs/HARE-SETTINGS.md) — 方案扩展设置描述（`hare-settings.yaml` v1）格式与编写指南
-- [docs/ROADMAP.md](docs/ROADMAP.md) — 阶段划分与当前进度
-- [docs/REVIEW-NOTES.md](docs/REVIEW-NOTES.md) — 审查结论，含判定不成立的条目与证据
-- [CLAUDE.md](CLAUDE.md) — 给 AI 助手的项目约定
 
 ## 上游
 

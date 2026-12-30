@@ -152,6 +152,8 @@
     <ClCompile Include="..\..\WeaselDeployer\WebDavBackend.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\WorkerBackend.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinImporter.cpp" />
+    <ClCompile Include="..\..\WeaselDeployer\SsfArchive.cpp" />
+    <ClCompile Include="..\..\WeaselDeployer\SsfSkinConfig.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinCatalog.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinStore.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\SkinPanel.cpp" />
@@ -182,6 +184,7 @@
     <ClCompile Include="..\..\WeaselDeployer\SettingsDescriptors.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\AdvancedSettings.cpp" />
     <ClCompile Include="..\..\WeaselDeployer\GeneralPanel.cpp" />
+    <ClCompile Include="..\..\WeaselDeployer\WorkspaceDeployment.cpp" />
     <ClCompile Include="TestStage9Core.cpp" />
   </ItemGroup>
   <ItemGroup>

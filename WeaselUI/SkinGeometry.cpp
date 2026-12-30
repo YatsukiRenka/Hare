@@ -178,6 +178,8 @@ std::vector<NineSlicePatch> ComputeNineSlicePatches(uint32_t src_width,
       p.dst = {static_cast<float>(dx[col]), static_cast<float>(dy[row]),
                static_cast<float>(dx[col + 1]),
                static_cast<float>(dy[row + 1])};
+      p.row = row;
+      p.col = col;
       patches.push_back(p);
     }
   }
@@ -213,32 +215,67 @@ SkinGeometry ComputeSkinGeometry(const SkinLayoutMetrics& metrics,
 
   g.original_surface = metrics.original_surface;
   g.original_body = metrics.original_body;
-  g.padding_px = frame.has_background
+  g.padding_px = (frame.has_background && !frame.padding_already_applied)
                      ? ScaleSkinPaddingPx(frame.padding_dip, dpi_scale)
                      : SkinInsets{};
 
   if (metrics.is_fullscreen) {
     g.padded_body = metrics.original_body;
     g.padded_surface = metrics.original_surface;
+  } else if (frame.padding_already_applied) {
+    g.padded_surface = metrics.original_surface;
+    if (frame.has_preedit_body) {
+      g.has_preedit_body = true;
+      g.preedit_body = frame.preedit_body_override;
+      g.padded_body = !frame.candidate_body_override.Empty()
+                          ? frame.candidate_body_override
+                          : metrics.original_body;
+    } else {
+      g.padded_body = !frame.candidate_body_override.Empty()
+                          ? frame.candidate_body_override
+                          : metrics.original_body;
+    }
   } else {
     const int64_t bl =
         static_cast<int64_t>(metrics.original_body.left) - g.padding_px.left;
     const int64_t bt =
         static_cast<int64_t>(metrics.original_body.top) - g.padding_px.top;
-    const int64_t br =
+    int64_t br =
         static_cast<int64_t>(metrics.original_body.right) + g.padding_px.right;
-    const int64_t bb =
+    int64_t bb =
         static_cast<int64_t>(metrics.original_body.bottom) +
         g.padding_px.bottom;
+
+    // Enforce intrinsic 9-slice source minimum dimensions & configured mins
+    // expanding unused space toward right and bottom while preserving top-left.
+    if (frame.has_background && frame.bg_mode == SkinBgMode::NineSlice &&
+        frame.bg_src_width > 0 && frame.bg_src_height > 0) {
+      const int64_t min_w = (std::max)(
+          static_cast<int64_t>(
+              std::llround(static_cast<double>(frame.bg_src_width) * dpi_scale)),
+          static_cast<int64_t>(ScaleNonNegativePx(frame.min_width_dip, dpi_scale)));
+      const int64_t min_h = (std::max)(
+          static_cast<int64_t>(
+              std::llround(static_cast<double>(frame.bg_src_height) * dpi_scale)),
+          static_cast<int64_t>(ScaleNonNegativePx(frame.min_height_dip, dpi_scale)));
+      if (br - bl < min_w)
+        br = bl + min_w;
+      if (bb - bt < min_h)
+        bb = bt + min_h;
+    }
 
     const int64_t ol =
         static_cast<int64_t>(metrics.original_surface.left) - g.padding_px.left;
     const int64_t ot =
         static_cast<int64_t>(metrics.original_surface.top) - g.padding_px.top;
-    const int64_t or_ = static_cast<int64_t>(metrics.original_surface.right) +
-                        g.padding_px.right;
-    const int64_t ob = static_cast<int64_t>(metrics.original_surface.bottom) +
-                       g.padding_px.bottom;
+    int64_t or_ = static_cast<int64_t>(metrics.original_surface.right) +
+                  g.padding_px.right;
+    int64_t ob = static_cast<int64_t>(metrics.original_surface.bottom) +
+                 g.padding_px.bottom;
+    if (or_ < br)
+      or_ = br;
+    if (ob < bb)
+      ob = bb;
 
     if (!FitsInt32(bl) || !FitsInt32(bt) || !FitsInt32(br) || !FitsInt32(bb) ||
         !FitsInt32(ol) || !FitsInt32(ot) || !FitsInt32(or_) || !FitsInt32(ob)) {
@@ -255,18 +292,44 @@ SkinGeometry ComputeSkinGeometry(const SkinLayoutMetrics& metrics,
   int64_t er = g.padded_surface.right;
   int64_t eb = g.padded_surface.bottom;
 
-  if (frame.has_sprite && frame.sprite_src_width > 0 &&
+  std::vector<SkinSpriteGeometryInput> sprite_inputs = frame.sprites;
+  if (sprite_inputs.empty() && frame.has_sprite && frame.sprite_src_width > 0 &&
       frame.sprite_src_height > 0) {
-    if (frame.sprite_scale_thousandths < kSkinScaleThousandthsMin ||
-        frame.sprite_scale_thousandths > kSkinScaleThousandthsMax) {
+    SkinSpriteGeometryInput legacy;
+    legacy.src_width = frame.sprite_src_width;
+    legacy.src_height = frame.sprite_src_height;
+    legacy.anchor = frame.sprite_anchor;
+    legacy.pivot = frame.sprite_pivot;
+    legacy.offset_x_dip = frame.sprite_offset_x_dip;
+    legacy.offset_y_dip = frame.sprite_offset_y_dip;
+    legacy.scale_thousandths = frame.sprite_scale_thousandths;
+    sprite_inputs.push_back(legacy);
+  }
+  if (sprite_inputs.size() > kSkinMaxSprites) {
+    sprite_inputs.resize(kSkinMaxSprites);
+  }
+
+  const SkinRect anchor_body =
+      !g.padded_body.Empty()
+          ? g.padded_body
+          : (g.has_preedit_body ? g.preedit_body : g.padded_surface);
+
+  g.sprite_rects.reserve(sprite_inputs.size());
+  for (const auto& sp : sprite_inputs) {
+    if (sp.src_width == 0 || sp.src_height == 0) {
+      g.sprite_rects.push_back(SkinRect{});
+      continue;
+    }
+    if (sp.scale_thousandths < kSkinScaleThousandthsMin ||
+        sp.scale_thousandths > kSkinScaleThousandthsMax) {
       return g;
     }
     const double scale =
-        static_cast<double>(frame.sprite_scale_thousandths) / 1000.0;
+        static_cast<double>(sp.scale_thousandths) / 1000.0;
     const double sw_d =
-        static_cast<double>(frame.sprite_src_width) * scale * dpi_scale;
+        static_cast<double>(sp.src_width) * scale * dpi_scale;
     const double sh_d =
-        static_cast<double>(frame.sprite_src_height) * scale * dpi_scale;
+        static_cast<double>(sp.src_height) * scale * dpi_scale;
     if (!std::isfinite(sw_d) || !std::isfinite(sh_d))
       return g;
     const int64_t sw = std::max<int64_t>(1, std::llround(sw_d));
@@ -276,21 +339,21 @@ SkinGeometry ComputeSkinGeometry(const SkinLayoutMetrics& metrics,
     double ay = 0.0;
     double px = 0.0;
     double py = 0.0;
-    AnchorToNormalized(frame.sprite_anchor, &ax, &ay);
-    AnchorToNormalized(frame.sprite_pivot, &px, &py);
+    AnchorToNormalized(sp.anchor, &ax, &ay);
+    AnchorToNormalized(sp.pivot, &px, &py);
 
     const double anchor_x =
-        static_cast<double>(g.padded_body.left) +
-        ax * static_cast<double>(g.padded_body.Width());
+        static_cast<double>(anchor_body.left) +
+        ax * static_cast<double>(anchor_body.Width());
     const double anchor_y =
-        static_cast<double>(g.padded_body.top) +
-        ay * static_cast<double>(g.padded_body.Height());
+        static_cast<double>(anchor_body.top) +
+        ay * static_cast<double>(anchor_body.Height());
 
     const double origin_x_d =
-        anchor_x + static_cast<double>(frame.sprite_offset_x_dip) * dpi_scale -
+        anchor_x + static_cast<double>(sp.offset_x_dip) * dpi_scale -
         px * static_cast<double>(sw);
     const double origin_y_d =
-        anchor_y + static_cast<double>(frame.sprite_offset_y_dip) * dpi_scale -
+        anchor_y + static_cast<double>(sp.offset_y_dip) * dpi_scale -
         py * static_cast<double>(sh);
     if (!std::isfinite(origin_x_d) || !std::isfinite(origin_y_d))
       return g;
@@ -302,9 +365,13 @@ SkinGeometry ComputeSkinGeometry(const SkinLayoutMetrics& metrics,
     if (!FitsInt32(sl) || !FitsInt32(st) || !FitsInt32(sr) || !FitsInt32(sb))
       return g;
 
-    g.has_sprite = true;
-    g.sprite_rect = {static_cast<int>(sl), static_cast<int>(st),
-                     static_cast<int>(sr), static_cast<int>(sb)};
+    const SkinRect srect{static_cast<int>(sl), static_cast<int>(st),
+                         static_cast<int>(sr), static_cast<int>(sb)};
+    g.sprite_rects.push_back(srect);
+    if (!g.has_sprite) {
+      g.has_sprite = true;
+      g.sprite_rect = srect;
+    }
 
     if (!metrics.is_fullscreen) {
       el = (std::min)(el, sl);
@@ -468,19 +535,30 @@ SkinRect ComputeSkinBodyCaptureRect(const SkinGeometry& geom,
   }
   SkinRect result = intersect_bounds(body);
 
-  if (geom.has_sprite && !geom.sprite_rect.Empty()) {
-    const SkinRect visible_sprite = intersect_bounds(
-        LayoutToClientRect(geom.sprite_rect, client_translation));
-    if (!visible_sprite.Empty()) {
-      if (result.Empty()) {
-        result = visible_sprite;
-      } else {
-        result.left = (std::min)(result.left, visible_sprite.left);
-        result.top = (std::min)(result.top, visible_sprite.top);
-        result.right = (std::max)(result.right, visible_sprite.right);
-        result.bottom = (std::max)(result.bottom, visible_sprite.bottom);
-      }
+  auto union_rect = [&](const SkinRect& r) {
+    const SkinRect vis = intersect_bounds(r);
+    if (vis.Empty())
+      return;
+    if (result.Empty()) {
+      result = vis;
+    } else {
+      result.left = (std::min)(result.left, vis.left);
+      result.top = (std::min)(result.top, vis.top);
+      result.right = (std::max)(result.right, vis.right);
+      result.bottom = (std::max)(result.bottom, vis.bottom);
     }
+  };
+
+  if (geom.has_preedit_body && !geom.preedit_body.Empty()) {
+    union_rect(LayoutToClientRect(geom.preedit_body, client_translation));
+  }
+  if (!geom.sprite_rects.empty()) {
+    for (const auto& sr : geom.sprite_rects) {
+      if (!sr.Empty())
+        union_rect(LayoutToClientRect(sr, client_translation));
+    }
+  } else if (geom.has_sprite && !geom.sprite_rect.Empty()) {
+    union_rect(LayoutToClientRect(geom.sprite_rect, client_translation));
   }
   return result.Empty() ? client_bounds : result;
 }

@@ -22,7 +22,8 @@ the<Layout> CreateWeaselLayout(const UIStyle& style,
                                const CRect& input_pos,
                                an<D2D>& pD2D,
                                const SkinInsets& skin_padding_px,
-                               const CRect* explicit_work_area = nullptr);
+                               const CRect* explicit_work_area = nullptr,
+                               const SkinFrame* skin_frame = nullptr);
 
 // Shared background/candidate visibility logic matching WeaselPanel.
 bool ComputeWeaselHideCandidates(const UIStyle& style,
@@ -31,8 +32,11 @@ bool ComputeWeaselHideCandidates(const UIStyle& style,
                                  bool in_server,
                                  float dpi_scale_layout);
 
-// Builds pure-math SkinFrameGeometryInput from a prepared SkinFrame.
-SkinFrameGeometryInput BuildSkinFrameGeometryInput(const SkinFrame& frame);
+// Builds pure-math SkinFrameGeometryInput from a prepared SkinFrame and
+// optional active Layout (for Sogou row geometry & split H2 bodies).
+SkinFrameGeometryInput BuildSkinFrameGeometryInput(
+    const SkinFrame& frame,
+    const Layout* layout = nullptr);
 
 struct WeaselReversedOffsets {
   int candidate_y[MAX_CANDIDATES_COUNT]{};

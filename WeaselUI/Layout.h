@@ -53,6 +53,14 @@ class Layout {
     skin_padding_px = padding_px;
   }
   virtual bool IsFullscreenActive() const { return false; }
+  virtual bool UsesSkinRowLayout() const { return false; }
+  virtual bool GetSkinPreeditBodyRect(CRect* /*out*/) const { return false; }
+  virtual bool GetSkinCandidateBodyRect(CRect* /*out*/) const { return false; }
+  virtual bool GetSkinSeparatorLine(int* /*out_y*/,
+                                    int* /*out_x0*/,
+                                    int* /*out_x1*/) const {
+    return false;
+  }
 
   int offsetX = 0;
   int offsetY = 0;

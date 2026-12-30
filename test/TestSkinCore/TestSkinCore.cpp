@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Yatsuki Renka
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -22,7 +23,11 @@
 #include "../../WeaselDeployer/SkinImporter.h"
 #include "../../WeaselDeployer/SkinPanel.h"
 #include "../../WeaselDeployer/SkinStore.h"
+#include "../../WeaselDeployer/SsfArchive.h"
+#include "../../WeaselDeployer/SsfSkinConfig.h"
 #include "../../WeaselUI/SkinGeometry.h"
+#include "../../WeaselUI/SkinPng.h"
+#include "../../WeaselUI/SkinSource.h"
 
 #include <cstdint>
 #include <cstring>
@@ -102,20 +107,21 @@ SkinStyle MakeSampleFullSkin() {
   s.background.slice = {24, 20, 24, 20};
   s.background.padding = {10, 6, 12, 8};
 
-  s.has_sprite = true;
-  s.sprite.asset.root = s.root;
-  s.sprite.asset.skin_id = s.skin_id;
-  s.sprite.asset.filename = L"立绘 01.png";
-  s.sprite.asset.width = 256;
-  s.sprite.asset.height = 384;
-  s.sprite.asset.file_size = 654321;
-  s.sprite.asset.revision = 0x0a0b0c0d0e0f1011ULL;
-  s.sprite.anchor = SkinAnchor::TopRight;
-  s.sprite.pivot = SkinAnchor::BottomLeft;
-  s.sprite.offset_x = -12;
-  s.sprite.offset_y = 18;
-  s.sprite.scale_thousandths = 750;
-  s.sprite.z_order = SkinSpriteZOrder::Foreground;
+  SkinSprite sp;
+  sp.asset.root = s.root;
+  sp.asset.skin_id = s.skin_id;
+  sp.asset.filename = L"立绘 01.png";
+  sp.asset.width = 256;
+  sp.asset.height = 384;
+  sp.asset.file_size = 654321;
+  sp.asset.revision = 0x0a0b0c0d0e0f1011ULL;
+  sp.anchor = SkinAnchor::TopRight;
+  sp.pivot = SkinAnchor::BottomLeft;
+  sp.offset_x = -12;
+  sp.offset_y = 18;
+  sp.scale_thousandths = 750;
+  sp.z_order = SkinSpriteZOrder::Foreground;
+  s.sprites.push_back(std::move(sp));
 
   const int idx_back = ColorKeyIndex("back_color");
   const int idx_cand = ColorKeyIndex("candidate_text_color");
@@ -179,13 +185,14 @@ void TestManifestValidFullAndMinimal() {
   BOOST_TEST(m.light.background_mode == SkinBgMode::NineSlice);
   BOOST_TEST(m.light.background_slice == (SkinInsets{24, 20, 24, 20}));
   BOOST_TEST(m.light.background_padding == (SkinInsets{10, 6, 10, 6}));
-  BOOST_TEST(m.light.sprite_image == L"character.png");
-  BOOST_TEST(m.light.sprite_anchor == SkinAnchor::TopRight);
-  BOOST_TEST(m.light.sprite_pivot == SkinAnchor::BottomLeft);
-  BOOST_TEST_EQ(m.light.sprite_offset_x, -12);
-  BOOST_TEST_EQ(m.light.sprite_offset_y, 18);
-  BOOST_TEST_EQ(m.light.sprite_scale_thousandths, 750);
-  BOOST_TEST(m.light.sprite_z_order == SkinSpriteZOrder::Foreground);
+  BOOST_TEST(m.light.sprites.size() == 1u);
+  BOOST_TEST(m.light.sprites[0].image == L"character.png");
+  BOOST_TEST(m.light.sprites[0].anchor == SkinAnchor::TopRight);
+  BOOST_TEST(m.light.sprites[0].pivot == SkinAnchor::BottomLeft);
+  BOOST_TEST_EQ(m.light.sprites[0].offset_x, -12);
+  BOOST_TEST_EQ(m.light.sprites[0].offset_y, 18);
+  BOOST_TEST_EQ(m.light.sprites[0].scale_thousandths, 750);
+  BOOST_TEST(m.light.sprites[0].z_order == SkinSpriteZOrder::Foreground);
 
   // ARGB 0xFFF8F4FC -> ABGR 0xFFFCF4F8
   const int idx_back = ColorKeyIndex("back_color");
@@ -201,13 +208,14 @@ void TestManifestValidFullAndMinimal() {
   BOOST_TEST(m.dark.background_mode == SkinBgMode::NineSlice);
   BOOST_TEST(m.dark.background_slice == (SkinInsets{24, 20, 24, 20}));
   BOOST_TEST(m.dark.background_padding == (SkinInsets{10, 6, 10, 6}));
-  BOOST_TEST(m.dark.sprite_image == L"character-dark.png");
-  BOOST_TEST(m.dark.sprite_anchor == SkinAnchor::TopRight);
-  BOOST_TEST(m.dark.sprite_pivot == SkinAnchor::BottomLeft);
-  BOOST_TEST_EQ(m.dark.sprite_offset_x, -12);
-  BOOST_TEST_EQ(m.dark.sprite_offset_y, 18);
-  BOOST_TEST_EQ(m.dark.sprite_scale_thousandths, 750);
-  BOOST_TEST(m.dark.sprite_z_order == SkinSpriteZOrder::Foreground);
+  BOOST_TEST(m.dark.sprites.size() == 1u);
+  BOOST_TEST(m.dark.sprites[0].image == L"character-dark.png");
+  BOOST_TEST(m.dark.sprites[0].anchor == SkinAnchor::TopRight);
+  BOOST_TEST(m.dark.sprites[0].pivot == SkinAnchor::BottomLeft);
+  BOOST_TEST_EQ(m.dark.sprites[0].offset_x, -12);
+  BOOST_TEST_EQ(m.dark.sprites[0].offset_y, 18);
+  BOOST_TEST_EQ(m.dark.sprites[0].scale_thousandths, 750);
+  BOOST_TEST(m.dark.sprites[0].z_order == SkinSpriteZOrder::Foreground);
   BOOST_TEST_EQ(m.dark.colors.colors[idx_back], 0xFF322329u);
   BOOST_TEST_EQ(m.dark.colors.colors[idx_cand], 0xFFFCF4F8u);
   BOOST_TEST_EQ(m.dark.colors.colors[idx_text], 0xFF322329u);
@@ -221,13 +229,14 @@ void TestManifestValidFullAndMinimal() {
   BOOST_TEST(ParseSkinManifestYaml(min_yaml, "minimal-1", &min_m, &err));
   BOOST_TEST(min_m.name == L"minimal-1");
   BOOST_TEST(!min_m.light.has_background());
-  BOOST_TEST(min_m.light.has_sprite());
+  BOOST_TEST(min_m.light.has_sprites());
   BOOST_TEST(min_m.light.background_mode == SkinBgMode::Stretch);
-  BOOST_TEST(min_m.light.sprite_anchor == SkinAnchor::TopRight);
-  BOOST_TEST(min_m.light.sprite_pivot == SkinAnchor::BottomLeft);
-  BOOST_TEST_EQ(min_m.light.sprite_scale_thousandths, 1000);
-  BOOST_TEST(min_m.light.sprite_z_order == SkinSpriteZOrder::BehindText);
-  BOOST_TEST(min_m.dark.sprite_image == L"ch.png");
+  BOOST_TEST(min_m.light.sprites[0].anchor == SkinAnchor::TopRight);
+  BOOST_TEST(min_m.light.sprites[0].pivot == SkinAnchor::BottomLeft);
+  BOOST_TEST_EQ(min_m.light.sprites[0].scale_thousandths, 1000);
+  BOOST_TEST(min_m.light.sprites[0].z_order == SkinSpriteZOrder::BehindText);
+  BOOST_TEST(min_m.dark.sprites.size() == 1u &&
+             min_m.dark.sprites[0].image == L"ch.png");
 }
 
 void TestManifestColorFormats() {
@@ -364,8 +373,12 @@ void TestManifestRejectionsAndLimits() {
       "version: 1\nbackground:\n  image: \"a.png\"\n  slice: [-1, 0, 0, 0]\n", "id1", &m));
   BOOST_TEST(!ParseSkinManifestYaml(
       "version: 1\nbackground:\n  image: \"a.png\"\n  slice: [1, 2, 3]\n", "id1", &m));
+  BOOST_TEST(ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"a.png\"\n  padding: [0, 0, 270, 0]\n", "id1", &m));
+  BOOST_TEST(ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"a.png\"\n  padding: [512, 512, 512, 512]\n", "id1", &m));
   BOOST_TEST(!ParseSkinManifestYaml(
-      "version: 1\nbackground:\n  image: \"a.png\"\n  padding: [0, 0, 257, 0]\n", "id1", &m));
+      "version: 1\nbackground:\n  image: \"a.png\"\n  padding: [0, 0, 513, 0]\n", "id1", &m));
   BOOST_TEST(!ParseSkinManifestYaml(
       "version: 1\nbackground:\n  image: \"a.png\"\n  mode: tiled\n", "id1", &m));
   BOOST_TEST(!ParseSkinManifestYaml(
@@ -1396,7 +1409,7 @@ void TestSsfImporterAndSecurityLimits() {
   const auto valid_ini = MakeUtf16LeSkinIni(
       L"[General]\r\n"
       L"skin_name=Test Theme\r\n"
-      L"custom0_align=1,2,3,4\r\n"  // Must NEVER be parsed into layout!
+      L"custom0_align=1,2,3,4\r\n"  // Unrecognized under [General] -> ignored
       L"pinyin_color=0x112233\r\n");
   const auto bg_png = MakeTestPngBytes(320, 100, 0x40, 0x60, 0xA0, 0xFF);
   const auto sp_bmp = MakeTestBmpBytes(64, 64);
@@ -1455,16 +1468,21 @@ void TestSsfImporterAndSecurityLimits() {
     BOOST_TEST(!r.ok);
   }
 
-  // 4) Non-UTF-16LE skin.ini (UTF-8 ASCII & UTF-16BE)
+  // 4) UTF-8 skin.ini accepted (SPEC §3.4), UTF-16BE & invalid bytes rejected
   {
     const std::vector<uint8_t> utf8_ini = {'[', 'G', ']', '\n'};
     const auto zip1 = BuildTestZip({{"skin.ini", utf8_ini}, {"bg.png", bg_png}});
-    BOOST_TEST(!ImportSsfBytes(zip1.data(), zip1.size()).ok);
+    BOOST_TEST(ImportSsfBytes(zip1.data(), zip1.size()).ok);
 
     const std::vector<uint8_t> utf16be_ini = {0xFEu, 0xFFu, 0x00u, '['};
     const auto zip2 =
         BuildTestZip({{"skin.ini", utf16be_ini}, {"bg.png", bg_png}});
     BOOST_TEST(!ImportSsfBytes(zip2.data(), zip2.size()).ok);
+
+    const std::vector<uint8_t> bad_bytes = {0x81u, 0x01u, 0xFFu, 0xFEu};
+    const auto zip3 =
+        BuildTestZip({{"skin.ini", bad_bytes}, {"bg.png", bg_png}});
+    BOOST_TEST(!ImportSsfBytes(zip3.data(), zip3.size()).ok);
   }
 
   // 5) Oversized skin.ini (> 256 KiB)
@@ -2539,13 +2557,13 @@ void TestSkinPanelControllerLifecycle() {
   const auto* bad_slice = find_last(L"skin.result");
   BOOST_TEST(bad_slice != nullptr && bad_slice->at(L"code") == L"skin_slice_invalid");
 
-  // Out-of-range numeric bound (padding 999 > 256) rejected
+  // Out-of-range numeric bound (padding 513 > 512) rejected
   sent.clear();
   ctrl.HandleMessage(hare::EncodeSkinMessage(
       L"skin.preview", {{L"request", L"10"},
                         {L"draft", edit_draft_id},
                         {L"revision", L"5"},
-                        {L"l_bg_pl", L"999"}}));
+                        {L"l_bg_pl", L"513"}}));
   const auto* bad_pad = find_last(L"skin.result");
   BOOST_TEST(bad_pad != nullptr && bad_pad->at(L"code") == L"skin_invalid_draft");
 
@@ -3211,8 +3229,9 @@ void TestP13PreserveDarkColorsAcrossEditorSave() {
 
   const SkinManifest m1 = edit_and_save("dark-diff-mask");
   BOOST_TEST(m1.name == L"Renamed");
-  BOOST_TEST_EQ(m1.light.sprite_offset_x, 15);
-  BOOST_TEST_EQ(m1.light.sprite_offset_y, -8);
+  BOOST_TEST_EQ(m1.light.sprites.size(), 1u);
+  BOOST_TEST_EQ(m1.light.sprites[0].offset_x, 15);
+  BOOST_TEST_EQ(m1.light.sprites[0].offset_y, -8);
   BOOST_TEST_EQ(m1.light.colors.colors[idx_back], 0xFF112233u);
   BOOST_TEST_EQ(m1.dark.colors.colors[idx_back], 0xFF445566u);
   BOOST_TEST((m1.dark.colors.mask & (1u << idx_cand)) != 0u);
@@ -3793,6 +3812,2635 @@ void TestP214NeedsApplyAndZeroExtraWicDecodes() {
   BOOST_TEST(app_r->at(L"saved_revision") == app_r->at(L"applied_revision"));
 }
 
+// ---------------------------------------------------------------------------
+// Wave A tests: extended manifest, IPC wire v2, pure-WIC APNG core & cache
+// ---------------------------------------------------------------------------
+void TestWaveAExtendedManifestAndLimits() {
+  // 1) Full extended manifest: repeat_x/y, preedit_background, 4 sprites,
+  //    all 21 layout fields + layout.rows, dark clearing sprites via []
+  const std::string ext_yaml =
+      "version: 1\n"
+      "name: \"WaveA Full\"\n"
+      "author: \"Tester\"\n"
+      "background:\n"
+      "  image: \"bg.png\"\n"
+      "  mode: nine_slice\n"
+      "  repeat_x: tile\n"
+      "  repeat_y: stretch\n"
+      "  slice: [65, 136, 280, 22]\n"
+      "  padding: [46, 94, 270, 512]\n"
+      "preedit_background:\n"
+      "  image: \"pbg.png\"\n"
+      "  mode: nine_slice\n"
+      "  repeat_x: stretch\n"
+      "  repeat_y: tile\n"
+      "  slice: [8, 8, 8, 8]\n"
+      "  padding: [4, 4, 4, 4]\n"
+      "sprites:\n"
+      "  - image: \"s1.png\"\n"
+      "    anchor: top_right\n"
+      "    pivot: top_right\n"
+      "    offset: [0, 0]\n"
+      "    scale: 1.0\n"
+      "    z_order: foreground\n"
+      "  - image: \"s2.png\"\n"
+      "    anchor: bottom_left\n"
+      "    pivot: center\n"
+      "    offset: [-10, 20]\n"
+      "    scale: 0.5\n"
+      "    z_order: behind_text\n"
+      "  - image: \"s3.png\"\n"
+      "  - image: \"s4.png\"\n"
+      "colors:\n"
+      "  color_format: abgr\n"
+      "  text_color: \"0xFF5C2E2E\"\n"
+      "layout:\n"
+      "  inline_preedit: false\n"
+      "  horizontal: true\n"
+      "  spacing: 22\n"
+      "  candidate_spacing: 25\n"
+      "  hilite_spacing: 0\n"
+      "  margin_x: 12\n"
+      "  margin_y: 8\n"
+      "  hilite_padding_x: 4\n"
+      "  hilite_padding_y: 2\n"
+      "  min_width: 352\n"
+      "  min_height: 164\n"
+      "  border: 0\n"
+      "  round_corner: 0\n"
+      "  round_corner_ex: 0\n"
+      "  shadow_radius: 0\n"
+      "  font_face: \"Arial:0000:007f,幼圆\"\n"
+      "  font_point: 12\n"
+      "  label_format: \"%s.\"\n"
+      "  separator_color: \"0xFF112233\"\n"
+      "  separator_left: 16\n"
+      "  separator_right: 24\n"
+      "  rows:\n"
+      "    preedit_margins: [94, 0, 48, 39]\n"
+      "    candidate_margins: [22, 14, 46, 0]\n"
+      "    font_size_px: 16\n"
+      "dark:\n"
+      "  background:\n"
+      "    repeat_y: tile\n"
+      "  sprites: []\n"
+      "  layout:\n"
+      "    font_point: 14\n";
+
+  SkinManifest m;
+  std::string err;
+  BOOST_TEST(ParseSkinManifestYaml(ext_yaml, "wave-a-full", &m, &err));
+  BOOST_TEST(m.light.background_repeat_x == SkinBgRepeat::Tile);
+  BOOST_TEST(m.light.background_repeat_y == SkinBgRepeat::Stretch);
+  BOOST_TEST(m.light.background_padding == (SkinInsets{46, 94, 270, 512}));
+  BOOST_TEST(m.light.has_preedit_background());
+  BOOST_TEST(m.light.preedit_background.image == L"pbg.png");
+  BOOST_TEST(m.light.preedit_background.repeat_y == SkinBgRepeat::Tile);
+  BOOST_TEST_EQ(m.light.sprites.size(), 4u);
+  BOOST_TEST(m.light.sprites[0].image == L"s1.png");
+  BOOST_TEST(m.light.sprites[3].image == L"s4.png");
+  BOOST_TEST_EQ(m.light.layout.mask, kSkinLayoutAllMask);
+  BOOST_TEST(!m.light.layout.inline_preedit);
+  BOOST_TEST(m.light.layout.horizontal);
+  BOOST_TEST_EQ(m.light.layout.spacing, 22);
+  BOOST_TEST_EQ(m.light.layout.candidate_spacing, 25);
+  BOOST_TEST(m.light.layout.font_face == L"Arial:0000:007f,幼圆");
+  BOOST_TEST_EQ(m.light.layout.font_point, 12);
+  BOOST_TEST(m.light.layout.label_format == L"%s.");
+  BOOST_TEST_EQ(m.light.layout.separator_color, 0xFF112233u);
+  BOOST_TEST_EQ(m.light.layout.separator_left, 16);
+  BOOST_TEST_EQ(m.light.layout.separator_right, 24);
+  BOOST_TEST(m.light.layout.rows.present);
+  // Sogou [top, bottom, left, right] -> SkinInsets{left, top, right, bottom}
+  BOOST_TEST(m.light.layout.rows.preedit_margins ==
+             (SkinInsets{48, 94, 39, 0}));
+  BOOST_TEST(m.light.layout.rows.candidate_margins ==
+             (SkinInsets{46, 22, 0, 14}));
+  BOOST_TEST_EQ(m.light.layout.rows.font_size_px, 16);
+
+  // Dark inherited everything except overrides; explicit sprites: [] cleared light sprites!
+  BOOST_TEST(m.dark.background_repeat_x == SkinBgRepeat::Tile);
+  BOOST_TEST(m.dark.background_repeat_y == SkinBgRepeat::Tile);
+  BOOST_TEST(m.dark.sprites.empty());
+  BOOST_TEST(m.dark.has_preedit_background());
+  BOOST_TEST_EQ(m.dark.layout.font_point, 14);
+  BOOST_TEST(m.dark.layout.rows == m.light.layout.rows);
+
+  // Round-trip through SerializeSkinDraftYaml -> ParseSkinManifestYaml
+  SkinDraft draft;
+  draft.skin_id = "wave-a-full";
+  draft.name = m.name;
+  draft.author = m.author;
+  draft.light = m.light;
+  draft.dark = m.dark;
+  draft.has_dark_override = true;
+  auto add_dummy_asset = [&](const std::wstring& fname, uint32_t w, uint32_t h) {
+    SkinDraftAsset a;
+    a.asset_id = "a-" + std::to_string(draft.assets.size() + 1);
+    a.filename = fname;
+    a.width = w;
+    a.height = h;
+    draft.assets.push_back(std::move(a));
+  };
+  add_dummy_asset(L"bg.png", 352, 164);
+  add_dummy_asset(L"pbg.png", 100, 40);
+  add_dummy_asset(L"s1.png", 64, 64);
+  add_dummy_asset(L"s2.png", 64, 64);
+  add_dummy_asset(L"s3.png", 64, 64);
+  add_dummy_asset(L"s4.png", 64, 64);
+
+  std::string serialized;
+  BOOST_TEST(SerializeSkinDraftYaml(draft, &serialized, &err));
+  SkinManifest reparsed;
+  BOOST_TEST(ParseSkinManifestYaml(serialized, "wave-a-full", &reparsed, &err));
+  BOOST_TEST(reparsed.light == m.light);
+  BOOST_TEST(reparsed.dark == m.dark);
+
+  // 2) Rejections: sprite + sprites conflict, 5 sprites, empty light sprites,
+  //    label_format injection, bad font_face, padding 513, bad repeat, bad rows
+  SkinManifest bad;
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nsprite:\n  image: \"a.png\"\nsprites:\n  - image: \"b.png\"\n",
+      "bad-both", &bad));
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"bg.png\"\nsprites: []\n",
+      "bad-empty-light", &bad));
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nsprites:\n"
+      "  - image: \"a.png\"\n  - image: \"b.png\"\n  - image: \"c.png\"\n"
+      "  - image: \"d.png\"\n  - image: \"e.png\"\n",
+      "bad-5-sprites", &bad));
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"bg.png\"\n  repeat_x: mirror\n",
+      "bad-rep", &bad));
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"bg.png\"\n  padding: [0, 0, 513, 0]\n",
+      "bad-pad513", &bad));
+
+  // Strict label_format checks
+  BOOST_TEST(IsValidSkinLabelFormat(L"%s."));
+  BOOST_TEST(IsValidSkinLabelFormat(L"[%s]"));
+  BOOST_TEST(IsValidSkinLabelFormat(L"%% %s %%"));
+  BOOST_TEST(!IsValidSkinLabelFormat(L""));
+  BOOST_TEST(!IsValidSkinLabelFormat(L"abc"));
+  BOOST_TEST(!IsValidSkinLabelFormat(L"%n"));
+  BOOST_TEST(!IsValidSkinLabelFormat(L"%d"));
+  BOOST_TEST(!IsValidSkinLabelFormat(L"%ls"));
+  BOOST_TEST(!IsValidSkinLabelFormat(L"%1$s"));
+  BOOST_TEST(!IsValidSkinLabelFormat(L"%s%s"));
+  BOOST_TEST(!IsValidSkinLabelFormat(L"%s%"));
+  BOOST_TEST(!IsValidSkinLabelFormat(std::wstring(31, L'a') + L"%s"));  // 33 > 32
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"bg.png\"\nlayout:\n  label_format: \"%n\"\n",
+      "bad-fmt-n", &bad));
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"bg.png\"\nlayout:\n  label_format: \"%s%s\"\n",
+      "bad-fmt-2s", &bad));
+
+  // Strict font_face & font_point checks
+  BOOST_TEST(IsValidSkinFontFace(L"Arial:0000:007f,幼圆"));
+  BOOST_TEST(!IsValidSkinFontFace(L""));
+  BOOST_TEST(!IsValidSkinFontFace(L",Arial"));
+  BOOST_TEST(!IsValidSkinFontFace(L"Arial,"));
+  BOOST_TEST(!IsValidSkinFontFace(L"Arial\nSimHei"));
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"bg.png\"\nlayout:\n  font_point: 0\n",
+      "bad-fp0", &bad));
+  BOOST_TEST(!ParseSkinManifestYaml(
+      "version: 1\nbackground:\n  image: \"bg.png\"\nlayout:\n  font_point: 97\n",
+      "bad-fp97", &bad));
+
+  // 3) Manifest 512-scalar ceiling vs general 256-scalar ceiling!
+  // Build a valid manifest with ~300 scalars (> 256, <= 512) using two full
+  // variants + 4 sprites + all colors + full layout.
+  std::ostringstream big_manifest;
+  big_manifest << "version: 1\nname: \"Big\"\nauthor: \"A\"\n";
+  auto emit_full_variant = [&](const char* ind) {
+    big_manifest << ind << "background:\n"
+                 << ind << "  image: \"bg.png\"\n"
+                 << ind << "  mode: nine_slice\n"
+                 << ind << "  repeat_x: tile\n"
+                 << ind << "  repeat_y: tile\n"
+                 << ind << "  slice: [1, 2, 3, 4]\n"
+                 << ind << "  padding: [5, 6, 7, 8]\n"
+                 << ind << "preedit_background:\n"
+                 << ind << "  image: \"pbg.png\"\n"
+                 << ind << "  mode: nine_slice\n"
+                 << ind << "  slice: [1, 1, 1, 1]\n"
+                 << ind << "  padding: [2, 2, 2, 2]\n"
+                 << ind << "sprites:\n";
+    for (int i = 0; i < 4; ++i) {
+      big_manifest << ind << "  - image: \"s" << i << ".png\"\n"
+                   << ind << "    anchor: top_right\n"
+                   << ind << "    pivot: bottom_left\n"
+                   << ind << "    offset: [1, 2]\n"
+                   << ind << "    scale: 1.0\n"
+                   << ind << "    z_order: foreground\n";
+    }
+    big_manifest << ind << "colors:\n"
+                 << ind << "  color_format: abgr\n";
+    for (const auto& ck : GetColorKeys()) {
+      big_manifest << ind << "  " << ck << ": \"0xFF112233\"\n";
+    }
+    big_manifest << ind << "layout:\n"
+                 << ind << "  inline_preedit: false\n"
+                 << ind << "  horizontal: true\n"
+                 << ind << "  spacing: 10\n"
+                 << ind << "  candidate_spacing: 20\n"
+                 << ind << "  hilite_spacing: 0\n"
+                 << ind << "  margin_x: 1\n"
+                 << ind << "  margin_y: 2\n"
+                 << ind << "  hilite_padding_x: 3\n"
+                 << ind << "  hilite_padding_y: 4\n"
+                 << ind << "  min_width: 100\n"
+                 << ind << "  min_height: 50\n"
+                 << ind << "  border: 0\n"
+                 << ind << "  round_corner: 0\n"
+                 << ind << "  round_corner_ex: 0\n"
+                 << ind << "  shadow_radius: 0\n"
+                 << ind << "  font_face: \"Arial\"\n"
+                 << ind << "  font_point: 12\n"
+                 << ind << "  label_format: \"%s.\"\n"
+                 << ind << "  separator_color: \"0xFF000000\"\n"
+                 << ind << "  separator_left: 5\n"
+                 << ind << "  separator_right: 5\n"
+                 << ind << "  rows:\n"
+                 << ind << "    preedit_margins: [1, 2, 3, 4]\n"
+                 << ind << "    candidate_margins: [5, 6, 7, 8]\n"
+                 << ind << "    font_size_px: 16\n";
+  };
+  emit_full_variant("");
+  big_manifest << "dark:\n";
+  emit_full_variant("  ");
+  // Add an ignored forward-compatible v1 sequence so total scalar count sits
+  // strictly between 256 (general YAML limit) and 512 (manifest limit).
+  big_manifest << "extra_meta: [";
+  for (int i = 0; i < 80; ++i) {
+    if (i > 0)
+      big_manifest << ",";
+    big_manifest << i;
+  }
+  big_manifest << "]\n";
+
+  const std::string big_str = big_manifest.str();
+  // General YAML limit (256 scalars) MUST reject this large document,
+  // while ParseSkinManifestYaml (512 scalars) MUST accept it!
+  {
+    SkinYamlNode root;
+    SkinYamlError yerr = SkinYamlError::kOk;
+    BOOST_TEST(!ParseSkinYamlDocument(big_str, SkinYamlLimits{}, &root, &yerr));
+    BOOST_TEST(yerr == SkinYamlError::kMaxScalarsExceeded);
+  }
+  {
+    SkinManifest big_m;
+    BOOST_TEST(ParseSkinManifestYaml(big_str, "big-manifest", &big_m, &err));
+    BOOST_TEST_EQ(big_m.light.sprites.size(), 4u);
+    BOOST_TEST_EQ(big_m.dark.sprites.size(), 4u);
+  }
+}
+
+void TestWaveAExtendedWireProtocolV2() {
+  // 1) Ordinary v1 skin MUST still emit "1|..."
+  {
+    const SkinStyle v1 = MakeSampleFullSkin();
+    std::wstring wire;
+    BOOST_TEST(EncodeSkinWireRecord(std::make_shared<const SkinStyle>(v1), &wire));
+    BOOST_TEST(wire.size() >= 2 && wire[0] == L'1' && wire[1] == L'|');
+    SkinStylePtr decoded;
+    BOOST_TEST(DecodeSkinWireRecord(wire, &decoded) ==
+               SkinWireDecodeStatus::kSkin);
+    BOOST_TEST(decoded && *decoded == v1);
+  }
+
+  // 2) Worst-case extended skin: 64-char skin_id, 2 backgrounds with 128-unit
+  //    CJK filenames + Tile repeat, 4 sprites with 128-unit CJK filenames, all
+  //    22 colors, ALL 21 layout fields with 128-unit font_face & 32-unit
+  //    label_format + rows. Must fit <= 3070 decoded bytes & <= 4096 wchars!
+  SkinStyle worst;
+  worst.version = kSkinFormatVersion;
+  worst.root = SkinRootKind::Shared;
+  worst.skin_id = std::string(kSkinIdMaxLength, 'a');
+  worst.variant = SkinVariant::Dark;
+  worst.revision = 0x123456789ABCDEF0ULL;
+
+  auto make_max_cjk_name = [](wchar_t tag) {
+    std::wstring n(kSkinAssetFilenameMaxUnits - 5, L'初');
+    n.push_back(tag);
+    n.append(L".png");
+    return n;
+  };
+
+  worst.has_background = true;
+  worst.background.asset = {worst.root, worst.skin_id, make_max_cjk_name(L'0'),
+                            400, 200, 100000, 0x1111ULL};
+  worst.background.mode = SkinBgMode::NineSlice;
+  worst.background.repeat_x = SkinBgRepeat::Tile;
+  worst.background.repeat_y = SkinBgRepeat::Tile;
+  worst.background.slice = {65, 136, 280, 22};
+  worst.background.padding = {46, 94, 512, 14};
+
+  worst.has_preedit_background = true;
+  worst.preedit_background.asset = {worst.root, worst.skin_id,
+                                    make_max_cjk_name(L'1'), 300, 80, 50000,
+                                    0x2222ULL};
+  worst.preedit_background.mode = SkinBgMode::NineSlice;
+  worst.preedit_background.repeat_x = SkinBgRepeat::Tile;
+  worst.preedit_background.repeat_y = SkinBgRepeat::Stretch;
+  worst.preedit_background.slice = {10, 10, 10, 10};
+  worst.preedit_background.padding = {12, 8, 12, 8};
+
+  for (int i = 0; i < 4; ++i) {
+    SkinSprite sp;
+    sp.asset = {worst.root, worst.skin_id,
+                make_max_cjk_name(static_cast<wchar_t>(L'2' + i)), 181, 154,
+                786852, 0x3333ULL + i};
+    sp.anchor = static_cast<SkinAnchor>(i);
+    sp.pivot = static_cast<SkinAnchor>(8 - i);
+    sp.offset_x = -4096 + i * 1000;
+    sp.offset_y = 4096 - i * 1000;
+    sp.scale_thousandths = 50 + i * 1000;
+    sp.z_order = (i % 2 == 0) ? SkinSpriteZOrder::Foreground
+                              : SkinSpriteZOrder::BehindText;
+    worst.sprites.push_back(std::move(sp));
+  }
+
+  worst.color_mask = kSkinColorAllMask;
+  for (size_t i = 0; i < kSkinColorCount; ++i) {
+    worst.colors[i] = 0xFF000000u | static_cast<uint32_t>(i * 0x010203u);
+  }
+
+  auto& l = worst.layout;
+  l.mask = kSkinLayoutAllMask;
+  l.inline_preedit = false;
+  l.horizontal = true;
+  l.spacing = 512;
+  l.candidate_spacing = 25;
+  l.hilite_spacing = 12;
+  l.margin_x = 512;
+  l.margin_y = 512;
+  l.hilite_padding_x = 64;
+  l.hilite_padding_y = 32;
+  l.min_width = 4096;
+  l.min_height = 4096;
+  l.border = 256;
+  l.round_corner = 256;
+  l.round_corner_ex = 256;
+  l.shadow_radius = 256;
+  l.font_face = std::wstring(kSkinLayoutFontFaceMaxUnits, L'幼');
+  l.font_point = 96;
+  l.label_format = std::wstring(kSkinLayoutLabelFormatMaxUnits - 2, L'x') + L"%s";
+  l.separator_color = 0x80ABCDEFu;
+  l.separator_left = 512;
+  l.separator_right = 512;
+  l.rows.present = true;
+  l.rows.preedit_margins = {48, 94, 39, 0};
+  l.rows.candidate_margins = {46, 22, 0, 14};
+  l.rows.font_size_px = 128;
+
+  BOOST_TEST(IsValidSkinStyle(worst));
+
+  const SkinStylePtr worst_ptr = std::make_shared<const SkinStyle>(worst);
+  std::wstring wire_v2;
+  BOOST_TEST(EncodeSkinWireRecord(worst_ptr, &wire_v2));
+  BOOST_TEST(wire_v2.size() >= 2 && wire_v2[0] == L'2' && wire_v2[1] == L'|');
+  BOOST_TEST(wire_v2.size() <= kSkinWireMaxLength);
+
+  // Check decoded byte count <= 3070
+  std::vector<uint8_t> raw_v2;
+  std::string b64_ascii;
+  b64_ascii.reserve(wire_v2.size() - 2);
+  for (size_t i = 2; i < wire_v2.size(); ++i)
+    b64_ascii.push_back(static_cast<char>(wire_v2[i]));
+  BOOST_TEST(hare::DecodeBase64Url(b64_ascii, &raw_v2));
+  BOOST_TEST(raw_v2.size() <= kSkinWireV2MaxDecodedBytes);
+
+  SkinStylePtr decoded_worst;
+  BOOST_TEST(DecodeSkinWireRecord(wire_v2, &decoded_worst) ==
+             SkinWireDecodeStatus::kSkin);
+  BOOST_TEST(decoded_worst && *decoded_worst == worst);
+
+  // 3) Corrupt v2 rejections
+  SkinStylePtr bad_out;
+  BOOST_TEST(DecodeSkinWireRecord(L"2|", &bad_out) ==
+             SkinWireDecodeStatus::kInvalid);
+  BOOST_TEST(DecodeSkinWireRecord(L"2|A", &bad_out) ==
+             SkinWireDecodeStatus::kInvalid);  // len % 4 == 1
+  BOOST_TEST(DecodeSkinWireRecord(L"2|AAAA=", &bad_out) ==
+             SkinWireDecodeStatus::kInvalid);  // padding forbidden
+  BOOST_TEST(DecodeSkinWireRecord(L"2|AB+/", &bad_out) ==
+             SkinWireDecodeStatus::kInvalid);  // non-base64url chars
+  // Non-canonical trailing bits (2-char Base64URL with low 4 bits non-zero)
+  BOOST_TEST(DecodeSkinWireRecord(L"2|AB", &bad_out) ==
+             SkinWireDecodeStatus::kInvalid);
+  // Trailing extra byte appended to valid v2 payload
+  {
+    std::vector<uint8_t> trailing = raw_v2;
+    trailing.push_back(0x00);
+    std::string enc = hare::EncodeBase64Url(trailing.data(), trailing.size());
+    std::wstring w = L"2|" + std::wstring(enc.begin(), enc.end());
+    BOOST_TEST(DecodeSkinWireRecord(w, &bad_out) ==
+               SkinWireDecodeStatus::kInvalid);
+  }
+  // Unknown bg_flags bit (offset: 1 root + 1 variant + 8 rev + 1 id_len + 64 id = 75)
+  {
+    std::vector<uint8_t> bad_flags = raw_v2;
+    bad_flags[75] |= 0x80u;
+    std::string enc = hare::EncodeBase64Url(bad_flags.data(), bad_flags.size());
+    std::wstring w = L"2|" + std::wstring(enc.begin(), enc.end());
+    BOOST_TEST(DecodeSkinWireRecord(w, &bad_out) ==
+               SkinWireDecodeStatus::kInvalid);
+  }
+  // Oversized decoded payload (3071 bytes -> > 3070 cap)
+  {
+    std::vector<uint8_t> huge(kSkinWireV2MaxDecodedBytes + 1, 0);
+    std::string enc = hare::EncodeBase64Url(huge.data(), huge.size());
+    std::wstring w = L"2|" + std::wstring(enc.begin(), enc.end());
+    BOOST_TEST(DecodeSkinWireRecord(w, &bad_out) ==
+               SkinWireDecodeStatus::kInvalid);
+  }
+
+  // 4) Overflow fallback with v2 never truncates candidates
+  {
+    std::vector<const char*> actions = {"ctx", "style"};
+    std::wstring body = L"ctx.preedit=";
+    const size_t base_overhead = ComputeResponseLengthWchars(actions, body);
+    const size_t pad = kSkinPipeResponseCapacityWchars - base_overhead - 100;
+    body.append(pad, L'Z');
+    body.push_back(L'\n');
+    const std::wstring orig_body = body;
+
+    const auto res = TryAppendSkinResponseAction(
+        actions, body, worst_ptr, kSkinPipeResponseCapacityWchars);
+    BOOST_TEST(res == SkinResponseAppendResult::kAppendedClear);
+    BOOST_TEST(body.compare(0, orig_body.size(), orig_body) == 0);
+    BOOST_TEST(body.substr(orig_body.size()) == L"skin=0\n");
+  }
+
+  // 5) Boost UIStyle archive MUST remain byte-identical with extended v2 skin!
+  {
+    UIStyle plain;
+    plain.font_face = L"Microsoft YaHei";
+    plain.font_point = 14;
+    UIStyle with_ext = plain;
+    with_ext.skin = worst_ptr;
+
+    std::wostringstream s1;
+    {
+      boost::archive::text_woarchive oa(s1);
+      oa << plain;
+    }
+    std::wostringstream s2;
+    {
+      boost::archive::text_woarchive oa(s2);
+      oa << with_ext;
+    }
+    BOOST_TEST(s1.str() == s2.str());
+
+    // ResponseParser end-to-end with v2 record and invalid v2 degradation
+    std::wstring commit;
+    Context ctx;
+    Status status;
+    Config cfg;
+    UIStyle client_style;
+    std::wstring resp = L"action=style,skin\nstyle=" + s1.str() + L"\nskin=" +
+                        wire_v2 + L"\n.\n";
+    ResponseParser parser(&commit, &ctx, &status, &cfg, &client_style);
+    BOOST_TEST(parser(&resp[0], static_cast<UINT>(resp.size())));
+    BOOST_TEST(client_style.skin != nullptr);
+    BOOST_TEST(*client_style.skin == worst);
+
+    std::wstring bad_resp =
+        L"action=commit,skin\ncommit=测试\nskin=2|INVALID!!!\n.\n";
+    ResponseParser parser2(&commit, &ctx, &status, &cfg, &client_style);
+    BOOST_TEST(parser2(&bad_resp[0], static_cast<UINT>(bad_resp.size())));
+    BOOST_TEST(commit == L"测试");
+    BOOST_TEST(client_style.skin == nullptr);
+  }
+}
+
+namespace {
+
+uint32_t TestCrc32(const char type[4], const uint8_t* data, size_t len) {
+  uint32_t crc = 0xFFFFFFFFu;
+  auto step = [&](uint8_t b) {
+    crc ^= b;
+    for (int i = 0; i < 8; ++i)
+      crc = (crc & 1u) ? (0xEDB88320u ^ (crc >> 1)) : (crc >> 1);
+  };
+  for (int i = 0; i < 4; ++i)
+    step(static_cast<uint8_t>(type[i]));
+  for (size_t i = 0; i < len; ++i)
+    step(data[i]);
+  return crc ^ 0xFFFFFFFFu;
+}
+
+void AppendBE32Test(std::vector<uint8_t>* out, uint32_t v) {
+  out->push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+  out->push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+  out->push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+  out->push_back(static_cast<uint8_t>(v & 0xFFu));
+}
+
+void AppendBE16Test(std::vector<uint8_t>* out, uint16_t v) {
+  out->push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+  out->push_back(static_cast<uint8_t>(v & 0xFFu));
+}
+
+void AppendPngChunkTest(std::vector<uint8_t>* out,
+                        const char type[4],
+                        const uint8_t* data,
+                        size_t len) {
+  AppendBE32Test(out, static_cast<uint32_t>(len));
+  out->insert(out->end(), reinterpret_cast<const uint8_t*>(type),
+              reinterpret_cast<const uint8_t*>(type) + 4);
+  if (len > 0 && data)
+    out->insert(out->end(), data, data + len);
+  AppendBE32Test(out, TestCrc32(type, data, len));
+}
+
+std::vector<uint8_t> EncodeSolidRgbaPngWic(IWICImagingFactory* wic,
+                                           uint32_t w,
+                                           uint32_t h,
+                                           uint8_t r,
+                                           uint8_t g,
+                                           uint8_t b,
+                                           uint8_t a) {
+  std::vector<uint8_t> bgra(static_cast<size_t>(w) * h * 4u);
+  for (size_t i = 0; i < bgra.size(); i += 4) {
+    bgra[i + 0] = b;
+    bgra[i + 1] = g;
+    bgra[i + 2] = r;
+    bgra[i + 3] = a;
+  }
+  Microsoft::WRL::ComPtr<IStream> stream;
+  BOOST_TEST(SUCCEEDED(
+      CreateStreamOnHGlobal(nullptr, TRUE, stream.ReleaseAndGetAddressOf())));
+  Microsoft::WRL::ComPtr<IWICBitmapEncoder> enc;
+  BOOST_TEST(SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr,
+                                          enc.ReleaseAndGetAddressOf())));
+  BOOST_TEST(SUCCEEDED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)));
+  Microsoft::WRL::ComPtr<IWICBitmapFrameEncode> frame;
+  BOOST_TEST(
+      SUCCEEDED(enc->CreateNewFrame(frame.ReleaseAndGetAddressOf(), nullptr)));
+  BOOST_TEST(SUCCEEDED(frame->Initialize(nullptr)));
+  BOOST_TEST(SUCCEEDED(frame->SetSize(w, h)));
+  WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+  BOOST_TEST(SUCCEEDED(frame->SetPixelFormat(&fmt)));
+  BOOST_TEST(SUCCEEDED(frame->WritePixels(h, w * 4u,
+                                          static_cast<UINT>(bgra.size()),
+                                          bgra.data())));
+  BOOST_TEST(SUCCEEDED(frame->Commit()));
+  BOOST_TEST(SUCCEEDED(enc->Commit()));
+  STATSTG st{};
+  BOOST_TEST(SUCCEEDED(stream->Stat(&st, STATFLAG_NONAME)));
+  LARGE_INTEGER zero{};
+  BOOST_TEST(SUCCEEDED(stream->Seek(zero, STREAM_SEEK_SET, nullptr)));
+  std::vector<uint8_t> png(static_cast<size_t>(st.cbSize.QuadPart));
+  ULONG got = 0;
+  BOOST_TEST(SUCCEEDED(
+      stream->Read(png.data(), static_cast<ULONG>(png.size()), &got)));
+  return png;
+}
+
+std::vector<uint8_t> ExtractIdatPayload(const std::vector<uint8_t>& png) {
+  std::vector<uint8_t> out;
+  size_t off = 8;
+  while (off + 12 <= png.size()) {
+    const uint32_t len = (static_cast<uint32_t>(png[off]) << 24) |
+                         (static_cast<uint32_t>(png[off + 1]) << 16) |
+                         (static_cast<uint32_t>(png[off + 2]) << 8) |
+                         png[off + 3];
+    const char* type = reinterpret_cast<const char*>(png.data() + off + 4);
+    if (std::memcmp(type, "IDAT", 4) == 0) {
+      out.insert(out.end(), png.data() + off + 8, png.data() + off + 8 + len);
+    }
+    off += 12 + len;
+  }
+  return out;
+}
+
+struct SyntheticFrameSpec {
+  uint32_t w = 4;
+  uint32_t h = 4;
+  uint32_t x = 0;
+  uint32_t y = 0;
+  uint16_t delay_num = 50;
+  uint16_t delay_den = 1000;
+  uint8_t dispose_op = 0;
+  uint8_t blend_op = 0;
+  uint8_t r = 0, g = 0, b = 0, a = 255;
+};
+
+std::vector<uint8_t> BuildSyntheticApng(
+    IWICImagingFactory* wic,
+    uint32_t canvas_w,
+    uint32_t canvas_h,
+    uint32_t num_plays,
+    const std::vector<SyntheticFrameSpec>& frames,
+    bool separate_poster = false,
+    bool inject_text_chunk = false) {
+  static constexpr uint8_t kSig[8] = {0x89, 'P', 'N', 'G',
+                                      0x0D, 0x0A, 0x1A, 0x0A};
+  std::vector<uint8_t> out(kSig, kSig + 8);
+
+  // IHDR: 8-bit RGBA (color_type = 6)
+  std::vector<uint8_t> ihdr;
+  AppendBE32Test(&ihdr, canvas_w);
+  AppendBE32Test(&ihdr, canvas_h);
+  ihdr.push_back(8);  // bit depth
+  ihdr.push_back(6);  // RGBA
+  ihdr.push_back(0);
+  ihdr.push_back(0);
+  ihdr.push_back(0);
+  AppendPngChunkTest(&out, "IHDR", ihdr.data(), ihdr.size());
+
+  if (inject_text_chunk) {
+    const char txt[] = "Comment\0Hello";
+    AppendPngChunkTest(&out, "tEXt", reinterpret_cast<const uint8_t*>(txt),
+                       sizeof(txt) - 1);
+  }
+
+  std::vector<uint8_t> actl;
+  AppendBE32Test(&actl, static_cast<uint32_t>(frames.size()));
+  AppendBE32Test(&actl, num_plays);
+  AppendPngChunkTest(&out, "acTL", actl.data(), actl.size());
+
+  uint32_t seq = 0;
+  auto emit_fctl = [&](const SyntheticFrameSpec& f) {
+    std::vector<uint8_t> fctl;
+    AppendBE32Test(&fctl, seq++);
+    AppendBE32Test(&fctl, f.w);
+    AppendBE32Test(&fctl, f.h);
+    AppendBE32Test(&fctl, f.x);
+    AppendBE32Test(&fctl, f.y);
+    AppendBE16Test(&fctl, f.delay_num);
+    AppendBE16Test(&fctl, f.delay_den);
+    fctl.push_back(f.dispose_op);
+    fctl.push_back(f.blend_op);
+    AppendPngChunkTest(&out, "fcTL", fctl.data(), fctl.size());
+  };
+
+  if (separate_poster) {
+    auto poster_png =
+        EncodeSolidRgbaPngWic(wic, canvas_w, canvas_h, 99, 88, 77, 255);
+    auto poster_idat = ExtractIdatPayload(poster_png);
+    AppendPngChunkTest(&out, "IDAT", poster_idat.data(), poster_idat.size());
+    for (const auto& f : frames) {
+      emit_fctl(f);
+      auto fpng = EncodeSolidRgbaPngWic(wic, f.w, f.h, f.r, f.g, f.b, f.a);
+      auto fdata = ExtractIdatPayload(fpng);
+      std::vector<uint8_t> fdat;
+      AppendBE32Test(&fdat, seq++);
+      fdat.insert(fdat.end(), fdata.begin(), fdata.end());
+      AppendPngChunkTest(&out, "fdAT", fdat.data(), fdat.size());
+    }
+  } else {
+    emit_fctl(frames[0]);
+    auto f0_png = EncodeSolidRgbaPngWic(wic, frames[0].w, frames[0].h,
+                                        frames[0].r, frames[0].g, frames[0].b,
+                                        frames[0].a);
+    auto f0_idat = ExtractIdatPayload(f0_png);
+    AppendPngChunkTest(&out, "IDAT", f0_idat.data(), f0_idat.size());
+    for (size_t i = 1; i < frames.size(); ++i) {
+      const auto& f = frames[i];
+      emit_fctl(f);
+      auto fpng = EncodeSolidRgbaPngWic(wic, f.w, f.h, f.r, f.g, f.b, f.a);
+      auto fdata = ExtractIdatPayload(fpng);
+      std::vector<uint8_t> fdat;
+      AppendBE32Test(&fdat, seq++);
+      fdat.insert(fdat.end(), fdata.begin(), fdata.end());
+      AppendPngChunkTest(&out, "fdAT", fdat.data(), fdat.size());
+    }
+  }
+
+  AppendPngChunkTest(&out, "IEND", nullptr, 0);
+  return out;
+}
+
+}  // namespace
+
+void TestWaveAApngCoreAndAnimationCache() {
+  Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+  BOOST_TEST(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                        CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(wic.ReleaseAndGetAddressOf()))));
+
+  // 1) Real Miku APNG fixture (when present in .temp\miku-inspect\ov_custom01.png)
+  const fs::path miku_apng_path =
+      L"D:\\Work\\Test\\Indie\\Hare\\.temp\\miku-inspect\\ov_custom01.png";
+  if (fs::exists(miku_apng_path)) {
+    std::ifstream ifs(miku_apng_path, std::ios::binary);
+    std::vector<uint8_t> miku_bytes((std::istreambuf_iterator<char>(ifs)),
+                                    std::istreambuf_iterator<char>());
+    BOOST_TEST(!miku_bytes.empty());
+
+    SkinPngLimits limits;
+    SkinPngInfo info;
+    std::string err;
+    BOOST_TEST(InspectSkinPng(miku_bytes, limits, &info, &err));
+    BOOST_TEST(info.has_actl);
+    BOOST_TEST(info.is_animated);
+    BOOST_TEST_EQ(info.width, 181u);
+    BOOST_TEST_EQ(info.height, 154u);
+    BOOST_TEST_EQ(info.num_frames, 15u);
+    BOOST_TEST_EQ(info.num_plays, 0u);
+    BOOST_TEST_EQ(info.total_frame_memory_bytes, 1672440ULL);
+    BOOST_TEST_EQ(info.cycle_duration_ms, 1350ULL);
+
+    SkinAnimation anim;
+    uint64_t uid = 100;
+    BOOST_TEST(DecodeSkinPng(miku_bytes, limits, wic.Get(), 42, &uid, &anim,
+                             &err));
+    BOOST_TEST_EQ(anim.frames.size(), 15u);
+    BOOST_TEST_EQ(anim.width, 181u);
+    BOOST_TEST_EQ(anim.height, 154u);
+    BOOST_TEST_EQ(anim.retained_memory_bytes, 1672440ULL);
+    BOOST_TEST_EQ(anim.num_plays, 0u);
+    BOOST_TEST_EQ(anim.cycle_duration_ms, 1350ULL);
+    for (size_t i = 0; i < anim.frames.size(); ++i) {
+      BOOST_TEST_EQ(anim.frames[i]->width, 181u);
+      BOOST_TEST_EQ(anim.frames[i]->height, 154u);
+      BOOST_TEST_EQ(anim.frames[i]->pbgra.size(), 181u * 154u * 4u);
+      BOOST_TEST_EQ(anim.frames[i]->unique_id, 100ULL + i);
+    }
+
+    auto s0 = anim.FrameAt(0);
+    auto s89 = anim.FrameAt(89);
+    auto s90 = anim.FrameAt(90);
+    auto s1260 = anim.FrameAt(1260);
+    auto s1349 = anim.FrameAt(1349);
+    auto s1350 = anim.FrameAt(1350);
+    BOOST_TEST_EQ(s0.frame_index, 0u);
+    BOOST_TEST(s0.has_next_deadline && s0.next_deadline_ms == 90u);
+    BOOST_TEST_EQ(s89.frame_index, 0u);
+    BOOST_TEST(s89.has_next_deadline && s89.next_deadline_ms == 90u);
+    BOOST_TEST_EQ(s90.frame_index, 1u);
+    BOOST_TEST(s90.has_next_deadline && s90.next_deadline_ms == 180u);
+    BOOST_TEST_EQ(s1260.frame_index, 14u);
+    BOOST_TEST(s1260.has_next_deadline && s1260.next_deadline_ms == 1350u);
+    BOOST_TEST_EQ(s1349.frame_index, 14u);
+    BOOST_TEST(s1349.has_next_deadline && s1349.next_deadline_ms == 1350u);
+    BOOST_TEST_EQ(s1350.frame_index, 0u);
+    BOOST_TEST(!s1350.completed && s1350.has_next_deadline &&
+               s1350.next_deadline_ms == 1440u);
+
+    // Sanitize and verify re-decoded frames are pixel-identical!
+    std::vector<uint8_t> sanitized;
+    SkinPngInfo san_info;
+    BOOST_TEST(SanitizeSkinPng(miku_bytes, limits, wic.Get(), &sanitized,
+                               &san_info, &err));
+    BOOST_TEST_EQ(san_info.num_frames, 15u);
+    SkinAnimation anim2;
+    BOOST_TEST(DecodeSkinPng(sanitized, limits, wic.Get(), 42, nullptr, &anim2,
+                             &err));
+    BOOST_TEST_EQ(anim2.frames.size(), 15u);
+    for (size_t i = 0; i < 15; ++i) {
+      BOOST_TEST(anim2.frames[i]->pbgra == anim.frames[i]->pbgra);
+    }
+  }
+
+  // 2) Synthetic APNG: SOURCE vs OVER, NONE / BACKGROUND / PREVIOUS (including
+  //    frame-0 PREVIOUS == BACKGROUND), finite num_plays = 2, delay clamp
+  {
+    // Frame 0: 4x4 opaque blue (0, 0, 200, 255), dispose = PREVIOUS (on frame 0
+    //          acts as BACKGROUND!), delay = 0/100 -> clamped to 20ms.
+    // Frame 1: 4x4 opaque green (0, 200, 0, 255), dispose = NONE, delay = 10/0
+    //          (den=0 -> 100 -> 100ms).
+    // Frame 2: 2x2 rect at (1,1) semi-transparent red (200, 0, 0, 128),
+    //          blend = OVER, dispose = PREVIOUS, delay = 100/1 -> clamped 60000ms.
+    // Frame 3: 2x2 rect at (1,1) transparent (0, 0, 0, 0),
+    //          blend = SOURCE, dispose = BACKGROUND, delay = 50/1000 -> 50ms.
+    // Frame 4: 1x1 pixel at (0,0) opaque white, blend = SOURCE, dispose = NONE.
+    std::vector<SyntheticFrameSpec> specs = {
+        {4, 4, 0, 0, 0, 100, 2, 0, 0, 0, 200, 255},
+        {4, 4, 0, 0, 10, 0, 0, 0, 0, 200, 0, 255},
+        {2, 2, 1, 1, 100, 1, 2, 1, 200, 0, 0, 128},
+        {2, 2, 1, 1, 50, 1000, 1, 0, 0, 0, 0, 0},
+        {1, 1, 0, 0, 50, 1000, 0, 0, 255, 255, 255, 255},
+    };
+    auto apng = BuildSyntheticApng(wic.Get(), 4, 4, 2, specs, false, true);
+
+    SkinPngLimits limits;
+    SkinAnimation anim;
+    std::string err;
+    BOOST_TEST(DecodeSkinPng(apng, limits, wic.Get(), 1, nullptr, &anim, &err));
+    BOOST_TEST_EQ(anim.frames.size(), 5u);
+    BOOST_TEST_EQ(anim.frame_delays_ms[0], 20u);     // 0/100 -> 20ms clamp
+    BOOST_TEST_EQ(anim.frame_delays_ms[1], 100u);    // 10/0 -> 10/100 -> 100ms
+    BOOST_TEST_EQ(anim.frame_delays_ms[2], 60000u);  // 100s -> 60000ms clamp
+    BOOST_TEST_EQ(anim.frame_delays_ms[3], 50u);
+
+    auto px = [&](size_t frame_i, uint32_t x, uint32_t y) {
+      const auto& buf = anim.frames[frame_i]->pbgra;
+      const size_t i = (static_cast<size_t>(y) * 4u + x) * 4u;
+      return std::array<uint8_t, 4>{buf[i], buf[i + 1], buf[i + 2], buf[i + 3]};
+    };
+
+    // Frame 0: solid blue (B=200, G=0, R=0, A=255)
+    BOOST_TEST((px(0, 1, 1) == std::array<uint8_t, 4>{200, 0, 0, 255}));
+    // Frame 1: solid green (frame 0 disposed to BACKGROUND, then frame 1 filled green)
+    BOOST_TEST((px(1, 1, 1) == std::array<uint8_t, 4>{0, 200, 0, 255}));
+    // Frame 2: (1,1) has 128-alpha red OVER opaque green; (0,0) stays green!
+    const auto p2_blend = px(2, 1, 1);
+    BOOST_TEST_EQ(p2_blend[3], 255u);  // opaque result
+    BOOST_TEST(p2_blend[1] >= 95u && p2_blend[1] <= 105u);  // ~100 green
+    BOOST_TEST(p2_blend[2] >= 95u && p2_blend[2] <= 105u);  // ~100 premul red
+    BOOST_TEST((px(2, 0, 0) == std::array<uint8_t, 4>{0, 200, 0, 255}));
+    // Frame 3: frame 2 disposed to PREVIOUS (restored green at 1,1), then frame 3
+    //          wrote transparent with SOURCE -> (1,1) MUST be (0,0,0,0), (0,0) still green!
+    BOOST_TEST((px(3, 1, 1) == std::array<uint8_t, 4>{0, 0, 0, 0}));
+    BOOST_TEST((px(3, 0, 0) == std::array<uint8_t, 4>{0, 200, 0, 255}));
+    // Frame 4: (0,0) white, (1,1) still transparent (from frame 3 BACKGROUND)
+    BOOST_TEST((px(4, 0, 0) == std::array<uint8_t, 4>{255, 255, 255, 255}));
+    BOOST_TEST((px(4, 1, 1) == std::array<uint8_t, 4>{0, 0, 0, 0}));
+
+    // Finite num_plays = 2 holds final frame with has_next_deadline == false
+    const uint64_t total = anim.cycle_duration_ms * 2ULL;
+    const auto done_sample = anim.FrameAt(total);
+    BOOST_TEST_EQ(done_sample.frame_index, 4u);
+    BOOST_TEST(done_sample.completed);
+    BOOST_TEST(!done_sample.has_next_deadline);
+
+    // Sanitizer strips injected tEXt chunk and re-decodes identically
+    std::vector<uint8_t> san;
+    BOOST_TEST(SanitizeSkinPng(apng, limits, wic.Get(), &san, nullptr, &err));
+    BOOST_TEST(san.size() < apng.size());
+    SkinAnimation san_anim;
+    BOOST_TEST(DecodeSkinPng(san, limits, wic.Get(), 1, nullptr, &san_anim, &err));
+    BOOST_TEST_EQ(san_anim.frames.size(), 5u);
+    for (size_t i = 0; i < 5; ++i)
+      BOOST_TEST(san_anim.frames[i]->pbgra == anim.frames[i]->pbgra);
+  }
+
+  // 3) Separate default poster IDAT (valid poster passes; corrupt poster fails)
+  {
+    std::vector<SyntheticFrameSpec> specs = {
+        {4, 4, 0, 0, 40, 1000, 0, 0, 10, 20, 30, 255},
+        {4, 4, 0, 0, 40, 1000, 0, 0, 40, 50, 60, 255},
+    };
+    auto poster_apng = BuildSyntheticApng(wic.Get(), 4, 4, 0, specs, true);
+    SkinPngLimits limits;
+    SkinPngInfo info;
+    SkinAnimation anim;
+    std::string err;
+    BOOST_TEST(InspectSkinPng(poster_apng, limits, &info, &err));
+    BOOST_TEST(info.has_separate_poster);
+    BOOST_TEST_EQ(info.num_frames, 2u);
+    BOOST_TEST(
+        DecodeSkinPng(poster_apng, limits, wic.Get(), 1, nullptr, &anim, &err));
+    BOOST_TEST_EQ(anim.frames.size(), 2u);
+    // Frame 0 is (B=30, G=20, R=10), NOT poster (B=77, G=88, R=99)!
+    BOOST_TEST_EQ(anim.frames[0]->pbgra[0], 30u);
+    BOOST_TEST_EQ(anim.frames[0]->pbgra[2], 10u);
+  }
+
+  // 4) Malformed APNG rejections (MUST fail explicitly, never fall back to frame 0!)
+  {
+    std::vector<SyntheticFrameSpec> two = {
+        {4, 4, 0, 0, 50, 1000, 0, 0, 10, 20, 30, 255},
+        {4, 4, 0, 0, 50, 1000, 0, 0, 40, 50, 60, 255},
+    };
+    auto good = BuildSyntheticApng(wic.Get(), 4, 4, 0, two);
+    SkinPngLimits limits;
+    SkinAnimation anim;
+    std::string err;
+
+    // 4a) Trailing garbage after IEND
+    {
+      auto trailing = good;
+      trailing.push_back(0x42);
+      BOOST_TEST(!InspectSkinPng(trailing, limits, nullptr, &err));
+      BOOST_TEST(!DecodeSkinPng(trailing, limits, wic.Get(), 1, nullptr, &anim,
+                                &err));
+    }
+    // 4b) Bad CRC (flip a byte inside acTL chunk data without updating CRC)
+    {
+      auto bad_crc = good;
+      // 8 sig + 25 IHDR + 8 acTL header = offset 41
+      bad_crc[41] ^= 0x01;
+      BOOST_TEST(!InspectSkinPng(bad_crc, limits, nullptr, &err));
+    }
+    // 4c) Sequence gap (replace second fcTL seq=1 with seq=2 + valid CRC)
+    {
+      auto seq_gap = good;
+      // Find second fcTL
+      size_t found = 0;
+      size_t off = 8;
+      while (off + 12 <= seq_gap.size()) {
+        const uint32_t len = (static_cast<uint32_t>(seq_gap[off]) << 24) |
+                             (static_cast<uint32_t>(seq_gap[off + 1]) << 16) |
+                             (static_cast<uint32_t>(seq_gap[off + 2]) << 8) |
+                             seq_gap[off + 3];
+        const char* type = reinterpret_cast<const char*>(seq_gap.data() + off + 4);
+        if (std::memcmp(type, "fcTL", 4) == 0 && ++found == 2) {
+          seq_gap[off + 11] = 2;  // seq 1 -> 2
+          const uint32_t crc = TestCrc32("fcTL", seq_gap.data() + off + 8, len);
+          seq_gap[off + 8 + len + 0] = static_cast<uint8_t>((crc >> 24) & 0xFF);
+          seq_gap[off + 8 + len + 1] = static_cast<uint8_t>((crc >> 16) & 0xFF);
+          seq_gap[off + 8 + len + 2] = static_cast<uint8_t>((crc >> 8) & 0xFF);
+          seq_gap[off + 8 + len + 3] = static_cast<uint8_t>(crc & 0xFF);
+          break;
+        }
+        off += 12 + len;
+      }
+      BOOST_TEST(!InspectSkinPng(seq_gap, limits, nullptr, &err));
+    }
+    // 4d) Duplicate acTL
+    {
+      auto dup_actl = good;
+      std::vector<uint8_t> extra_actl;
+      uint8_t actl_data[8] = {0, 0, 0, 2, 0, 0, 0, 0};
+      AppendPngChunkTest(&extra_actl, "acTL", actl_data, 8);
+      dup_actl.insert(dup_actl.begin() + 33, extra_actl.begin(),
+                      extra_actl.end());
+      BOOST_TEST(!InspectSkinPng(dup_actl, limits, nullptr, &err));
+    }
+    // 4e) fcTL out-of-canvas
+    {
+      std::vector<SyntheticFrameSpec> oob = {
+          {4, 4, 0, 0, 50, 1000, 0, 0, 10, 20, 30, 255},
+          {3, 2, 2, 0, 50, 1000, 0, 0, 40, 50, 60, 255},  // 2 + 3 = 5 > 4!
+      };
+      auto bad_oob = BuildSyntheticApng(wic.Get(), 4, 4, 0, oob);
+      BOOST_TEST(!InspectSkinPng(bad_oob, limits, nullptr, &err));
+    }
+    // 4f) > 64 frames (65 frames rejected)
+    {
+      std::vector<SyntheticFrameSpec> frames65(
+          65, SyntheticFrameSpec{2, 2, 0, 0, 50, 1000, 0, 0, 1, 2, 3, 255});
+      auto too_many = BuildSyntheticApng(wic.Get(), 2, 2, 0, frames65);
+      BOOST_TEST(!InspectSkinPng(too_many, limits, nullptr, &err));
+    }
+    // 4g) Invalid dispose_op / blend_op
+    {
+      std::vector<SyntheticFrameSpec> bad_op = {
+          {4, 4, 0, 0, 50, 1000, 3, 0, 10, 20, 30, 255},
+          {4, 4, 0, 0, 50, 1000, 0, 0, 40, 50, 60, 255},
+      };
+      auto b = BuildSyntheticApng(wic.Get(), 4, 4, 0, bad_op);
+      BOOST_TEST(!InspectSkinPng(b, limits, nullptr, &err));
+    }
+
+    // 4h) SkinSource::Prepare MUST reject malformed APNG (zero fallback to frame 0!)
+    {
+      auto trailing = good;
+      trailing.push_back(0xFF);
+      MemorySkinAssetProvider provider;
+      provider.PutAsset(SkinRootKind::User, "bad-apng", L"sp.png", trailing);
+      SkinStyle sk;
+      sk.root = SkinRootKind::User;
+      sk.skin_id = "bad-apng";
+      sk.revision = 1;
+      SkinSprite sp;
+      sp.asset = {SkinRootKind::User, "bad-apng", L"sp.png", 0, 0, 0, 1};
+      sk.sprites.push_back(sp);
+      SkinSource src;
+      auto prep = src.Prepare(sk, provider);
+      BOOST_TEST(!prep.ok);
+      BOOST_TEST(prep.frame == nullptr);
+    }
+  }
+
+  // 5) SkinSource multi-asset animation cache: independent deadlines, epoch
+  //    preservation on unchanged Prepare, unique bitmap IDs per frame, and
+  //    aggregate 32 MiB animated memory budget across distinct animated assets
+  {
+    auto bg_static = EncodeSolidRgbaPngWic(wic.Get(), 16, 16, 50, 60, 70, 255);
+    auto pbg_static = EncodeSolidRgbaPngWic(wic.Get(), 16, 8, 80, 90, 100, 255);
+    std::vector<SyntheticFrameSpec> sp1_specs = {
+        {8, 8, 0, 0, 60, 1000, 0, 0, 255, 0, 0, 255},
+        {8, 8, 0, 0, 60, 1000, 0, 0, 0, 255, 0, 255},
+    };
+    std::vector<SyntheticFrameSpec> sp2_specs = {
+        {8, 8, 0, 0, 100, 1000, 0, 0, 0, 0, 255, 255},
+        {8, 8, 0, 0, 100, 1000, 0, 0, 255, 255, 0, 255},
+    };
+    auto sp1_apng = BuildSyntheticApng(wic.Get(), 8, 8, 0, sp1_specs);
+    auto sp2_apng = BuildSyntheticApng(wic.Get(), 8, 8, 0, sp2_specs);
+
+    MemorySkinAssetProvider provider;
+    provider.PutAsset(SkinRootKind::User, "anim-multi", L"bg.png", bg_static);
+    provider.PutAsset(SkinRootKind::User, "anim-multi", L"pbg.png", pbg_static);
+    provider.PutAsset(SkinRootKind::User, "anim-multi", L"s1.png", sp1_apng);
+    provider.PutAsset(SkinRootKind::User, "anim-multi", L"s2.png", sp2_apng);
+
+    SkinStyle sk;
+    sk.root = SkinRootKind::User;
+    sk.skin_id = "anim-multi";
+    sk.revision = 500;
+    sk.has_background = true;
+    sk.background.asset = {SkinRootKind::User, "anim-multi", L"bg.png", 0, 0, 0, 1};
+    sk.has_preedit_background = true;
+    sk.preedit_background.asset = {SkinRootKind::User, "anim-multi", L"pbg.png", 0, 0, 0, 2};
+    SkinSprite s1;
+    s1.asset = {SkinRootKind::User, "anim-multi", L"s1.png", 0, 0, 0, 3};
+    SkinSprite s2;
+    s2.asset = {SkinRootKind::User, "anim-multi", L"s2.png", 0, 0, 0, 4};
+    sk.sprites.push_back(s1);
+    sk.sprites.push_back(s2);
+
+    SkinSource src;
+    auto prep1 = src.Prepare(sk, provider);
+    BOOST_TEST(prep1.ok && prep1.frame != nullptr);
+    BOOST_TEST(prep1.frame->background != nullptr);
+    BOOST_TEST(prep1.frame->preedit_background != nullptr);
+    BOOST_TEST_EQ(prep1.frame->sprites.size(), 2u);
+    BOOST_TEST(prep1.frame->is_animated);
+    BOOST_TEST(prep1.frame->has_next_deadline);
+    BOOST_TEST_EQ(prep1.frame->next_deadline_ms, 60u);
+    const auto epoch1 = src.AnimationEpoch();
+    const uint64_t decodes1 = src.Counters().wic_decodes;
+
+    // Repeated Prepare for unchanged style preserves animation epoch & hits cache
+    auto prep2 = src.Prepare(sk, provider);
+    BOOST_TEST(prep2.ok);
+    BOOST_TEST(src.AnimationEpoch() == epoch1);
+    BOOST_TEST_EQ(src.Counters().wic_decodes, decodes1);
+    BOOST_TEST_EQ(src.Counters().cache_hits, 1u);
+
+    // AdvanceAnimation: independent deadlines across sp1 (60ms) & sp2 (100ms)
+    auto f0 = src.AdvanceAnimation(0);
+    auto f60 = src.AdvanceAnimation(60);
+    auto f100 = src.AdvanceAnimation(100);
+    BOOST_TEST(f0->sprites[0]->unique_id != f60->sprites[0]->unique_id);
+    BOOST_TEST_EQ(f0->sprites[1]->unique_id, f60->sprites[1]->unique_id);
+    BOOST_TEST_EQ(f60->next_deadline_ms, 100u);
+    BOOST_TEST(f60->sprites[1]->unique_id != f100->sprites[1]->unique_id);
+    BOOST_TEST_EQ(f100->sprites[0]->unique_id, f60->sprites[0]->unique_id);
+    BOOST_TEST_EQ(f100->next_deadline_ms, 120u);
+
+    // Aggregate 32 MiB animated memory cap across 2 distinct animated assets:
+    // Each 1024x512x4 = 2 MiB per frame * 10 frames = 20 MiB (< 32 MiB individually,
+    // 40 MiB combined > 32 MiB -> MUST fail Prepare!)
+    std::vector<SyntheticFrameSpec> ten_big(
+        10, SyntheticFrameSpec{1024, 512, 0, 0, 50, 1000, 0, 0, 10, 20, 30, 255});
+    auto big_apng = BuildSyntheticApng(wic.Get(), 1024, 512, 0, ten_big);
+    provider.PutAsset(SkinRootKind::User, "anim-cap", L"a1.png", big_apng);
+    provider.PutAsset(SkinRootKind::User, "anim-cap", L"a2.png", big_apng);
+    SkinStyle cap_sk;
+    cap_sk.root = SkinRootKind::User;
+    cap_sk.skin_id = "anim-cap";
+    cap_sk.revision = 600;
+    SkinSprite ca1;
+    ca1.asset = {SkinRootKind::User, "anim-cap", L"a1.png", 0, 0, 0, 10};
+    SkinSprite ca2;
+    ca2.asset = {SkinRootKind::User, "anim-cap", L"a2.png", 0, 0, 0, 11};
+    cap_sk.sprites.push_back(ca1);
+    cap_sk.sprites.push_back(ca2);
+    auto cap_prep = src.Prepare(cap_sk, provider);
+    BOOST_TEST(!cap_prep.ok);
+    BOOST_TEST(cap_prep.error_detail.find("32 MiB") != std::string::npos);
+  }
+}
+
+struct SyntheticSkinEntry {
+  std::wstring name;
+  std::vector<uint8_t> content;
+};
+
+std::vector<uint8_t> BuildSkinV1InnerBuffer(
+    const std::vector<SyntheticSkinEntry>& entries) {
+  const uint32_t offset_table_size = static_cast<uint32_t>(entries.size() * 4);
+  std::vector<uint32_t> offsets;
+  offsets.reserve(entries.size());
+
+  std::vector<uint8_t> body;
+  const uint32_t data_start = 8u + offset_table_size;
+  for (const auto& e : entries) {
+    offsets.push_back(data_start + static_cast<uint32_t>(body.size()));
+    const uint32_t name_bytes = static_cast<uint32_t>(e.name.size() * 2);
+    AppendU32(&body, name_bytes);
+    for (wchar_t c : e.name) {
+      AppendU16(&body, static_cast<uint16_t>(c));
+    }
+    AppendU32(&body, static_cast<uint32_t>(e.content.size()));
+    body.insert(body.end(), e.content.begin(), e.content.end());
+  }
+
+  const uint32_t total_size = data_start + static_cast<uint32_t>(body.size());
+  std::vector<uint8_t> inner;
+  inner.reserve(total_size);
+  AppendU32(&inner, total_size);
+  AppendU32(&inner, offset_table_size);
+  for (uint32_t ofs : offsets) {
+    AppendU32(&inner, ofs);
+  }
+  inner.insert(inner.end(), body.begin(), body.end());
+  return inner;
+}
+
+std::vector<uint8_t> BuildTestSkinV1(
+    const std::vector<SyntheticSkinEntry>& entries) {
+  const auto inner = BuildSkinV1InnerBuffer(entries);
+  std::vector<uint8_t> out;
+  out.reserve(8 + inner.size());
+  out.push_back('S');
+  out.push_back('k');
+  out.push_back('i');
+  out.push_back('n');
+  AppendU32(&out, 1u);
+  out.insert(out.end(), inner.begin(), inner.end());
+  return out;
+}
+
+std::vector<uint8_t> BuildStoredZlibStream(const std::vector<uint8_t>& raw) {
+  std::vector<uint8_t> z;
+  // Standard zlib header: CMF=0x78 (deflate, 32K window), FLG=0x01 (check bits)
+  z.push_back(0x78u);
+  z.push_back(0x01u);
+
+  size_t pos = 0;
+  do {
+    const size_t chunk = (std::min<size_t>)(raw.size() - pos, 65535u);
+    const bool is_final = (pos + chunk >= raw.size());
+    z.push_back(is_final ? 0x01u : 0x00u);  // BFINAL | BTYPE=00 (stored)
+    const uint16_t len16 = static_cast<uint16_t>(chunk);
+    const uint16_t nlen16 = static_cast<uint16_t>(~len16);
+    AppendU16(&z, len16);
+    AppendU16(&z, nlen16);
+    z.insert(z.end(), raw.begin() + static_cast<ptrdiff_t>(pos),
+             raw.begin() + static_cast<ptrdiff_t>(pos + chunk));
+    pos += chunk;
+  } while (pos < raw.size());
+
+  // Adler-32 big-endian trailer
+  uint32_t s1 = 1u;
+  uint32_t s2 = 0u;
+  for (uint8_t b : raw) {
+    s1 = (s1 + b) % 65521u;
+    s2 = (s2 + s1) % 65521u;
+  }
+  const uint32_t adler = (s2 << 16) | s1;
+  z.push_back(static_cast<uint8_t>((adler >> 24) & 0xFFu));
+  z.push_back(static_cast<uint8_t>((adler >> 16) & 0xFFu));
+  z.push_back(static_cast<uint8_t>((adler >> 8) & 0xFFu));
+  z.push_back(static_cast<uint8_t>(adler & 0xFFu));
+  return z;
+}
+
+std::vector<uint8_t> EncryptTestSkinV3Plaintext(
+    const std::vector<uint8_t>& plain_padded) {
+  static constexpr uint8_t kKey[32] = {
+      0x52, 0x36, 0x46, 0x1A, 0xD3, 0x85, 0x03, 0x66,
+      0x90, 0x45, 0x16, 0x28, 0x79, 0x03, 0x36, 0x23,
+      0xDD, 0xBE, 0x6F, 0x03, 0xFF, 0x04, 0xE3, 0xCA,
+      0xD5, 0x7F, 0xFC, 0xA3, 0x50, 0xE4, 0x9E, 0xD9,
+  };
+  static constexpr uint8_t kIv[16] = {
+      0xE0, 0x7A, 0xAD, 0x35, 0xE0, 0x90, 0xAA, 0x03,
+      0x8A, 0x51, 0xFD, 0x05, 0xDF, 0x8C, 0x5D, 0x0F,
+  };
+
+  BOOST_TEST_EQ(plain_padded.size() % 16u, 0u);
+  BCRYPT_ALG_HANDLE alg = nullptr;
+  BOOST_TEST(BCRYPT_SUCCESS(
+      BCryptOpenAlgorithmProvider(&alg, BCRYPT_AES_ALGORITHM, nullptr, 0)));
+  BOOST_TEST(BCRYPT_SUCCESS(BCryptSetProperty(
+      alg, BCRYPT_CHAINING_MODE,
+      reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_CBC)),
+      sizeof(BCRYPT_CHAIN_MODE_CBC), 0)));
+  DWORD obj_len = 0;
+  DWORD got = 0;
+  BOOST_TEST(BCRYPT_SUCCESS(BCryptGetProperty(
+      alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&obj_len),
+      sizeof(obj_len), &got, 0)));
+  std::vector<uint8_t> key_obj(obj_len, 0);
+  BCRYPT_KEY_HANDLE key = nullptr;
+  BOOST_TEST(BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(
+      alg, &key, key_obj.data(), obj_len, const_cast<PUCHAR>(kKey),
+      sizeof(kKey), 0)));
+
+  uint8_t iv[16];
+  std::memcpy(iv, kIv, sizeof(iv));
+  std::vector<uint8_t> cipher(plain_padded.size(), 0);
+  ULONG out_len = 0;
+  BOOST_TEST(BCRYPT_SUCCESS(BCryptEncrypt(
+      key, const_cast<PUCHAR>(plain_padded.data()),
+      static_cast<ULONG>(plain_padded.size()), nullptr, iv, sizeof(iv),
+      cipher.data(), static_cast<ULONG>(cipher.size()), &out_len, 0)));
+  BOOST_TEST_EQ(out_len, cipher.size());
+
+  BCryptDestroyKey(key);
+  BCryptCloseAlgorithmProvider(alg, 0);
+
+  std::vector<uint8_t> out;
+  out.reserve(8 + cipher.size());
+  out.push_back('S');
+  out.push_back('k');
+  out.push_back('i');
+  out.push_back('n');
+  AppendU32(&out, 3u);
+  out.insert(out.end(), cipher.begin(), cipher.end());
+  return out;
+}
+
+std::vector<uint8_t> BuildTestSkinV3(
+    const std::vector<SyntheticSkinEntry>& entries,
+    bool use_zero_padding = false) {
+  const auto inner = BuildSkinV1InnerBuffer(entries);
+  const auto zstream = BuildStoredZlibStream(inner);
+  std::vector<uint8_t> plain;
+  AppendU32(&plain, static_cast<uint32_t>(inner.size()));
+  plain.insert(plain.end(), zstream.begin(), zstream.end());
+  if (use_zero_padding) {
+    const size_t rem = plain.size() % 16u;
+    if (rem != 0) {
+      plain.resize(plain.size() + (16u - rem), 0x00u);
+    }
+  } else {
+    const size_t pad = 16u - (plain.size() % 16u);
+    plain.resize(plain.size() + pad, static_cast<uint8_t>(pad));
+  }
+  return EncryptTestSkinV3Plaintext(plain);
+}
+
+std::vector<uint8_t> MakeTwoColorBmpBytes(uint32_t w,
+                                          uint32_t h,
+                                          uint8_t b0,
+                                          uint8_t g0,
+                                          uint8_t r0,
+                                          uint8_t b1,
+                                          uint8_t g1,
+                                          uint8_t r1) {
+  const uint32_t img_bytes = w * h * 4;
+  const uint32_t file_size = 54 + img_bytes;
+  std::vector<uint8_t> out;
+  out.reserve(file_size);
+  out.push_back('B');
+  out.push_back('M');
+  AppendU32(&out, file_size);
+  AppendU32(&out, 0u);
+  AppendU32(&out, 54u);
+  AppendU32(&out, 40u);
+  AppendU32(&out, w);
+  AppendU32(&out, h);
+  AppendU16(&out, 1u);
+  AppendU16(&out, 32u);
+  AppendU32(&out, 0u);
+  AppendU32(&out, img_bytes);
+  AppendU32(&out, 2835u);
+  AppendU32(&out, 2835u);
+  AppendU32(&out, 0u);
+  AppendU32(&out, 0u);
+  for (uint32_t i = 0; i < w * h; ++i) {
+    if ((i % 2) == 0) {
+      out.push_back(b0);
+      out.push_back(g0);
+      out.push_back(r0);
+      out.push_back(0xFFu);
+    } else {
+      out.push_back(b1);
+      out.push_back(g1);
+      out.push_back(r1);
+      out.push_back(0xFFu);
+    }
+  }
+  return out;
+}
+
+int ColorIndexByName(const char* name) {
+  const auto& keys = GetColorKeys();
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (std::strcmp(keys[i], name) == 0)
+      return static_cast<int>(i);
+  }
+  return -1;
+}
+
+void TestWaveBSsfImportAndMultiContainer() {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IWICImagingFactory> wic;
+  BOOST_TEST(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                        CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(&wic))));
+
+  // 1) Real Miku .ssf fixture acceptance test (when local fixture exists)
+  {
+    const fs::path miku_ssf =
+        L"D:\\Users\\Admin\\Downloads\\\u3010\u679C\u6D46\u3011\u521D\u97F3\u672A\u6765\uFF08mikut\uFF09.ssf";
+    std::error_code fec;
+    if (fs::exists(miku_ssf, fec)) {
+      const SkinImportResult imp = ImportSsfFile(miku_ssf);
+      BOOST_TEST(imp.ok);
+      BOOST_TEST(imp.container_kind == SsfContainerKind::kZip);
+      BOOST_TEST(imp.ssf_plan.has_value());
+      if (imp.ok && imp.ssf_plan.has_value()) {
+        const SsfImportPlan& plan = *imp.ssf_plan;
+        BOOST_TEST(plan.scheme_kind == SsfSchemeKind::kSchemeH1);
+        BOOST_TEST(plan.name ==
+                   L"\u3010\u679C\u6D46\u3011\u521D\u97F3\u672A\u6765\uFF08mikut\uFF09");
+        BOOST_TEST(plan.author == L"biblion");
+        BOOST_TEST(plan.background_asset_index >= 0);
+        const auto& bg_asset =
+            imp.assets[static_cast<size_t>(plan.background_asset_index)];
+        BOOST_TEST(bg_asset.source_label == L"skin2.png");
+        BOOST_TEST_EQ(bg_asset.width, 352u);
+        BOOST_TEST_EQ(bg_asset.height, 164u);
+        BOOST_TEST(!bg_asset.is_gallery_only);
+        BOOST_TEST(plan.background_mode == SkinBgMode::NineSlice);
+        BOOST_TEST(plan.background_repeat_x == SkinBgRepeat::Stretch);
+        BOOST_TEST(plan.background_repeat_y == SkinBgRepeat::Stretch);
+        BOOST_TEST(plan.background_slice == (SkinInsets{65, 136, 280, 22}));
+        BOOST_TEST(plan.background_padding == (SkinInsets{46, 94, 181, 14}));
+
+        BOOST_TEST_EQ(plan.sprites.size(), 1u);
+        const auto& sp = plan.sprites[0];
+        const auto& sp_asset = imp.assets[static_cast<size_t>(sp.asset_index)];
+        BOOST_TEST(sp_asset.source_label == L"ov_custom01.png");
+        BOOST_TEST_EQ(sp_asset.width, 181u);
+        BOOST_TEST_EQ(sp_asset.height, 154u);
+        BOOST_TEST(!sp_asset.is_gallery_only);
+        BOOST_TEST(sp_asset.is_animated);
+        BOOST_TEST_EQ(sp_asset.frame_count, 15u);
+        BOOST_TEST_EQ(sp_asset.first_delay_ms, 90u);
+        BOOST_TEST(sp.anchor == SkinAnchor::TopRight);
+        BOOST_TEST(sp.pivot == SkinAnchor::TopRight);
+        BOOST_TEST_EQ(sp.offset_x, 0);
+        BOOST_TEST_EQ(sp.offset_y, 0);
+        BOOST_TEST_EQ(sp.scale_thousandths, 1000);
+        BOOST_TEST(sp.z_order == SkinSpriteZOrder::Foreground);
+
+        // Preview & statusbar-only assets remain gallery-only
+        bool saw_comp_preview = false;
+        bool saw_former_preview = false;
+        bool saw_statusbar_icon = false;
+        for (const auto& a : imp.assets) {
+          if (a.source_label == L"comp_462086.png") {
+            saw_comp_preview = true;
+            BOOST_TEST(a.is_gallery_only);
+          } else if (a.source_label == L"13777349976167_former.jpg") {
+            saw_former_preview = true;
+            BOOST_TEST(a.is_gallery_only);
+          } else if (a.source_label == L"menu1.png") {
+            saw_statusbar_icon = true;
+            BOOST_TEST(a.is_gallery_only);
+          }
+        }
+        BOOST_TEST(saw_comp_preview);
+        BOOST_TEST(saw_former_preview);
+        BOOST_TEST(saw_statusbar_icon);
+
+        // Exact 4 BGR->ABGR text colors + transparent chrome colors
+        auto check_color = [&](const char* key, uint32_t expected) {
+          const int idx = ColorIndexByName(key);
+          BOOST_TEST(idx >= 0);
+          BOOST_TEST((plan.colors.mask & (1u << idx)) != 0u);
+          BOOST_TEST_EQ(plan.colors.colors[static_cast<size_t>(idx)], expected);
+        };
+        check_color("text_color", 0xFF5C2E2Eu);
+        check_color("hilited_text_color", 0xFF5C2E2Eu);
+        check_color("hilited_candidate_text_color", 0xFF793E3Eu);
+        check_color("hilited_label_color", 0xFF793E3Eu);
+        check_color("candidate_text_color", 0xFF6F4000u);
+        check_color("label_color", 0xFF6F4000u);
+        check_color("prevpage_color", 0xFF6F4000u);
+        check_color("nextpage_color", 0xFF6F4000u);
+        check_color("comment_text_color", 0xFF800040u);
+        check_color("hilited_comment_text_color", 0xFF800040u);
+        const char* chrome_keys[] = {
+            "back_color",
+            "border_color",
+            "shadow_color",
+            "hilited_back_color",
+            "hilited_shadow_color",
+            "candidate_back_color",
+            "candidate_border_color",
+            "candidate_shadow_color",
+            "hilited_candidate_back_color",
+            "hilited_candidate_border_color",
+            "hilited_candidate_shadow_color",
+            "hilited_mark_color",
+        };
+        for (const char* ck : chrome_keys) {
+          check_color(ck, 0x00000000u);
+        }
+
+        // Exact layout & row metrics
+        const auto& lo = plan.layout;
+        BOOST_TEST(lo.has(kSkinLayoutInlinePreedit) && !lo.inline_preedit);
+        BOOST_TEST(lo.has(kSkinLayoutHorizontal) && lo.horizontal);
+        BOOST_TEST(lo.has(kSkinLayoutMarginX) && lo.margin_x == 0);
+        BOOST_TEST(lo.has(kSkinLayoutMarginY) && lo.margin_y == 0);
+        BOOST_TEST(lo.has(kSkinLayoutHilitePaddingX) && lo.hilite_padding_x == 0);
+        BOOST_TEST(lo.has(kSkinLayoutHilitePaddingY) && lo.hilite_padding_y == 0);
+        BOOST_TEST(lo.has(kSkinLayoutHiliteSpacing) && lo.hilite_spacing == 0);
+        BOOST_TEST(lo.has(kSkinLayoutSpacing) && lo.spacing == 22);
+        BOOST_TEST(lo.has(kSkinLayoutCandidateSpacing) &&
+                   lo.candidate_spacing == 25);
+        BOOST_TEST(lo.has(kSkinLayoutMinWidth) && lo.min_width == 0);
+        BOOST_TEST(lo.has(kSkinLayoutMinHeight) && lo.min_height == 0);
+        BOOST_TEST(lo.has(kSkinLayoutBorder) && lo.border == 0);
+        BOOST_TEST(lo.has(kSkinLayoutRoundCorner) && lo.round_corner == 0);
+        BOOST_TEST(lo.has(kSkinLayoutRoundCornerEx) && lo.round_corner_ex == 0);
+        BOOST_TEST(lo.has(kSkinLayoutShadowRadius) && lo.shadow_radius == 0);
+        BOOST_TEST(lo.has(kSkinLayoutFontFace) &&
+                   lo.font_face == L"Arial:0000:007f,\u5E7C\u5706");
+        BOOST_TEST(lo.has(kSkinLayoutFontPoint) && lo.font_point == 12);
+        BOOST_TEST(lo.has(kSkinLayoutLabelFormat) && lo.label_format == L"%s.");
+        BOOST_TEST(lo.rows.present);
+        BOOST_TEST(lo.rows.preedit_margins == (SkinInsets{48, 94, 39, 0}));
+        BOOST_TEST(lo.rows.candidate_margins == (SkinInsets{46, 22, 0, 14}));
+        BOOST_TEST_EQ(lo.rows.font_size_px, 16);
+
+        // Full round-trip: CreateDraftFromImport -> PublishSkin ->
+        // ResolveSkinFromDirectories + OpenSkinDraft
+        const fs::path rt_base =
+            FixtureRoot() /
+            (L"waveb-miku-rt-" + std::to_wstring(GetTickCount64()));
+        const fs::path user_dir = rt_base / L"user";
+        const fs::path shared_dir = rt_base / L"shared";
+
+        SkinDraft draft = CreateDraftFromImport(imp, L"fallback");
+        BOOST_TEST(draft.name == plan.name);
+        BOOST_TEST(draft.author == plan.author);
+        BOOST_TEST(draft.light.background_slice == plan.background_slice);
+        BOOST_TEST(draft.light.background_padding == plan.background_padding);
+        BOOST_TEST_EQ(draft.light.sprites.size(), 1u);
+
+        std::string serialized_yaml;
+        std::string ser_err;
+        BOOST_TEST(SerializeSkinDraftYaml(draft, &serialized_yaml, &ser_err));
+
+        // Write normalized Miku manifest evidence for inspection
+        const fs::path acceptance_yaml =
+            L"D:\\Work\\Test\\Indie\\Hare\\.temp\\ssf-acceptance\\miku-imported.yaml";
+        WriteBinaryFile(acceptance_yaml, serialized_yaml);
+
+        const SkinPublishResult pub = PublishSkin(user_dir, draft);
+        BOOST_TEST(pub.status == SkinStoreStatus::kOk);
+        BOOST_TEST(pub.saved_revision != 0u);
+
+        const SkinResolveResult resolved = ResolveSkinFromDirectories(
+            user_dir, shared_dir, draft.skin_id, SkinThemePreference::Light,
+            false);
+        BOOST_TEST(resolved.status == SkinResolveStatus::kOk);
+        BOOST_TEST(resolved.skin != nullptr);
+        if (resolved.skin) {
+          const SkinStyle& st = *resolved.skin;
+          BOOST_TEST(st.has_background);
+          BOOST_TEST(st.background.mode == SkinBgMode::NineSlice);
+          BOOST_TEST(st.background.slice == (SkinInsets{65, 136, 280, 22}));
+          BOOST_TEST(st.background.padding == (SkinInsets{46, 94, 181, 14}));
+          BOOST_TEST_EQ(st.sprites.size(), 1u);
+          BOOST_TEST(st.sprites[0].anchor == SkinAnchor::TopRight);
+          BOOST_TEST(st.sprites[0].pivot == SkinAnchor::TopRight);
+          BOOST_TEST(st.sprites[0].z_order == SkinSpriteZOrder::Foreground);
+          BOOST_TEST_EQ(st.color_mask, plan.colors.mask);
+          BOOST_TEST(st.colors == plan.colors.colors);
+          BOOST_TEST(st.layout == plan.layout);
+        }
+
+        // Reopen draft and verify 15-frame APNG bytes survived verbatim!
+        SkinDraft reopened;
+        std::string open_err;
+        BOOST_TEST(OpenSkinDraft(user_dir, shared_dir, draft.skin_id, false,
+                                 &reopened, &open_err));
+        BOOST_TEST(reopened.name == draft.name);
+        BOOST_TEST(reopened.author == draft.author);
+        BOOST_TEST(reopened.light == draft.light);
+        bool found_apng = false;
+        for (const auto& a : reopened.assets) {
+          if (a.filename == draft.light.sprites[0].image) {
+            found_apng = true;
+            BOOST_TEST(a.is_animated);
+            BOOST_TEST_EQ(a.frame_count, 15u);
+            BOOST_TEST_EQ(a.first_delay_ms, 90u);
+            BOOST_TEST(a.png_bytes == sp_asset.png_bytes);
+          }
+        }
+        BOOST_TEST(found_apng);
+      }
+    }
+  }
+
+  // 2) Independent synthetic ZIP, Skin v1, and Encrypted Skin v3 (PKCS#7 +
+  //    zero padding) byte-identical round-trip equivalence
+  {
+    const auto bg_png = MakeTestPngBytes(300, 140, 0xCC, 0xDD, 0xEE, 0xFF);
+    std::vector<SyntheticFrameSpec> anim_frames = {
+        {60, 80, 0, 0, 80, 1000, 0, 0, 255, 100, 50, 255},
+        {60, 80, 0, 0, 80, 1000, 0, 0, 50, 200, 255, 255},
+    };
+    const auto sp_apng = BuildSyntheticApng(wic.Get(), 60, 80, 0, anim_frames);
+    const auto ini_bytes = MakeUtf16LeSkinIni(
+        L"[General]\r\n"
+        L"skin_name=Synthetic Trio\r\n"
+        L"skin_author=Hare QA\r\n"
+        L"[Display]\r\n"
+        L"font_size=16\r\n"
+        L"font_en=Arial\r\n"
+        L"font_ch=Microsoft YaHei\r\n"
+        L"pinyin_color=0x332211\r\n"
+        L"zhongwen_first_color=0x665544\r\n"
+        L"zhongwen_color=0x998877\r\n"
+        L"comphint_color=0xAA0055\r\n"
+        L"[Scheme_H1]\r\n"
+        L"pic=bg.png\r\n"
+        L"layout_horizontal=1,20,30\r\n"
+        L"layout_vertical=0,40,20\r\n"
+        L"pinyin_marge=30,4,18,12\r\n"
+        L"zhongwen_marge=10,16,20,8\r\n"
+        L"separator=0x445566,12,14\r\n"
+        L"custom_cnt=1\r\n"
+        L"custom0=mascot.png\r\n"
+        L"custom0_display=1\r\n"
+        L"custom0_align=4,0,0,6,1,0,0,2,6,0\r\n");
+
+    const auto zip_buf = BuildTestZip({
+        {"skin.ini", ini_bytes},
+        {"bg.png", bg_png},
+        {"mascot.png", sp_apng},
+    });
+    const std::vector<SyntheticSkinEntry> v1_entries = {
+        {L"skin.ini", ini_bytes},
+        {L"bg.png", bg_png},
+        {L"mascot.png", sp_apng},
+    };
+    const auto v1_buf = BuildTestSkinV1(v1_entries);
+    const auto v3_pkcs7 = BuildTestSkinV3(v1_entries, false);
+    const auto v3_zero = BuildTestSkinV3(v1_entries, true);
+
+    const SkinImportResult r_zip = ImportSsfBytes(zip_buf.data(), zip_buf.size());
+    const SkinImportResult r_v1 = ImportSsfBytes(v1_buf.data(), v1_buf.size());
+    const SkinImportResult r_v3p =
+        ImportSsfBytes(v3_pkcs7.data(), v3_pkcs7.size());
+    const SkinImportResult r_v3z =
+        ImportSsfBytes(v3_zero.data(), v3_zero.size());
+
+    BOOST_TEST(r_zip.ok && r_v1.ok && r_v3p.ok && r_v3z.ok);
+    BOOST_TEST(r_zip.container_kind == SsfContainerKind::kZip);
+    BOOST_TEST(r_v1.container_kind == SsfContainerKind::kSkinV1);
+    BOOST_TEST(r_v3p.container_kind == SsfContainerKind::kSkinV3);
+    BOOST_TEST(r_v3z.container_kind == SsfContainerKind::kSkinV3);
+
+    auto assert_same_import = [](const SkinImportResult& a,
+                                 const SkinImportResult& b) {
+      BOOST_TEST(a.ssf_plan.has_value() && b.ssf_plan.has_value());
+      BOOST_TEST_EQ(a.assets.size(), b.assets.size());
+      for (size_t i = 0; i < a.assets.size(); ++i) {
+        BOOST_TEST(a.assets[i].source_label == b.assets[i].source_label);
+        BOOST_TEST_EQ(a.assets[i].width, b.assets[i].width);
+        BOOST_TEST_EQ(a.assets[i].height, b.assets[i].height);
+        BOOST_TEST_EQ(a.assets[i].is_animated, b.assets[i].is_animated);
+        BOOST_TEST_EQ(a.assets[i].frame_count, b.assets[i].frame_count);
+        BOOST_TEST(a.assets[i].png_bytes == b.assets[i].png_bytes);
+      }
+      const auto& pa = *a.ssf_plan;
+      const auto& pb = *b.ssf_plan;
+      BOOST_TEST(pa.name == pb.name);
+      BOOST_TEST(pa.author == pb.author);
+      BOOST_TEST(pa.background_mode == pb.background_mode);
+      BOOST_TEST(pa.background_repeat_x == pb.background_repeat_x);
+      BOOST_TEST(pa.background_repeat_y == pb.background_repeat_y);
+      BOOST_TEST(pa.background_slice == pb.background_slice);
+      BOOST_TEST(pa.background_padding == pb.background_padding);
+      BOOST_TEST(pa.colors == pb.colors);
+      BOOST_TEST(pa.layout == pb.layout);
+      BOOST_TEST_EQ(pa.sprites.size(), pb.sprites.size());
+    };
+    assert_same_import(r_zip, r_v1);
+    assert_same_import(r_zip, r_v3p);
+    assert_same_import(r_zip, r_v3z);
+
+    // Verify tiling, separator, inward reservation with trailing offset
+    // mascot width=60, right offset=6 -> offset_x = -6 -> inward = 60 - (-6) = 66
+    BOOST_TEST(r_v3p.ssf_plan->background_repeat_x == SkinBgRepeat::Tile);
+    BOOST_TEST(r_v3p.ssf_plan->background_repeat_y == SkinBgRepeat::Stretch);
+    BOOST_TEST(r_v3p.ssf_plan->background_padding ==
+               (SkinInsets{18, 30, 66, 16}));
+    BOOST_TEST(r_v3p.ssf_plan->layout.has(kSkinLayoutSeparatorColor));
+    BOOST_TEST_EQ(r_v3p.ssf_plan->layout.separator_color, 0xFF445566u);
+    BOOST_TEST_EQ(r_v3p.ssf_plan->layout.separator_left, 12);
+    BOOST_TEST_EQ(r_v3p.ssf_plan->layout.separator_right, 14);
+    BOOST_TEST_EQ(r_v3p.ssf_plan->sprites[0].offset_x, -6);
+    BOOST_TEST_EQ(r_v3p.ssf_plan->sprites[0].offset_y, 4);
+  }
+
+  // 3) All 5 INI encodings: UTF-16LE BOM, UTF-16LE no-BOM, UTF-8 BOM, UTF-8,
+  //    and CP936 GBK Chinese names
+  {
+    const auto bg_png = MakeTestPngBytes(120, 80, 0x10, 0x20, 0x30, 0xFF);
+    // UTF-16LE without BOM
+    {
+      const std::wstring w =
+          L"[General]\r\nskin_name=NoBom16\r\n[Scheme_H1]\r\npic=bg.png\r\n";
+      std::vector<uint8_t> bytes;
+      for (wchar_t c : w) {
+        bytes.push_back(static_cast<uint8_t>(c & 0xFFu));
+        bytes.push_back(static_cast<uint8_t>((c >> 8) & 0xFFu));
+      }
+      SsfSkinDocument doc;
+      BOOST_TEST(ParseSsfIni(bytes.data(), bytes.size(), SsfIniLimits{}, &doc));
+      BOOST_TEST(doc.encoding == SsfIniEncoding::kUtf16LeNoBom);
+      BOOST_TEST(doc.skin_name == L"NoBom16");
+    }
+    // UTF-8 with BOM
+    {
+      const std::string s =
+          "\xEF\xBB\xBF[General]\nskin_name=\xE5\x88\x9D\xE9\x9F\xB3\n"
+          "[Scheme_H1]\npic=bg.png\n";
+      SsfSkinDocument doc;
+      BOOST_TEST(ParseSsfIni(reinterpret_cast<const uint8_t*>(s.data()),
+                             s.size(), SsfIniLimits{}, &doc));
+      BOOST_TEST(doc.encoding == SsfIniEncoding::kUtf8Bom);
+      BOOST_TEST(doc.skin_name == L"\u521D\u97F3");
+    }
+    // Strict CP936 GBK Chinese name ("背景" = B1 B3 BE B0)
+    {
+      const std::string s =
+          "[General]\r\nskin_name=\xB1\xB3\xBE\xB0\r\n"
+          "[Scheme_H1]\r\npic=bg.png\r\n";
+      const std::vector<uint8_t> gbk_bytes(s.begin(), s.end());
+      SsfSkinDocument doc;
+      BOOST_TEST(ParseSsfIni(gbk_bytes.data(), gbk_bytes.size(),
+                             SsfIniLimits{}, &doc));
+      BOOST_TEST(doc.encoding == SsfIniEncoding::kCp936);
+      BOOST_TEST(doc.skin_name == L"\u80CC\u666F");
+      const auto zip = BuildTestZip({{"skin.ini", gbk_bytes}, {"bg.png", bg_png}});
+      const SkinImportResult r = ImportSsfBytes(zip.data(), zip.size());
+      BOOST_TEST(r.ok && r.ssf_plan.has_value());
+      BOOST_TEST(r.ssf_plan->name == L"\u80CC\u666F");
+    }
+  }
+
+  // 4) Scheme V1 (vertical + BottomRight V1 custom align) & Split H2
+  {
+    const auto bg_png = MakeTestPngBytes(240, 200, 0x20, 0x30, 0x40, 0xFF);
+    const auto pbg_png = MakeTestPngBytes(200, 60, 0x40, 0x50, 0x60, 0xFF);
+    const auto sp_png = MakeTestPngBytes(40, 40, 0xAA, 0xBB, 0xCC, 0xFF);
+
+    // V1 only
+    {
+      const auto ini = MakeUtf16LeSkinIni(
+          L"[General]\r\nskin_name=VertSkin\r\n"
+          L"[Scheme_V1]\r\n"
+          L"pic=bg.png\r\n"
+          L"layout_horizontal=0,20,20\r\n"
+          L"layout_vertical=0,30,30\r\n"
+          L"pinyin_marge=20,4,16,12\r\n"
+          L"zhongwen_marge=8,14,18,10\r\n"
+          L"custom_cnt=1\r\n"
+          L"custom0=sp.png\r\n"
+          L"custom0_display=1\r\n"
+          L"custom0_align=0,0,0,0,0,2,0,2,6,0\r\n");
+      const auto zip = BuildTestZip({
+          {"skin.ini", ini},
+          {"bg.png", bg_png},
+          {"sp.png", sp_png},
+      });
+      const SkinImportResult r = ImportSsfBytes(zip.data(), zip.size());
+      BOOST_TEST(r.ok && r.ssf_plan.has_value());
+      BOOST_TEST(r.ssf_plan->scheme_kind == SsfSchemeKind::kSchemeV1);
+      BOOST_TEST(!r.ssf_plan->layout.horizontal);
+      BOOST_TEST_EQ(r.ssf_plan->sprites.size(), 1u);
+      BOOST_TEST(r.ssf_plan->sprites[0].anchor == SkinAnchor::BottomRight);
+      BOOST_TEST(r.ssf_plan->sprites[0].pivot == SkinAnchor::BottomRight);
+    }
+
+    // H2 only (split preedit_background + candidate background)
+    {
+      const auto ini = MakeUtf16LeSkinIni(
+          L"[General]\r\nskin_name=SplitH2\r\n"
+          L"[Scheme_H2]\r\n"
+          L"pinyin_pic=pbg.png\r\n"
+          L"pinyin_layout_horizontal=0,10,10\r\n"
+          L"pinyin_layout_vertical=0,8,8\r\n"
+          L"pinyin_marge=10,4,12,12\r\n"
+          L"zhongwen_pic=bg.png\r\n"
+          L"zhongwen_layout_horizontal=1,15,15\r\n"
+          L"zhongwen_layout_vertical=1,12,12\r\n"
+          L"zhongwen_marge=12,10,14,14\r\n"
+          L"cand_custom0=sp.png\r\n"
+          L"cand_custom0_display=1\r\n"
+          L"cand_custom0_align=0,0,0,0,1,0,0,2,3,0\r\n");
+      const auto zip = BuildTestZip({
+          {"skin.ini", ini},
+          {"pbg.png", pbg_png},
+          {"bg.png", bg_png},
+          {"sp.png", sp_png},
+      });
+      const SkinImportResult r = ImportSsfBytes(zip.data(), zip.size());
+      BOOST_TEST(r.ok && r.ssf_plan.has_value());
+      BOOST_TEST(r.ssf_plan->scheme_kind == SsfSchemeKind::kSchemeH2);
+      BOOST_TEST(r.ssf_plan->layout.horizontal);
+      BOOST_TEST(r.ssf_plan->preedit_background_asset_index >= 0);
+      BOOST_TEST(r.ssf_plan->background_asset_index >= 0);
+      BOOST_TEST(r.ssf_plan->preedit_background_slice ==
+                 (SkinInsets{10, 8, 10, 8}));
+      BOOST_TEST(r.ssf_plan->background_repeat_x == SkinBgRepeat::Tile);
+      BOOST_TEST(r.ssf_plan->background_repeat_y == SkinBgRepeat::Tile);
+      BOOST_TEST_EQ(r.ssf_plan->sprites.size(), 1u);
+
+      // Verify H2 draft publishes cleanly
+      SkinDraft draft = CreateDraftFromImport(r, L"SplitH2");
+      const fs::path h2_dir =
+          FixtureRoot() / (L"waveb-h2-" + std::to_wstring(GetTickCount64()));
+      BOOST_TEST(PublishSkin(h2_dir, draft).status == SkinStoreStatus::kOk);
+    }
+  }
+
+  // 5) BMP color-key transparency pixel verification
+  {
+    // Pixel 0: B=0xFF, G=0x00, R=0xFF (magenta = Sogou BGR 0xFF00FF -> key!)
+    // Pixel 1: B=0x10, G=0x80, R=0xE0 (non-matching -> preserved opaque!)
+    const auto bmp = MakeTwoColorBmpBytes(20, 20, 0xFF, 0x00, 0xFF,
+                                          0x10, 0x80, 0xE0);
+    const auto ini = MakeUtf16LeSkinIni(
+        L"[General]\r\nskin_name=ColorKey\r\n"
+        L"[Scheme_H1]\r\n"
+        L"pic=bg.bmp\r\n"
+        L"transparent_color_enable=1\r\n"
+        L"transparent_color=0xFF00FF\r\n");
+    const auto zip = BuildTestZip({{"skin.ini", ini}, {"bg.bmp", bmp}});
+    const SkinImportResult r = ImportSsfBytes(zip.data(), zip.size());
+    BOOST_TEST(r.ok && r.assets.size() == 1u);
+    SkinAnimation decoded;
+    SkinPngLimits png_limits;
+    BOOST_TEST(DecodeSkinPng(r.assets[0].png_bytes, png_limits, wic.Get(), 1,
+                             nullptr, &decoded));
+    BOOST_TEST_EQ(decoded.frames.size(), 1u);
+    const auto& px = decoded.frames[0]->pbgra;
+    // Pixel 0 (keyed magenta) -> transparent black (0, 0, 0, 0)
+    BOOST_TEST_EQ(px[0], 0u);
+    BOOST_TEST_EQ(px[1], 0u);
+    BOOST_TEST_EQ(px[2], 0u);
+    BOOST_TEST_EQ(px[3], 0u);
+    // Pixel 1 (non-matching) -> opaque (B=0x10, G=0x80, R=0xE0, A=0xFF)
+    BOOST_TEST_EQ(px[4], 0x10u);
+    BOOST_TEST_EQ(px[5], 0x80u);
+    BOOST_TEST_EQ(px[6], 0xE0u);
+    BOOST_TEST_EQ(px[7], 0xFFu);
+  }
+
+  // 6) 5-sprite truncation to 4 + unverified align -> gallery-only with warnings
+  {
+    const auto bg = MakeTestPngBytes(300, 120, 0x30, 0x30, 0x30, 0xFF);
+    const auto sp = MakeTestPngBytes(20, 20, 0xEE, 0xCC, 0xAA, 0xFF);
+    const auto ini = MakeUtf16LeSkinIni(
+        L"[General]\r\nskin_name=ManySprites\r\n"
+        L"[Scheme_H1]\r\n"
+        L"pic=bg.png\r\n"
+        L"custom_cnt=6\r\n"
+        L"custom0=s0.png\r\ncustom0_display=1\r\ncustom0_align=0,0,0,0,1,0,0,2,3,0\r\n"
+        L"custom1=s1.png\r\ncustom1_display=1\r\ncustom1_align=0,0,0,0,1,0,1,0,1,0\r\n"
+        L"custom2=s2.png\r\ncustom2_display=1\r\ncustom2_align=0,0,0,0,0,2,0,2,9,0\r\n"
+        L"custom3=s3.png\r\ncustom3_display=1\r\ncustom3_align=0,0,0,0,0,2,1,0,7,0\r\n"
+        L"custom4=s4.png\r\ncustom4_display=1\r\ncustom4_align=0,0,0,0,1,0,0,2,3,0\r\n"
+        L"custom5=s5.png\r\ncustom5_display=1\r\ncustom5_align=0,0,0,0,2,1,0,2,6,1\r\n");
+    const auto zip = BuildTestZip({
+        {"skin.ini", ini},
+        {"bg.png", bg},
+        {"s0.png", sp},
+        {"s1.png", sp},
+        {"s2.png", sp},
+        {"s3.png", sp},
+        {"s4.png", sp},
+        {"s5.png", sp},
+    });
+    const SkinImportResult r = ImportSsfBytes(zip.data(), zip.size());
+    BOOST_TEST(r.ok && r.ssf_plan.has_value());
+    BOOST_TEST_EQ(r.ssf_plan->sprites.size(), 4u);
+    BOOST_TEST(r.warnings.size() >= 2u);
+    bool s4_gallery = false;
+    bool s5_gallery = false;
+    for (const auto& a : r.assets) {
+      if (a.source_label == L"s4.png")
+        s4_gallery = a.is_gallery_only;
+      if (a.source_label == L"s5.png")
+        s5_gallery = a.is_gallery_only;
+    }
+    BOOST_TEST(s4_gallery);
+    BOOST_TEST(s5_gallery);
+  }
+
+  // 7) Legacy scheme-less fallback warning + exclusion of comp_* / *_former.*
+  {
+    const auto big_preview = MakeTestPngBytes(510, 165, 0xFF, 0x00, 0x00, 0xFF);
+    const auto real_bg = MakeTestPngBytes(200, 100, 0x00, 0xFF, 0x00, 0xFF);
+    const auto ini = MakeUtf16LeSkinIni(L"[General]\r\nskin_name=Legacy\r\n");
+    const auto zip = BuildTestZip({
+        {"skin.ini", ini},
+        {"comp_999.png", big_preview},
+        {"12345_former.png", big_preview},
+        {"real_bg.png", real_bg},
+    });
+    const SkinImportResult r = ImportSsfBytes(zip.data(), zip.size());
+    BOOST_TEST(r.ok);
+    BOOST_TEST(!r.ssf_plan.has_value());
+    BOOST_TEST(!r.warnings.empty());
+    BOOST_TEST(r.suggested_background_index >= 0);
+    BOOST_TEST(r.assets[static_cast<size_t>(r.suggested_background_index)]
+                   .source_label == L"real_bg.png");
+  }
+
+  // 8) Malformed Skin v1 / Skin v3 / INI / security rejections
+  {
+    const auto bg = MakeTestPngBytes(64, 64, 0x11, 0x22, 0x33, 0xFF);
+    const auto good_ini = MakeUtf16LeSkinIni(
+        L"[General]\r\nskin_name=X\r\n[Scheme_H1]\r\npic=bg.png\r\n");
+
+    // 8a) Unsupported Skin version (2)
+    {
+      auto bad_ver = BuildTestSkinV1({{L"skin.ini", good_ini}, {L"bg.png", bg}});
+      bad_ver[4] = 2u;
+      BOOST_TEST(!InspectSsfBytes(bad_ver.data(), bad_ver.size()).ok);
+    }
+    // 8b) Skin v1 totalSize mismatch
+    {
+      auto bad_sz = BuildTestSkinV1({{L"skin.ini", good_ini}, {L"bg.png", bg}});
+      bad_sz[8] ^= 0x01u;
+      BOOST_TEST(!InspectSsfBytes(bad_sz.data(), bad_sz.size()).ok);
+    }
+    // 8c) Skin v1 offsetTableSize not divisible by 4
+    {
+      auto bad_ots = BuildTestSkinV1({{L"skin.ini", good_ini}, {L"bg.png", bg}});
+      bad_ots[12] = 6u;
+      BOOST_TEST(!InspectSsfBytes(bad_ots.data(), bad_ots.size()).ok);
+    }
+    // 8d) Skin v1 overlapping entry offsets
+    {
+      auto overlap = BuildTestSkinV1({{L"skin.ini", good_ini}, {L"bg.png", bg}});
+      // Copy entry 0 offset into entry 1 offset -> overlap + duplicate path
+      std::memcpy(overlap.data() + 20, overlap.data() + 16, 4);
+      BOOST_TEST(!InspectSsfBytes(overlap.data(), overlap.size()).ok);
+    }
+    // 8e) File occupying parent path of another entry
+    {
+      const auto zip = BuildTestZip({
+          {"skin.ini", good_ini},
+          {"dir", {'x'}},
+          {"dir/bg.png", bg},
+      });
+      BOOST_TEST(!InspectSsfBytes(zip.data(), zip.size()).ok);
+    }
+    // 8f) Skin v3 non-16-byte ciphertext, corrupt padding, bad Adler-32, and
+    //     zero key leakage in error messages
+    {
+      auto v3_unaligned =
+          BuildTestSkinV3({{L"skin.ini", good_ini}, {L"bg.png", bg}});
+      v3_unaligned.pop_back();
+      const auto r1 = InspectSsfBytes(v3_unaligned.data(), v3_unaligned.size());
+      BOOST_TEST(!r1.ok);
+      BOOST_TEST(r1.diagnostic.find("5236461A") == std::string::npos);
+
+      // Corrupt trailing padding byte after zlib stream
+      const auto inner =
+          BuildSkinV1InnerBuffer({{L"skin.ini", good_ini}, {L"bg.png", bg}});
+      const auto zstream = BuildStoredZlibStream(inner);
+      std::vector<uint8_t> plain_bad_pad;
+      AppendU32(&plain_bad_pad, static_cast<uint32_t>(inner.size()));
+      plain_bad_pad.insert(plain_bad_pad.end(), zstream.begin(), zstream.end());
+      const size_t pad = 16u - (plain_bad_pad.size() % 16u);
+      plain_bad_pad.resize(plain_bad_pad.size() + pad, 0x5Au);  // invalid pad!
+      const auto v3_bad_pad = EncryptTestSkinV3Plaintext(plain_bad_pad);
+      const auto r2 = InspectSsfBytes(v3_bad_pad.data(), v3_bad_pad.size());
+      BOOST_TEST(!r2.ok);
+      BOOST_TEST_EQ(r2.error_code, "v3_invalid_padding");
+
+      // Corrupt Adler-32 checksum in zlib trailer
+      auto z_bad_adler = zstream;
+      z_bad_adler.back() ^= 0xFFu;
+      std::vector<uint8_t> plain_bad_adler;
+      AppendU32(&plain_bad_adler, static_cast<uint32_t>(inner.size()));
+      plain_bad_adler.insert(plain_bad_adler.end(), z_bad_adler.begin(),
+                             z_bad_adler.end());
+      const size_t pad2 = 16u - (plain_bad_adler.size() % 16u);
+      plain_bad_adler.resize(plain_bad_adler.size() + pad2,
+                             static_cast<uint8_t>(pad2));
+      const auto v3_bad_adler = EncryptTestSkinV3Plaintext(plain_bad_adler);
+      BOOST_TEST(!InspectSsfBytes(v3_bad_adler.data(), v3_bad_adler.size()).ok);
+    }
+    // 8g) Duplicate recognized key, invalid layout mode (2), non-positive
+    //     nine-slice center, injected font delimiter, unsafe pic reference
+    {
+      const auto dup_ini = MakeUtf16LeSkinIni(
+          L"[General]\r\nskin_name=A\r\nskin_name=B\r\n");
+      const auto z1 = BuildTestZip({{"skin.ini", dup_ini}, {"bg.png", bg}});
+      BOOST_TEST(!ImportSsfBytes(z1.data(), z1.size()).ok);
+
+      const auto bad_mode = MakeUtf16LeSkinIni(
+          L"[Scheme_H1]\r\npic=bg.png\r\n"
+          L"layout_horizontal=2,10,10\r\nlayout_vertical=0,10,10\r\n");
+      const auto z2 = BuildTestZip({{"skin.ini", bad_mode}, {"bg.png", bg}});
+      BOOST_TEST(!ImportSsfBytes(z2.data(), z2.size()).ok);
+
+      const auto bad_slice = MakeUtf16LeSkinIni(
+          L"[Scheme_H1]\r\npic=bg.png\r\n"
+          L"layout_horizontal=0,32,32\r\nlayout_vertical=0,10,10\r\n");
+      const auto z3 = BuildTestZip({{"skin.ini", bad_slice}, {"bg.png", bg}});
+      BOOST_TEST(!ImportSsfBytes(z3.data(), z3.size()).ok);
+
+      const auto bad_font = MakeUtf16LeSkinIni(
+          L"[Display]\r\nfont_en=Arial,Evil\r\n"
+          L"[Scheme_H1]\r\npic=bg.png\r\n");
+      const auto z4 = BuildTestZip({{"skin.ini", bad_font}, {"bg.png", bg}});
+      BOOST_TEST(!ImportSsfBytes(z4.data(), z4.size()).ok);
+
+      const auto unsafe_pic = MakeUtf16LeSkinIni(
+          L"[Scheme_H1]\r\npic=../evil.png\r\n");
+      const auto z5 = BuildTestZip({{"skin.ini", unsafe_pic}, {"bg.png", bg}});
+      BOOST_TEST(!ImportSsfBytes(z5.data(), z5.size()).ok);
+
+      const auto missing_pic = MakeUtf16LeSkinIni(
+          L"[Scheme_H1]\r\npic=missing.png\r\n");
+      const auto z6 = BuildTestZip({{"skin.ini", missing_pic}, {"bg.png", bg}});
+      BOOST_TEST(!ImportSsfBytes(z6.data(), z6.size()).ok);
+    }
+  }
+}
+
+void TestWaveDEditorBridgeAndSsfRoundTrip() {
+  Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+  BOOST_TEST(SUCCEEDED(CoCreateInstance(
+      CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+      IID_PPV_ARGS(wic.ReleaseAndGetAddressOf()))));
+
+  const fs::path base =
+      FixtureRoot() / (L"waved-bridge-" + std::to_wstring(GetTickCount64()));
+  const fs::path user_dir = base / L"user";
+  const fs::path shared_dir = base / L"shared";
+
+  const auto bg_png = MakeTestPngBytes(352, 164, 0xF5, 0xF0, 0xE8, 0xFF);
+  const auto extra_sp_png = MakeTestPngBytes(64, 64, 0x20, 0x80, 0xE0, 0xFF);
+  const auto preview_png = MakeTestPngBytes(510, 165, 0xCC, 0xCC, 0xCC, 0xFF);
+  const auto anim_apng = BuildSyntheticApng(
+      wic.Get(), 181, 154, 0,
+      {
+          {181, 154, 0, 0, 90, 1000, 0, 0, 0x20, 0xC0, 0xB0, 0xFF},
+          {181, 154, 0, 0, 90, 1000, 0, 0, 0xE0, 0x40, 0x90, 0xFF},
+      });
+  const auto ini = MakeUtf16LeSkinIni(
+      L"[General]\r\n"
+      L"skin_name=MikuWaveD\r\n"
+      L"skin_author=biblion\r\n"
+      L"preview_comp=comp_462086.png\r\n"
+      L"[Display]\r\n"
+      L"font_size=16\r\n"
+      L"font_ch=幼圆\r\n"
+      L"font_en=Arial\r\n"
+      L"pinyin_color=0x5C2E2E\r\n"
+      L"zhongwen_first_color=0x793E3E\r\n"
+      L"zhongwen_color=0x6F4000\r\n"
+      L"comphint_color=0x800040\r\n"
+      L"[Scheme_H1]\r\n"
+      L"pic=skin2.png\r\n"
+      L"layout_horizontal=0,65,280\r\n"
+      L"layout_vertical=0,136,22\r\n"
+      L"pinyin_marge=94,0,48,39\r\n"
+      L"zhongwen_marge=22,14,46,0\r\n"
+      L"custom_cnt=1\r\n"
+      L"custom0=ov_custom01.png\r\n"
+      L"custom0_display=1\r\n"
+      L"custom0_align=0,0,0,0,1,0,0,2,6,0\r\n");
+
+  const auto ssf_bytes = BuildTestZip({
+      {"skin.ini", ini},
+      {"skin2.png", bg_png},
+      {"ov_custom01.png", anim_apng},
+      {"comp_462086.png", preview_png},
+      {"extra_deco.png", extra_sp_png},
+  });
+  const fs::path ssf_path = base / L"miku-synth.ssf";
+  WriteBinaryFile(
+      ssf_path,
+      std::string(reinterpret_cast<const char*>(ssf_bytes.data()),
+                  ssf_bytes.size()));
+  const fs::path apng_path = base / L"extra-anim.apng";
+  WriteBinaryFile(
+      apng_path,
+      std::string(reinterpret_cast<const char*>(anim_apng.data()),
+                  anim_apng.size()));
+
+  std::vector<std::pair<std::wstring, hare::SkinFields>> sent;
+  std::vector<std::function<void()>> ui_queue;
+  bool host_busy = false;
+  std::string current_active;
+  auto flush = [&]() {
+    while (!ui_queue.empty()) {
+      auto batch = std::move(ui_queue);
+      ui_queue.clear();
+      for (auto& fn : batch)
+        fn();
+    }
+  };
+  auto find_last = [&](const wchar_t* verb) -> const hare::SkinFields* {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
+      if (it->first == verb)
+        return &it->second;
+    }
+    return nullptr;
+  };
+
+  hare::SkinPanelHostCallbacks cb;
+  cb.user_dir = user_dir;
+  cb.shared_dir = shared_dir;
+  cb.synchronous_workers_for_test = true;
+  cb.post_message = [&](const std::wstring& raw) {
+    std::wstring v;
+    hare::SkinFields f;
+    constexpr size_t kHostMsgLimit = 1024u * 1024u;
+    BOOST_TEST(hare::ParseSkinMessageStrict(raw, &v, &f, nullptr, kHostMsgLimit,
+                                            kHostMsgLimit));
+    sent.emplace_back(std::move(v), std::move(f));
+  };
+  cb.post_ui_task = [&](std::function<void()> fn) -> bool {
+    ui_queue.push_back(std::move(fn));
+    return true;
+  };
+  cb.is_host_busy = [&]() { return host_busy; };
+  cb.set_host_busy = [&](bool on) { host_busy = on; };
+  cb.read_active_skin_id = [&]() { return current_active; };
+  cb.run_deploy_skin = [&](const std::string& target,
+                           const FileHashSnapshot&) {
+    SkinDeployResult r;
+    r.status = SkinDeployStatus::kOk;
+    current_active = target;
+    r.new_file_hash = 0xAABBCCDDULL;
+    return r;
+  };
+  cb.get_window_dpi = []() { return 96u; };
+
+  hare::SkinPanelController ctrl(std::move(cb));
+
+  // 1) Import .ssf -> immediately reflects background, 9-slice, padding,
+  //    animated sprite, layout, rows, all 22 colors, scheme H1, gallery_only!
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(
+      hare::EncodeSkinMessage(
+          L"skin.import",
+          {{L"request", L"1"}, {L"source", L"drop"}, {L"mode", L"new"}}),
+      {ssf_path}, true));
+  flush();
+  const auto* imp_res = find_last(L"skin.result");
+  BOOST_TEST(imp_res != nullptr && imp_res->at(L"ok") == L"1");
+  const auto* d0 = find_last(L"skin.draft");
+  BOOST_TEST(d0 != nullptr);
+  BOOST_TEST(d0->at(L"from_ssf") == L"1");
+  BOOST_TEST(d0->at(L"ssf_scheme") == L"H1");
+  BOOST_TEST(d0->at(L"name") == L"MikuWaveD");
+  BOOST_TEST(d0->at(L"author") == L"biblion");
+  BOOST_TEST(d0->at(L"l_bg_mode") == L"nine_slice");
+  BOOST_TEST(d0->at(L"l_bg_sl") == L"65");
+  BOOST_TEST(d0->at(L"l_bg_st") == L"136");
+  BOOST_TEST(d0->at(L"l_bg_sr") == L"280");
+  BOOST_TEST(d0->at(L"l_bg_sb") == L"22");
+  BOOST_TEST(d0->at(L"l_bg_pl") == L"46");
+  BOOST_TEST(d0->at(L"l_bg_pt") == L"94");
+  BOOST_TEST(d0->at(L"l_bg_pr") == L"181");
+  BOOST_TEST(d0->at(L"l_bg_pb") == L"14");
+  BOOST_TEST(d0->at(L"l_rows") == L"v1:94,0,48,39,22,14,46,0,16");
+  BOOST_TEST(d0->at(L"l_layout").find(L"inline_preedit=0") != std::wstring::npos);
+  BOOST_TEST(d0->at(L"l_layout").find(L"horizontal=1") != std::wstring::npos);
+  BOOST_TEST(d0->at(L"l_layout").find(L"font_point=12") != std::wstring::npos);
+  BOOST_TEST(d0->at(L"l_colors").find(L"FF5C2E2E") != std::wstring::npos);
+  BOOST_TEST(d0->at(L"l_colors").find(L"FF6F4000") != std::wstring::npos);
+  BOOST_TEST(d0->at(L"assets").find(L"comp_462086.png,510,165,1,0,1,0") !=
+             std::wstring::npos);
+  BOOST_TEST(d0->at(L"assets").find(L"ov_custom01.png,181,154,0,1,2,90") !=
+             std::wstring::npos);
+
+  const std::wstring draft_id = d0->at(L"draft");
+  const std::wstring skin_id_w = d0->at(L"skin_id");
+  const std::wstring bg_aid = d0->at(L"l_bg_asset");
+  const std::wstring sp_aid = d0->at(L"l_sp_asset");
+  const std::wstring l_colors_orig = d0->at(L"l_colors");
+
+  // Locate extra_deco.png asset ID from assets wire string
+  std::wstring extra_aid;
+  {
+    const std::wstring& assets_wire = d0->at(L"assets");
+    const size_t pos = assets_wire.find(L",extra_deco.png,");
+    BOOST_TEST(pos != std::wstring::npos);
+    if (pos != std::wstring::npos) {
+      const size_t start = assets_wire.rfind(L';', pos);
+      const size_t id_start =
+          (start == std::wstring::npos) ? 3u : (start + 1u);
+      extra_aid = assets_wire.substr(id_start, pos - id_start);
+    }
+  }
+  BOOST_TEST(!extra_aid.empty());
+
+  // 2) Import standalone .apng file into the active draft (mode=add)
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(
+      hare::EncodeSkinMessage(L"skin.import",
+                              {{L"request", L"2"},
+                               {L"source", L"drop"},
+                               {L"mode", L"add"},
+                               {L"draft", draft_id},
+                               {L"revision", L"1"}}),
+      {apng_path}, true));
+  flush();
+  const auto* apng_res = find_last(L"skin.result");
+  BOOST_TEST(apng_res != nullptr && apng_res->at(L"ok") == L"1");
+  const auto* d_after_apng = find_last(L"skin.draft");
+  BOOST_TEST(d_after_apng != nullptr);
+  BOOST_TEST(d_after_apng->at(L"assets").find(L"extra-anim.apng,181,154,0,1,2,90") !=
+             std::wstring::npos);
+  const uint64_t rev_after_apng =
+      std::stoull(std::string(d_after_apng->at(L"revision").begin(),
+                              d_after_apng->at(L"revision").end()));
+
+  // 3) Edit with grouped l_sprites (2 sprites), l_layout, l_rows, l_repeat,
+  //    l_colors, padding=270,512 and preview at animMs=0 and animMs=90!
+  const std::wstring two_sprites =
+      L"v1:" + sp_aid + L",top_right,top_right,0,0,1,foreground;" + extra_aid +
+      L",bottom_left,bottom_left,4,-4,0.75,behind_text";
+  const std::wstring edited_layout =
+      L"v1:inline_preedit=0;horizontal=1;spacing=22;candidate_spacing=28;"
+      L"font_face=Arial%3A0000%3A007f%2C%E5%B9%BC%E5%9C%86;font_point=12;"
+      L"label_format=%25s.";
+  const std::wstring edited_rows = L"v1:94,0,48,39,22,14,46,0,16";
+  const std::wstring edited_repeat = L"v1:tile,stretch";
+
+  auto send_preview = [&](uint64_t req, uint64_t rev, uint64_t anim_ms) {
+    sent.clear();
+    ctrl.HandleMessage(hare::EncodeSkinMessage(
+        L"skin.preview",
+        {{L"request", std::to_wstring(req)},
+         {L"draft", draft_id},
+         {L"revision", std::to_wstring(rev)},
+         {L"preview_theme", L"light"},
+         {L"dpi", L"96"},
+         {L"animMs", std::to_wstring(anim_ms)},
+         {L"l_bg_asset", bg_aid},
+         {L"l_bg_mode", L"nine_slice"},
+         {L"l_repeat", edited_repeat},
+         {L"l_bg_sl", L"65"},
+         {L"l_bg_st", L"136"},
+         {L"l_bg_sr", L"280"},
+         {L"l_bg_sb", L"22"},
+         {L"l_bg_pl", L"46"},
+         {L"l_bg_pt", L"94"},
+         {L"l_bg_pr", L"270"},
+         {L"l_bg_pb", L"512"},
+         {L"l_sprites", two_sprites},
+         {L"l_layout", edited_layout},
+         {L"l_rows", edited_rows},
+         {L"l_colors", l_colors_orig}}));
+    flush();
+  };
+
+  send_preview(10, rev_after_apng + 1, 0);
+  const auto* f0 = find_last(L"skin.frame");
+  BOOST_TEST(f0 != nullptr);
+  BOOST_TEST(f0->at(L"skin_applied") == L"1");
+  BOOST_TEST(f0->at(L"is_animated") == L"1");
+  BOOST_TEST(f0->at(L"frame_count") == L"2");
+  BOOST_TEST(f0->at(L"first_delay_ms") == L"90");
+  BOOST_TEST(f0->at(L"anim_ms") == L"0");
+  BOOST_TEST(f0->at(L"has_sprite") == L"1");
+  BOOST_TEST(f0->at(L"sprite_rects").find(L';') != std::wstring::npos);
+  const std::wstring f0_png = f0->at(L"png");
+
+  send_preview(11, rev_after_apng + 2, 90);
+  const auto* f1 = find_last(L"skin.frame");
+  BOOST_TEST(f1 != nullptr);
+  BOOST_TEST(f1->at(L"skin_applied") == L"1");
+  BOOST_TEST(f1->at(L"anim_ms") == L"90");
+  BOOST_TEST(f1->at(L"png") != f0_png);
+
+  // 4) Strict atomic rejections (must fail with field-specific errors and
+  //    leave draft valid & untouched!)
+  const uint64_t next_rev = rev_after_apng + 3;
+  // 4a) Simultaneous legacy l_sp_ox + grouped l_sprites -> skin_protocol_error
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview",
+      {{L"request", L"20"},
+       {L"draft", draft_id},
+       {L"revision", std::to_wstring(next_rev)},
+       {L"l_sprites", two_sprites},
+       {L"l_sp_ox", L"5"}}));
+  const auto* r_both = find_last(L"skin.result");
+  BOOST_TEST(r_both != nullptr && r_both->at(L"ok") == L"0" &&
+             r_both->at(L"code") == L"skin_protocol_error" &&
+             r_both->at(L"field") == L"l_sprites");
+
+  // 4b) Bogus draft asset ID in l_sprites
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview",
+      {{L"request", L"21"},
+       {L"draft", draft_id},
+       {L"revision", std::to_wstring(next_rev)},
+       {L"l_sprites", L"v1:asset-bogus,top_right,top_right,0,0,1,foreground"}}));
+  const auto* r_bogus = find_last(L"skin.result");
+  BOOST_TEST(r_bogus != nullptr && r_bogus->at(L"ok") == L"0" &&
+             r_bogus->at(L"code") == L"skin_invalid_draft" &&
+             r_bogus->at(L"field") == L"l_sprites");
+
+  // 4c) Padding 513 rejected
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview",
+      {{L"request", L"22"},
+       {L"draft", draft_id},
+       {L"revision", std::to_wstring(next_rev)},
+       {L"l_bg_pr", L"513"}}));
+  const auto* r_pad513 = find_last(L"skin.result");
+  BOOST_TEST(r_pad513 != nullptr && r_pad513->at(L"ok") == L"0" &&
+             r_pad513->at(L"code") == L"skin_invalid_draft" &&
+             r_pad513->at(L"field") == L"l_bg_padding");
+
+  // 4d) Malformed l_layout (label_format=%n, unknown key, font_point=97)
+  for (const wchar_t* bad_lo :
+       {L"v1:label_format=%25n", L"v1:label_format=%25s%25s",
+        L"v1:font_face=%2CArial", L"v1:font_point=97", L"v1:unknown=1"}) {
+    sent.clear();
+    ctrl.HandleMessage(hare::EncodeSkinMessage(
+        L"skin.preview",
+        {{L"request", L"23"},
+         {L"draft", draft_id},
+         {L"revision", std::to_wstring(next_rev)},
+         {L"l_layout", bad_lo}}));
+    const auto* r_lo = find_last(L"skin.result");
+    BOOST_TEST(r_lo != nullptr && r_lo->at(L"ok") == L"0" &&
+               r_lo->at(L"code") == L"skin_invalid_draft" &&
+               r_lo->at(L"field") == L"l_layout");
+  }
+
+  // 4e) Malformed l_repeat & l_rows & l_colors
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview", {{L"request", L"24"},
+                        {L"draft", draft_id},
+                        {L"revision", std::to_wstring(next_rev)},
+                        {L"l_repeat", L"v1:mirror,stretch"}}));
+  BOOST_TEST(find_last(L"skin.result")->at(L"field") == L"l_repeat");
+
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview", {{L"request", L"25"},
+                        {L"draft", draft_id},
+                        {L"revision", std::to_wstring(next_rev)},
+                        {L"l_rows", L"v1:1,2,3,4,5,6,7,8,129"}}));
+  BOOST_TEST(find_last(L"skin.result")->at(L"field") == L"l_rows");
+
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.preview", {{L"request", L"26"},
+                        {L"draft", draft_id},
+                        {L"revision", std::to_wstring(next_rev)},
+                        {L"l_colors", L"v1:99=FF000000"}}));
+  BOOST_TEST(find_last(L"skin.result")->at(L"field") == L"l_colors");
+
+  // 4f) Stale revision rejected on skin.save
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.save",
+      {{L"request", L"27"}, {L"draft", draft_id}, {L"revision", L"1"}}));
+  const auto* r_stale = find_last(L"skin.result");
+  BOOST_TEST(r_stale != nullptr && r_stale->at(L"ok") == L"0" &&
+             r_stale->at(L"code") == L"skin_protocol_error");
+
+  // 5) Save -> Apply -> Reopen -> Verify full round-trip -> Clear!
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.apply",
+      {{L"request", L"30"},
+       {L"save", L"1"},
+       {L"draft", draft_id},
+       {L"revision", std::to_wstring(next_rev)},
+       {L"l_bg_asset", bg_aid},
+       {L"l_bg_mode", L"nine_slice"},
+       {L"l_repeat", edited_repeat},
+       {L"l_bg_sl", L"65"},
+       {L"l_bg_st", L"136"},
+       {L"l_bg_sr", L"280"},
+       {L"l_bg_sb", L"22"},
+       {L"l_bg_pl", L"46"},
+       {L"l_bg_pt", L"94"},
+       {L"l_bg_pr", L"270"},
+       {L"l_bg_pb", L"512"},
+       {L"l_sprites", two_sprites},
+       {L"l_layout", edited_layout},
+       {L"l_rows", edited_rows},
+       {L"l_colors", l_colors_orig}}));
+  flush();
+  const auto* save_app = find_last(L"skin.result");
+  BOOST_TEST(save_app != nullptr && save_app->at(L"ok") == L"1" &&
+             save_app->at(L"code") == L"skin_applied");
+  BOOST_TEST_EQ(current_active,
+                std::string(skin_id_w.begin(), skin_id_w.end()));
+
+  // Reopen saved skin and verify every extended field survived disk round-trip
+  sent.clear();
+  ctrl.HandleMessage(hare::EncodeSkinMessage(
+      L"skin.open", {{L"request", L"31"}, {L"id", skin_id_w}, {L"copy", L"0"}}));
+  const auto* reopened = find_last(L"skin.draft");
+  BOOST_TEST(reopened != nullptr);
+  BOOST_TEST(reopened->at(L"l_repeat") == L"v1:tile,stretch");
+  BOOST_TEST(reopened->at(L"l_bg_pr") == L"270");
+  BOOST_TEST(reopened->at(L"l_bg_pb") == L"512");
+  BOOST_TEST(reopened->at(L"l_rows") == L"v1:94,0,48,39,22,14,46,0,16");
+  BOOST_TEST(reopened->at(L"l_layout").find(L"candidate_spacing=28") !=
+             std::wstring::npos);
+  BOOST_TEST(reopened->at(L"l_sprites").find(L';') != std::wstring::npos);
+  BOOST_TEST(reopened->at(L"l_colors") == l_colors_orig);
+  BOOST_TEST(reopened->at(L"assets").find(L",0,1,2,90") != std::wstring::npos);
+
+  // Clear active skin
+  sent.clear();
+  ctrl.HandleMessage(
+      hare::EncodeSkinMessage(L"skin.clear", {{L"request", L"32"}}));
+  flush();
+  const auto* clr = find_last(L"skin.result");
+  BOOST_TEST(clr != nullptr && clr->at(L"ok") == L"1" &&
+             clr->at(L"code") == L"skin_cleared");
+  BOOST_TEST(current_active.empty());
+}
+
+void TestSkinWireOverflowInlinePreeditConsistency() {
+  UIStyle ord_style;
+  ord_style.font_point = 14;
+  ord_style.inline_preedit = true;
+
+  SkinStyle skin = MakeSampleFullSkin();
+  skin.layout.mask = kSkinLayoutInlinePreedit;
+  skin.layout.inline_preedit = false;
+  SkinStylePtr valid_skin = std::make_shared<const SkinStyle>(skin);
+  ord_style.skin = valid_skin;
+  const std::wstring plain_archive = SerializeUIStyle(ord_style);
+  std::wstring encoded_valid;
+  BOOST_TEST(EncodeSkinWireRecord(valid_skin, &encoded_valid));
+  BOOST_TEST(CanEncodeSkinWireRecord(valid_skin));
+
+  auto parse_response = [](const std::vector<const char*>& actions,
+                           const std::wstring& body,
+                           Config* out_cfg,
+                           UIStyle* out_style) {
+    std::wstring resp = L"action=";
+    for (size_t i = 0; i < actions.size(); ++i) {
+      if (i > 0)
+        resp.push_back(L',');
+      resp.append(actions[i], actions[i] + std::strlen(actions[i]));
+    }
+    resp.push_back(L'\n');
+    resp.append(body);
+    resp.append(L".\n");
+    std::wstring commit;
+    Context ctx;
+    Status status;
+    ResponseParser parser(&commit, &ctx, &status, out_cfg, out_style);
+    BOOST_TEST(parser(&resp[0], static_cast<UINT>(resp.size())));
+  };
+
+  // (a) Normal response fits -> config.inline_preedit=0 + encoded skin
+  {
+    std::vector<const char*> actions = {"ctx"};
+    std::wstring body = L"ctx.preedit=abc\n";
+    const SkinSyncPlan plan = AppendConfigAndStyleResponseActions(
+        actions, body, ord_style, plain_archive, true, false,
+        kSkinPipeResponseCapacityWchars);
+    BOOST_TEST(plan.skin_transmitted);
+    BOOST_TEST(!plan.skin_overflowed);
+    BOOST_TEST(!plan.effective_inline_preedit);
+    BOOST_TEST(plan.append_result == SkinResponseAppendResult::kAppendedSkin);
+    BOOST_TEST(body.find(L"config.inline_preedit=0\n") != std::wstring::npos);
+    BOOST_TEST(body.find(L"skin=" + encoded_valid + L"\n") != std::wstring::npos);
+    Config cfg;
+    UIStyle client_style;
+    parse_response(actions, body, &cfg, &client_style);
+    BOOST_TEST(!cfg.inline_preedit);
+    BOOST_TEST(client_style.skin != nullptr);
+  }
+
+  // (b) Pipe overflow leaving room for skin=0 -> config.inline_preedit=1 + skin=0
+  {
+    std::vector<const char*> actions = {"ctx"};
+    std::wstring body = L"ctx.preedit=overflow\n";
+    const size_t min_len = ComputeResponseLengthWchars(
+        actions, body, "config", 24 + 6 + plain_archive.size() + 1);
+    const size_t cap = min_len + 6 + 32;  // fits "style=" + "skin=0\n", not full skin
+    const SkinSyncPlan plan = AppendConfigAndStyleResponseActions(
+        actions, body, ord_style, plain_archive, true, true, cap);
+    BOOST_TEST(!plan.skin_transmitted);
+    BOOST_TEST(plan.skin_overflowed);
+    BOOST_TEST(plan.effective_inline_preedit);
+    BOOST_TEST(plan.append_result == SkinResponseAppendResult::kAppendedClear);
+    BOOST_TEST(body.find(L"config.inline_preedit=1\n") != std::wstring::npos);
+    BOOST_TEST(body.find(L"skin=0\n") != std::wstring::npos);
+    Config cfg;
+    UIStyle client_style;
+    client_style.skin = valid_skin;
+    parse_response(actions, body, &cfg, &client_style);
+    BOOST_TEST(cfg.inline_preedit);
+    BOOST_TEST(client_style.skin == nullptr);
+  }
+
+  // (c) Extreme pipe overflow omitting skin=0 -> config.inline_preedit=1, no skin
+  {
+    std::vector<const char*> actions = {"ctx"};
+    std::wstring body = L"ctx.preedit=z\n";
+    const size_t tight_cap = ComputeResponseLengthWchars(
+        actions, body, "config", 24 + 6 + plain_archive.size() + 1) + 6;
+    const SkinSyncPlan plan = AppendConfigAndStyleResponseActions(
+        actions, body, ord_style, plain_archive, true, true, tight_cap);
+    BOOST_TEST(!plan.skin_transmitted);
+    BOOST_TEST(plan.skin_overflowed);
+    BOOST_TEST(plan.effective_inline_preedit);
+    BOOST_TEST(plan.append_result == SkinResponseAppendResult::kOmittedNoSpace);
+    BOOST_TEST(body.find(L"config.inline_preedit=1\n") != std::wstring::npos);
+    BOOST_TEST(body.find(L"skin=") == std::wstring::npos);
+    Config cfg;
+    UIStyle client_style;
+    client_style.skin = valid_skin;
+    parse_response(actions, body, &cfg, &client_style);
+    BOOST_TEST(cfg.inline_preedit);
+    BOOST_TEST(client_style.skin == nullptr);
+  }
+
+  // (d) Follow-up non-syncing response with last_synced_skin_active=false keeps ordinary inline_preedit
+  {
+    std::vector<const char*> actions = {"ctx"};
+    std::wstring body = L"ctx.preedit=next\n";
+    const SkinSyncPlan plan = AppendConfigAndStyleResponseActions(
+        actions, body, ord_style, L"", false, false,
+        kSkinPipeResponseCapacityWchars);
+    BOOST_TEST(!plan.skin_transmitted);
+    BOOST_TEST(plan.skin_overflowed);
+    BOOST_TEST(plan.effective_inline_preedit);
+    BOOST_TEST(body.find(L"config.inline_preedit=1\n") != std::wstring::npos);
+  }
+
+  // (e) Intrinsically unencodable skin -> CanEncodeSkinWireRecord=false, ordinary inline_preedit + skin=0
+  {
+    SkinStyle bad_skin = skin;
+    bad_skin.background.asset.filename = std::wstring(kSkinAssetFilenameMaxUnits + 20, L'a') + L".png";
+    UIStyle bad_style = ord_style;
+    bad_style.skin = std::make_shared<const SkinStyle>(bad_skin);
+    BOOST_TEST(!CanEncodeSkinWireRecord(bad_style.skin));
+    std::vector<const char*> actions = {"ctx"};
+    std::wstring body = L"ctx.preedit=bad\n";
+    const SkinSyncPlan plan = AppendConfigAndStyleResponseActions(
+        actions, body, bad_style, plain_archive, true, true,
+        kSkinPipeResponseCapacityWchars);
+    BOOST_TEST(!plan.skin_transmitted);
+    BOOST_TEST(plan.skin_overflowed);
+    BOOST_TEST(plan.effective_inline_preedit);
+    BOOST_TEST(plan.append_result == SkinResponseAppendResult::kAppendedClear);
+    BOOST_TEST(body.find(L"config.inline_preedit=1\n") != std::wstring::npos);
+    BOOST_TEST(body.find(L"skin=0\n") != std::wstring::npos);
+  }
+
+  // (f) Recovery back to valid skin restores config.inline_preedit=0 + skin
+  {
+    std::vector<const char*> actions = {"ctx"};
+    std::wstring body = L"ctx.preedit=ok\n";
+    const SkinSyncPlan plan = AppendConfigAndStyleResponseActions(
+        actions, body, ord_style, plain_archive, true, false,
+        kSkinPipeResponseCapacityWchars);
+    BOOST_TEST(plan.skin_transmitted);
+    BOOST_TEST(!plan.skin_overflowed);
+    BOOST_TEST(!plan.effective_inline_preedit);
+    Config cfg;
+    UIStyle client_style;
+    parse_response(actions, body, &cfg, &client_style);
+    BOOST_TEST(!cfg.inline_preedit);
+    BOOST_TEST(client_style.skin != nullptr);
+  }
+}
+
+void TestVariableDelayApngScrubbing() {
+  Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+  BOOST_TEST(SUCCEEDED(CoCreateInstance(
+      CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+      IID_PPV_ARGS(wic.ReleaseAndGetAddressOf()))));
+
+  const auto var_apng = BuildSyntheticApng(
+      wic.Get(), 48, 48, 0,
+      {
+          {48, 48, 0, 0, 9, 100, 0, 0, 0x20, 0x20, 0xEE, 0xFF},   // frame 0: 90 ms (red)
+          {48, 48, 0, 0, 30, 100, 0, 0, 0x20, 0xEE, 0x20, 0xFF},  // frame 1: 300 ms (green)
+          {48, 48, 0, 0, 9, 100, 0, 0, 0xEE, 0x20, 0x20, 0xFF},   // frame 2: 90 ms (blue)
+      });
+
+  SkinPngInfo info;
+  std::string err;
+  BOOST_TEST(InspectSkinPng(var_apng, SkinPngLimits{}, &info, &err));
+  BOOST_TEST(info.is_animated);
+  BOOST_TEST_EQ(info.num_frames, 3u);
+  BOOST_TEST_EQ(info.frame_delays_ms.size(), 3u);
+  BOOST_TEST_EQ(info.frame_delays_ms[0], 90u);
+  BOOST_TEST_EQ(info.frame_delays_ms[1], 300u);
+  BOOST_TEST_EQ(info.frame_delays_ms[2], 90u);
+
+  uint64_t next_id = 1;
+  SkinAnimation anim;
+  BOOST_TEST(DecodeSkinPng(var_apng, SkinPngLimits{}, wic.Get(), 1, &next_id,
+                           &anim, &err));
+  BOOST_TEST_EQ(anim.cumulative_end_ms.size(), 3u);
+  BOOST_TEST_EQ(anim.cumulative_end_ms[0], 90u);
+  BOOST_TEST_EQ(anim.cumulative_end_ms[1], 390u);
+  BOOST_TEST_EQ(anim.cumulative_end_ms[2], 480u);
+  BOOST_TEST_EQ(anim.FrameAt(0).frame_index, 0u);
+  BOOST_TEST_EQ(anim.FrameAt(90).frame_index, 1u);
+  BOOST_TEST_EQ(anim.FrameAt(180).frame_index, 1u);
+  BOOST_TEST_EQ(anim.FrameAt(390).frame_index, 2u);
+
+  const fs::path base =
+      FixtureRoot() / (L"var-delay-apng-" + std::to_wstring(GetTickCount64()));
+  const fs::path apng_path = base / L"var-delays.apng";
+  WriteBinaryFile(
+      apng_path,
+      std::string(reinterpret_cast<const char*>(var_apng.data()),
+                  var_apng.size()));
+
+  std::vector<std::pair<std::wstring, hare::SkinFields>> sent;
+  std::vector<std::function<void()>> ui_queue;
+  bool host_busy = false;
+  auto flush = [&]() {
+    while (!ui_queue.empty()) {
+      auto batch = std::move(ui_queue);
+      ui_queue.clear();
+      for (auto& fn : batch)
+        fn();
+    }
+  };
+  auto find_last = [&](const wchar_t* verb) -> const hare::SkinFields* {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it) {
+      if (it->first == verb)
+        return &it->second;
+    }
+    return nullptr;
+  };
+
+  hare::SkinPanelHostCallbacks cb;
+  cb.user_dir = base / L"user";
+  cb.shared_dir = base / L"shared";
+  cb.synchronous_workers_for_test = true;
+  cb.post_message = [&](const std::wstring& raw) {
+    std::wstring v;
+    hare::SkinFields f;
+    constexpr size_t kHostMsgLimit = 1024u * 1024u;
+    BOOST_TEST(hare::ParseSkinMessageStrict(raw, &v, &f, nullptr, kHostMsgLimit,
+                                            kHostMsgLimit));
+    sent.emplace_back(std::move(v), std::move(f));
+  };
+  cb.post_ui_task = [&](std::function<void()> fn) -> bool {
+    ui_queue.push_back(std::move(fn));
+    return true;
+  };
+  cb.is_host_busy = [&]() { return host_busy; };
+  cb.set_host_busy = [&](bool on) { host_busy = on; };
+  cb.get_window_dpi = []() { return 96u; };
+
+  hare::SkinPanelController ctrl(std::move(cb));
+
+  // Import variable-delay APNG -> draft assets expose "90-300-90".
+  sent.clear();
+  BOOST_TEST(ctrl.HandleMessage(
+      hare::EncodeSkinMessage(
+          L"skin.import",
+          {{L"request", L"1"}, {L"source", L"drop"}, {L"mode", L"new"}}),
+      {apng_path}, true));
+  flush();
+  const auto* draft = find_last(L"skin.draft");
+  BOOST_TEST(draft != nullptr);
+  BOOST_TEST(draft->at(L"assets").find(L"var-delays.apng,48,48,0,1,3,90,90-300-90") !=
+             std::wstring::npos);
+
+  const std::wstring draft_id = draft->at(L"draft");
+  auto request_preview = [&](uint64_t req, uint64_t rev,
+                             const wchar_t* time_key,
+                             const wchar_t* time_val) -> hare::SkinFields {
+    sent.clear();
+    BOOST_TEST(ctrl.HandleMessage(hare::EncodeSkinMessage(
+        L"skin.preview",
+        {{L"request", std::to_wstring(req)},
+         {L"draft", draft_id},
+         {L"revision", std::to_wstring(rev)},
+         {L"preview_theme", L"light"},
+         {L"dpi", L"96"},
+         {time_key, time_val}})));
+    flush();
+    const auto* fr = find_last(L"skin.frame");
+    BOOST_TEST(fr != nullptr);
+    return fr ? *fr : hare::SkinFields{};
+  };
+
+  // Native animFrame resolution maps 0 -> 0 ms, 1 -> 90 ms, 2 -> 390 ms.
+  const auto fr0 = request_preview(10, 2, L"animFrame", L"0");
+  const auto fr1 = request_preview(11, 3, L"animFrame", L"1");
+  const auto fr2 = request_preview(12, 4, L"animFrame", L"2");
+  BOOST_TEST(fr0.at(L"anim_ms") == L"0");
+  BOOST_TEST(fr1.at(L"anim_ms") == L"90");
+  BOOST_TEST(fr2.at(L"anim_ms") == L"390");
+  BOOST_TEST(fr0.at(L"frame_delays_ms") == L"90-300-90");
+  BOOST_TEST(fr1.at(L"frame_delays_ms") == L"90-300-90");
+  BOOST_TEST(fr2.at(L"frame_delays_ms") == L"90-300-90");
+  BOOST_TEST(fr0.at(L"png") != fr1.at(L"png"));
+  BOOST_TEST(fr1.at(L"png") != fr2.at(L"png"));
+  BOOST_TEST(fr0.at(L"png") != fr2.at(L"png"));
+
+  // Explicit animMs=390 matches frame 2; stale 2*90=180 ms matches frame 1!
+  const auto fr_390 = request_preview(13, 5, L"animMs", L"390");
+  const auto fr_180 = request_preview(14, 6, L"animMs", L"180");
+  BOOST_TEST(fr_390.at(L"png") == fr2.at(L"png"));
+  BOOST_TEST(fr_180.at(L"png") == fr1.at(L"png"));
+}
+
 }  // namespace
 
 int main() {
@@ -3827,6 +6475,13 @@ int main() {
   TestP212CatalogValidityAndManifestlessUserShadowing();
   TestP213StaleRevisionRejectionAndImportPreservesEdits();
   TestP214NeedsApplyAndZeroExtraWicDecodes();
+  TestWaveAExtendedManifestAndLimits();
+  TestWaveAExtendedWireProtocolV2();
+  TestWaveAApngCoreAndAnimationCache();
+  TestWaveBSsfImportAndMultiContainer();
+  TestWaveDEditorBridgeAndSsfRoundTrip();
+  TestSkinWireOverflowInlinePreeditConsistency();
+  TestVariableDelayApngScrubbing();
 
   weasel::ResetPreviewGraphicsResources();
   if (com_init) {

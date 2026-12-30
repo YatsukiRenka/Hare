@@ -130,15 +130,15 @@ jobs:
         if: matrix.variant == 'xmake'
         uses: xmake-io/github-action-setup-xmake@v1
 
-      - name: Build Weasel
+      - name: Build Hare
         shell: pwsh
         id: build_weasel
         env:
-          RELEASE_BUILD: ${{ (github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/')) && '1' || '' }}
+          RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '' }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ('${{ matrix.variant }}' -eq 'msbuild') {
-            .\build.bat arm64 installer
+            .\build.bat arm64 installer tests
           } else {
             .\xbuild.bat arm64 installer
           }
@@ -153,8 +153,11 @@ jobs:
         shell: powershell
         timeout-minutes: 5
         run: |
-          $installer = Get-Item .\output\archives\weasel*-installer.exe
-          .\test\TestWeaselUpgrade.ps1 -Installer $installer.FullName
+          $installers = @(Get-Item .\output\archives\hare*-installer.exe)
+          if ($installers.Count -ne 1) {
+            throw ("Expected exactly one Hare installer under .\output\archives\hare*-installer.exe, found: " + $installers.Count)
+          }
+          .\test\TestWeaselUpgrade.ps1 -Installer $installers[0].FullName
 
       - name: Compress Debug Symbols
         if: matrix.variant == 'msbuild'
@@ -167,20 +170,20 @@ jobs:
         if: matrix.variant == 'msbuild'
         uses: actions/upload-artifact@v6
         with:
-          name: weasel-artifact-${{ env.git_ref_name }}
+          name: hare-artifact-${{ env.git_ref_name }}
           if-no-files-found: error
           path: |
-            .\output\archives\weasel*.exe
+            .\output\archives\hare*.exe
             .\output\archives\debug_symbols.7z
 
-      # Release-only steps (run on tags or master)
+      # Release-only steps (separately gated for Hare; never publish upstream rime/weasel)
       - name: Extract changelog
-        if: ${{ github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
+        if: ${{ github.repository != 'rime/weasel' && vars.HARE_ENABLE_RELEASE_PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
         shell: pwsh
         run: .\extract_changelog.ps1
 
       - name: Create Nightly release
-        if: ${{ github.repository == 'rime/weasel' && github.ref == 'refs/heads/master' && matrix.variant == 'msbuild' }}
+        if: ${{ github.repository != 'rime/weasel' && vars.HARE_ENABLE_RELEASE_PUBLISH == 'true' && github.ref == 'refs/heads/master' && matrix.variant == 'msbuild' }}
         uses: 'marvinpinto/action-automatic-releases@latest'
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
@@ -188,15 +191,15 @@ jobs:
           prerelease: true
           title: "Nightly Build"
           files: |
-            ./output/archives/weasel*.exe
+            ./output/archives/hare*.exe
             ./output/archives/debug_symbols.7z
 
       - name: Release (stable)
-        if: ${{ github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
+        if: ${{ github.repository != 'rime/weasel' && vars.HARE_ENABLE_RELEASE_PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
         uses: softprops/action-gh-release@v2
         with:
           draft: true
           files: |
-            ./output/archives/weasel*.exe
+            ./output/archives/hare*.exe
             ./output/archives/debug_symbols.7z
           body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md

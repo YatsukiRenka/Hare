@@ -50,6 +50,18 @@ struct SkinFloatRect {
 struct NineSlicePatch {
   SkinFloatRect src;
   SkinFloatRect dst;
+  int row = 0;  // 0 = top, 1 = middle, 2 = bottom
+  int col = 0;  // 0 = left, 1 = center, 2 = right
+};
+
+struct SkinSpriteGeometryInput {
+  uint32_t src_width = 0;
+  uint32_t src_height = 0;
+  SkinAnchor anchor = SkinAnchor::TopRight;
+  SkinAnchor pivot = SkinAnchor::BottomLeft;
+  int offset_x_dip = 0;
+  int offset_y_dip = 0;
+  int scale_thousandths = kSkinScaleThousandthsDefault;
 };
 
 struct SkinLayoutMetrics {
@@ -61,7 +73,17 @@ struct SkinLayoutMetrics {
 struct SkinFrameGeometryInput {
   bool has_background = false;
   SkinInsets padding_dip;
+  uint32_t bg_src_width = 0;
+  uint32_t bg_src_height = 0;
+  SkinBgMode bg_mode = SkinBgMode::Stretch;
+  int min_width_dip = 0;
+  int min_height_dip = 0;
+  bool padding_already_applied = false;
+  bool has_preedit_body = false;
+  SkinRect preedit_body_override;
+  SkinRect candidate_body_override;
 
+  // Legacy single-sprite fields (used when sprites vector is empty).
   bool has_sprite = false;
   uint32_t sprite_src_width = 0;
   uint32_t sprite_src_height = 0;
@@ -70,6 +92,9 @@ struct SkinFrameGeometryInput {
   int sprite_offset_x_dip = 0;
   int sprite_offset_y_dip = 0;
   int sprite_scale_thousandths = kSkinScaleThousandthsDefault;
+
+  // Ordered multi-sprite inputs (up to kSkinMaxSprites).
+  std::vector<SkinSpriteGeometryInput> sprites;
 };
 
 struct SkinGeometry {
@@ -78,11 +103,14 @@ struct SkinGeometry {
   SkinInsets padding_px;
   SkinRect original_surface;  // O
   SkinRect original_body;     // B
-  SkinRect padded_body;       // B'
+  SkinRect padded_body;       // B' (main/candidate body)
   SkinRect padded_surface;    // O'
+  bool has_preedit_body = false;
+  SkinRect preedit_body;      // Split H2 preedit body (optional)
   bool has_sprite = false;
-  SkinRect sprite_rect;       // S (in original layout coordinates)
-  SkinRect expanded_surface;  // E = union(O', S)
+  SkinRect sprite_rect;       // S[0] (in original layout coordinates)
+  std::vector<SkinRect> sprite_rects;  // Ordered S[0..N-1]
+  SkinRect expanded_surface;  // E = union(O', S[0..N-1])
   SkinPoint translation;      // T = (-E.left, -E.top)
   int window_width = 0;
   int window_height = 0;
@@ -185,6 +213,8 @@ inline bool IsPointInCandidateInteractionArea(SkinPoint layout_pt,
                                               const SkinGeometry& geom) {
   if (!geom.skin_active)
     return geom.original_surface.Contains(layout_pt.x, layout_pt.y);
+  if (geom.has_preedit_body && geom.preedit_body.Contains(layout_pt.x, layout_pt.y))
+    return true;
   return geom.padded_body.Contains(layout_pt.x, layout_pt.y);
 }
 

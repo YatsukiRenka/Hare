@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Yatsuki Renka
 param(
   [Parameter(Mandatory = $true)]
   [string]$Installer
@@ -162,7 +164,19 @@ try {
           throw 'Legacy cleanup changed the existing TSF input methods.'
         }
       } else {
-        Invoke-Setup $setup '/u'
+        $uninstaller = Join-Path $installDirectory 'uninstall.exe'
+        if (-not (Test-Path -LiteralPath $uninstaller)) {
+          throw ('Expected uninstall.exe at: ' + $uninstaller)
+        }
+        # _?= must be the final argument and unquoted so NSIS waits synchronously
+        # in-place and returns the real uninstall exit code.
+        Invoke-Setup $uninstaller ("/S _?=$installDirectory")
+        if (Test-Path -LiteralPath $server) {
+          throw ('Uninstall left HareServer.exe behind: ' + $server)
+        }
+        if (Test-Path -LiteralPath $registryPath) {
+          throw ('Uninstall left Hare registry key behind: ' + $registryPath)
+        }
         $remainingTips = @(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips })
         if ($remainingTips -icontains $tipHare) {
           throw 'Uninstall left the Hare input method enabled.'

@@ -38,13 +38,37 @@ class WeaselPanel {
 
   static const int AUTOREV_TIMER = 20241209;
   static const int AUTOHIDE_TIMER = 20241107;
+  static const int SKIN_ANIMATION_TIMER = 20260401;
 
   HWND hwnd() const;
+
+  // Test & diagnostic helpers (no runtime overhead).
+  bool IsSkinAnimationTimerActive() const { return m_skinAnimTimer != 0; }
+  uint64_t SkinAnimationTickCount() const { return m_skinAnimTicks; }
+  uint64_t SkinAnimationPaintCount() const { return m_skinAnimPaints; }
+  const SkinFrame* ActiveSkinFrameForTest() const {
+    return m_activeSkinFrame.get();
+  }
+  SkinSource& SkinSourceForTest() { return m_skinSource; }
+  const SkinSource& SkinSourceForTest() const { return m_skinSource; }
+  void SetSkinAssetProviderForTest(ISkinAssetProvider* provider) {
+    m_skinAssetProviderOverride = provider;
+  }
+  void AdvanceSkinAnimationForTest(uint64_t now_ms) {
+    _AdvanceSkinAnimation(now_ms);
+  }
+  void SetExplicitDpiForTest(UINT dpi);
+  bool CaptureLiveWindowSurfaceForTest(uint32_t* out_w,
+                                       uint32_t* out_h,
+                                       std::vector<uint8_t>* out_pbgra);
 
  private:
   void RedrawWindow() { InvalidateRect(m_hWnd, nullptr, true); }
   void _PrepareSkinState();
   void _UpdateSkinGeometry();
+  void _StopSkinAnimation();
+  void _ScheduleSkinAnimation(uint64_t now_ms);
+  void _AdvanceSkinAnimation(uint64_t now_ms);
   void _CreateLayout();
   bool _ResizeWindow();
   void _Reposition(bool adj = false);
@@ -82,14 +106,26 @@ class WeaselPanel {
   UIStyle& m_style;
   UIStyle& m_ostyle;
   UIStyle m_effectiveStyle;
+  UIStyle m_lastEffectiveStyle;
 
   FileSkinAssetProvider m_skinAssetProvider;
+  ISkinAssetProvider* m_skinAssetProviderOverride = nullptr;
   SkinSource m_skinSource;
+  SkinStyle m_preparedSkinStyle;
+  bool m_hasPreparedSkinStyle = false;
+  uintptr_t m_preparedProviderPtr = 0;
+  uint64_t m_preparedProviderEpoch = 0;
   std::shared_ptr<const SkinFrame> m_activeSkinFrame;
   SkinGeometry m_skinGeometry;
   SkinPoint m_clientTranslation{0, 0};
   int m_targetWindowWidth = 0;
   int m_targetWindowHeight = 0;
+  UINT_PTR m_skinAnimTimer = 0;
+  uint64_t m_skinAnimOriginMs = 0;
+  uint64_t m_skinAnimNextDeadlineMs = 0;
+  bool m_skinAnimVisible = false;
+  uint64_t m_skinAnimTicks = 0;
+  uint64_t m_skinAnimPaints = 0;
 
   int m_candidateCount;
   int m_lastCandidateCount = 0;
@@ -130,6 +166,15 @@ class WeaselPanel {
   int m_lastWindowHeight = -1;
   unsigned m_layoutGeneration = 0;
   bool m_refreshPending = false;
+
+  struct LiveSurfaceCaptureForTest {
+    bool ok = false;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::vector<uint8_t> pbgra;
+  };
+  UINT m_testExplicitDpi = 0;
+  LiveSurfaceCaptureForTest* m_testCapture = nullptr;
 
  public:
   void ShowWithTimeout(size_t millisec);

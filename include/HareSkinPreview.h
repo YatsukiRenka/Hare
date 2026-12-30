@@ -47,6 +47,7 @@ struct PreviewRequest {
   bool vertical_reversed = false;
   bool include_png = true;
   bool include_pixels = false;
+  uint64_t animation_time_ms = 0;
   uint64_t draft_revision = 0;
   uint64_t request_id = 0;
 };
@@ -61,11 +62,21 @@ struct PreviewResult {
   std::vector<uint8_t> pbgra_pixels;
   std::vector<uint8_t> png_bytes;
   RECT padded_body_rect{0, 0, 0, 0};
+  RECT preedit_body_rect{0, 0, 0, 0};
   RECT original_body_rect{0, 0, 0, 0};
   RECT sprite_rect{0, 0, 0, 0};
+  std::vector<RECT> sprite_rects;
+  RECT preedit_rect{0, 0, 0, 0};
+  std::vector<RECT> candidate_rects;
+  RECT prepage_rect{0, 0, 0, 0};
+  RECT nextpage_rect{0, 0, 0, 0};
   RECT visible_surface_rect{0, 0, 0, 0};
   POINT translation{0, 0};
   UINT effective_dpi = 96;
+  bool is_animated = false;
+  uint32_t frame_count = 1;
+  uint32_t first_delay_ms = 0;
+  std::vector<uint32_t> frame_delays_ms;
   uint64_t draft_revision = 0;
   uint64_t request_id = 0;
 };
@@ -84,6 +95,8 @@ class PreviewRenderer {
   PreviewResult Render(const PreviewRequest& request);
 
   const SkinSourceCounters& SourceCounters() const;
+  size_t CachedBitmapCount() const;
+  uint64_t CachedBitmapBytes() const;
   uint64_t BitmapUploads() const;
   uint64_t BitmapCacheHits() const;
   void ResetCounters();

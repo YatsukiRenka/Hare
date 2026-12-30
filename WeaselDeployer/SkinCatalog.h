@@ -38,6 +38,11 @@ struct SkinDraftAsset {
   uint32_t width = 0;
   uint32_t height = 0;
   bool is_new = false;
+  bool is_gallery_only = false;
+  bool is_animated = false;
+  uint32_t frame_count = 1;
+  uint32_t first_delay_ms = 0;
+  std::vector<uint32_t> frame_delays_ms;
   uint64_t content_revision = 0;
   std::vector<uint8_t> png_bytes;
 };
@@ -58,6 +63,7 @@ struct SkinDraft {
   bool has_dark_override = false;
   SkinVariantSpec dark;
   std::vector<SkinDraftAsset> assets;
+  std::vector<std::string> import_warnings;
   std::string raw_source_yaml;
 
   void BumpRevision() { ++draft_revision; }

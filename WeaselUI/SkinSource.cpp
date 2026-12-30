@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <set>
 
 namespace weasel {
 namespace {
@@ -146,13 +147,15 @@ bool IsSupportedImageContainer(const GUID& container) {
          IsEqualGUID(container, GUID_ContainerFormatBmp);
 }
 
-bool DecodeStaticImageBytes(const std::vector<uint8_t>& bytes,
-                            uint64_t asset_revision,
-                            uint64_t unique_id,
-                            uint64_t max_pixels,
-                            std::shared_ptr<const SkinDecodedImage>* out,
-                            std::string* error_detail) {
-  if (!out)
+bool DecodeAssetBytes(const std::vector<uint8_t>& bytes,
+                      uint64_t asset_revision,
+                      uint64_t* next_unique_id,
+                      uint64_t max_pixels,
+                      uint64_t max_anim_memory_bytes,
+                      uint64_t* wic_decode_counter,
+                      SkinAnimationPtr* out,
+                      std::string* error_detail) {
+  if (!out || !next_unique_id)
     return false;
   out->reset();
 
@@ -174,6 +177,42 @@ bool DecodeStaticImageBytes(const std::vector<uint8_t>& bytes,
     return false;
   }
   IWICImagingFactory* wic = DeviceResources::Get().wicFactory.Get();
+
+  // Recognize PNG/APNG before static WIC frame_count != 1 checks.
+  // Malformed PNG/APNG fails explicitly without falling back to frame 0.
+  if (HasPngSignature(bytes)) {
+    SkinPngLimits full_limits;
+    SkinPngInfo info;
+    if (!InspectSkinPng(bytes, full_limits, &info, error_detail)) {
+      return false;
+    }
+    const uint64_t pixel_count =
+        static_cast<uint64_t>(info.width) * static_cast<uint64_t>(info.height);
+    if (pixel_count > max_pixels) {
+      if (error_detail)
+        *error_detail = "Combined decoded skin pixels exceed limit";
+      return false;
+    }
+    if (info.is_animated &&
+        info.total_frame_memory_bytes > max_anim_memory_bytes) {
+      if (error_detail)
+        *error_detail = "Combined animated skin memory exceeds 32 MiB budget";
+      return false;
+    }
+    full_limits.max_animation_memory_bytes = max_anim_memory_bytes;
+    if (wic_decode_counter)
+      ++(*wic_decode_counter);
+    auto anim = std::make_shared<SkinAnimation>();
+    if (!DecodeSkinPng(bytes, full_limits, wic, asset_revision, next_unique_id,
+                       anim.get(), error_detail)) {
+      return false;
+    }
+    *out = std::move(anim);
+    return true;
+  }
+
+  if (wic_decode_counter)
+    ++(*wic_decode_counter);
 
   ComPtr<IWICStream> stream;
   hr = wic->CreateStream(stream.ReleaseAndGetAddressOf());
@@ -277,7 +316,7 @@ bool DecodeStaticImageBytes(const std::vector<uint8_t>& bytes,
   decoded->height = height;
   decoded->stride = static_cast<uint32_t>(stride64);
   decoded->asset_revision = asset_revision;
-  decoded->unique_id = unique_id;
+  decoded->unique_id = (*next_unique_id)++;
   decoded->pbgra.resize(static_cast<size_t>(total_bytes64));
 
   hr = converter->CopyPixels(nullptr, decoded->stride,
@@ -289,7 +328,16 @@ bool DecodeStaticImageBytes(const std::vector<uint8_t>& bytes,
     return false;
   }
 
-  *out = std::move(decoded);
+  auto anim = std::make_shared<SkinAnimation>();
+  anim->width = width;
+  anim->height = height;
+  anim->num_plays = 0;
+  anim->is_animated = false;
+  anim->cycle_duration_ms = 0;
+  anim->retained_memory_bytes = total_bytes64;
+  anim->frames.push_back(std::move(decoded));
+
+  *out = std::move(anim);
   return true;
 }
 
@@ -520,27 +568,159 @@ void SkinSource::ClearCache() {
   last_ok_ = false;
   last_frame_.reset();
   last_error_.clear();
-  image_cache_.clear();
+  active_background_.reset();
+  active_preedit_background_.reset();
+  active_sprites_.clear();
+  asset_cache_.clear();
+  cached_memory_bytes_ = 0;
   cache_clock_ = 0;
 }
 
-std::shared_ptr<const SkinDecodedImage> SkinSource::LoadOrDecodeImage(
+void SkinSource::ResetAnimationEpoch(
+    std::chrono::steady_clock::time_point now) {
+  animation_epoch_ = now;
+}
+
+uint64_t SkinSource::CurrentResidentAnimatedBytesWithExtra(
+    const std::vector<SkinAnimationPtr>* extra) const {
+  std::set<const SkinAnimation*> seen;
+  uint64_t total = 0;
+  auto add = [&](const SkinAnimationPtr& anim) {
+    if (!anim || !anim->is_animated)
+      return;
+    if (seen.insert(anim.get()).second) {
+      total += anim->retained_memory_bytes;
+    }
+  };
+  for (const auto& entry : asset_cache_) {
+    add(entry.animation);
+  }
+  add(active_background_);
+  add(active_preedit_background_);
+  for (const auto& sp : active_sprites_) {
+    add(sp);
+  }
+  if (extra) {
+    for (const auto& anim : *extra) {
+      add(anim);
+    }
+  }
+  return total;
+}
+
+uint64_t SkinSource::CurrentResidentAnimatedBytes() const {
+  return CurrentResidentAnimatedBytesWithExtra(nullptr);
+}
+
+void SkinSource::RecordResidentAnimatedPeak(
+    uint64_t pending_decode_bytes,
+    const std::vector<SkinAnimationPtr>* extra) {
+  const uint64_t current = CurrentResidentAnimatedBytesWithExtra(extra);
+  const uint64_t candidate =
+      (pending_decode_bytes >
+       (std::numeric_limits<uint64_t>::max)() - current)
+          ? (std::numeric_limits<uint64_t>::max)()
+          : (current + pending_decode_bytes);
+  if (candidate > peak_resident_animated_bytes_) {
+    peak_resident_animated_bytes_ = candidate;
+  }
+}
+
+void SkinSource::EvictAnimatedCacheForIncoming(
+    uint64_t incoming_animated_bytes,
+    const std::set<std::wstring>& keep_keys) {
+  for (;;) {
+    const uint64_t current = CurrentResidentAnimatedBytes();
+    if (incoming_animated_bytes <= kSkinApngMaxMemoryBytes &&
+        current <= kSkinApngMaxMemoryBytes - incoming_animated_bytes) {
+      return;
+    }
+    auto oldest = asset_cache_.end();
+    for (auto it = asset_cache_.begin(); it != asset_cache_.end(); ++it) {
+      if (!it->animation || !it->animation->is_animated)
+        continue;
+      if (keep_keys.count(it->key) != 0)
+        continue;
+      if (oldest == asset_cache_.end() || it->last_used < oldest->last_used) {
+        oldest = it;
+      }
+    }
+    if (oldest == asset_cache_.end())
+      return;
+    if (oldest->memory_bytes <= cached_memory_bytes_)
+      cached_memory_bytes_ -= oldest->memory_bytes;
+    else
+      cached_memory_bytes_ = 0;
+    asset_cache_.erase(oldest);
+  }
+}
+
+void SkinSource::EvictCacheToBudget(
+    uint64_t incoming_bytes,
+    bool incoming_is_animated,
+    const std::set<std::wstring>* protected_keys) {
+  if (incoming_is_animated) {
+    const std::set<std::wstring> empty_keys;
+    EvictAnimatedCacheForIncoming(
+        incoming_bytes, protected_keys ? *protected_keys : empty_keys);
+  }
+  while (!asset_cache_.empty() &&
+         (asset_cache_.size() >= kMaxCachedAssets ||
+          cached_memory_bytes_ + incoming_bytes > kMaxCacheMemoryBytes)) {
+    auto oldest = asset_cache_.end();
+    if (protected_keys) {
+      for (auto it = asset_cache_.begin(); it != asset_cache_.end(); ++it) {
+        if (protected_keys->count(it->key) != 0)
+          continue;
+        if (oldest == asset_cache_.end() || it->last_used < oldest->last_used) {
+          oldest = it;
+        }
+      }
+    }
+    if (oldest == asset_cache_.end()) {
+      oldest = std::min_element(
+          asset_cache_.begin(), asset_cache_.end(),
+          [](const AssetCacheEntry& a, const AssetCacheEntry& b) {
+            return a.last_used < b.last_used;
+          });
+    }
+    if (oldest->memory_bytes <= cached_memory_bytes_)
+      cached_memory_bytes_ -= oldest->memory_bytes;
+    else
+      cached_memory_bytes_ = 0;
+    asset_cache_.erase(oldest);
+  }
+}
+
+std::wstring BuildAssetCacheKey(const SkinAssetRef& asset,
+                                const ISkinAssetProvider& provider) {
+  return std::to_wstring(reinterpret_cast<uintptr_t>(&provider)) + L"|" +
+         std::to_wstring(provider.CacheEpoch()) + L"|" +
+         std::to_wstring(static_cast<int>(asset.root)) + L"|" +
+         AsciiToWide(asset.skin_id) + L"|" + asset.filename + L"|" +
+         std::to_wstring(asset.revision);
+}
+
+SkinAnimationPtr SkinSource::LoadOrDecodeAsset(
     const SkinAssetRef& asset,
     ISkinAssetProvider& provider,
     uint64_t max_pixels,
+    uint64_t max_anim_memory_bytes,
+    const std::vector<uint8_t>* preloaded_bytes,
+    const SkinPngInfo* preloaded_png_info,
+    const std::set<std::wstring>* protected_keys,
+    const std::vector<SkinAnimationPtr>* in_flight_anims,
+    std::wstring* out_cache_key,
     std::string* error_detail) {
-  const std::wstring cache_key =
-      std::to_wstring(reinterpret_cast<uintptr_t>(&provider)) + L"|" +
-      std::to_wstring(provider.CacheEpoch()) + L"|" +
-      std::to_wstring(static_cast<int>(asset.root)) + L"|" +
-      AsciiToWide(asset.skin_id) + L"|" + asset.filename + L"|" +
-      std::to_wstring(asset.revision);
+  const std::wstring cache_key = BuildAssetCacheKey(asset, provider);
+  if (out_cache_key)
+    *out_cache_key = cache_key;
 
-  for (auto& entry : image_cache_) {
+  for (auto& entry : asset_cache_) {
     if (entry.key == cache_key) {
       const uint64_t cached_pixels =
-          static_cast<uint64_t>(entry.image->width) *
-          static_cast<uint64_t>(entry.image->height);
+          static_cast<uint64_t>(entry.animation->width) *
+          static_cast<uint64_t>(entry.animation->height);
       if (cached_pixels > (std::min)(kSkinImageMaxPixels, max_pixels)) {
         if (error_detail) {
           *error_detail = (cached_pixels > kSkinImageMaxPixels)
@@ -549,34 +729,152 @@ std::shared_ptr<const SkinDecodedImage> SkinSource::LoadOrDecodeImage(
         }
         return nullptr;
       }
+      if (entry.animation->is_animated &&
+          entry.animation->retained_memory_bytes > max_anim_memory_bytes) {
+        if (error_detail) {
+          *error_detail = "Combined animated skin memory exceeds 32 MiB budget";
+        }
+        return nullptr;
+      }
       entry.last_used = ++cache_clock_;
-      return entry.image;
+      return entry.animation;
     }
   }
 
-  ++counters_.asset_opens;
-  std::vector<uint8_t> bytes;
-  if (!provider.LoadAssetBytes(asset, &bytes, error_detail)) {
+  std::vector<uint8_t> loaded_bytes;
+  const std::vector<uint8_t>* bytes_ptr = preloaded_bytes;
+  if (!bytes_ptr) {
+    ++counters_.asset_opens;
+    if (!provider.LoadAssetBytes(asset, &loaded_bytes, error_detail)) {
+      return nullptr;
+    }
+    bytes_ptr = &loaded_bytes;
+  }
+
+  uint64_t pending_anim_bytes = 0;
+  if (preloaded_png_info && preloaded_png_info->is_animated) {
+    pending_anim_bytes = preloaded_png_info->total_frame_memory_bytes;
+  } else if (!preloaded_png_info && HasPngSignature(*bytes_ptr)) {
+    SkinPngLimits inspect_limits;
+    SkinPngInfo info;
+    if (InspectSkinPng(*bytes_ptr, inspect_limits, &info, error_detail) &&
+        info.is_animated) {
+      pending_anim_bytes = info.total_frame_memory_bytes;
+    }
+  }
+  if (pending_anim_bytes > 0) {
+    const std::set<std::wstring> empty_keys;
+    EvictAnimatedCacheForIncoming(
+        pending_anim_bytes, protected_keys ? *protected_keys : empty_keys);
+    const uint64_t resident =
+        CurrentResidentAnimatedBytesWithExtra(in_flight_anims);
+    if (pending_anim_bytes > kSkinApngMaxMemoryBytes ||
+        resident > kSkinApngMaxMemoryBytes - pending_anim_bytes) {
+      if (error_detail) {
+        *error_detail = "Combined animated skin memory exceeds 32 MiB budget";
+      }
+      return nullptr;
+    }
+    RecordResidentAnimatedPeak(pending_anim_bytes, in_flight_anims);
+    if (before_animated_decode_hook_) {
+      before_animated_decode_hook_(before_animated_decode_ctx_);
+    }
+  }
+
+  SkinAnimationPtr decoded;
+  if (!DecodeAssetBytes(*bytes_ptr, asset.revision, &next_image_id_, max_pixels,
+                        max_anim_memory_bytes, &counters_.wic_decodes, &decoded,
+                        error_detail) ||
+      !decoded || decoded->frames.empty()) {
     return nullptr;
   }
 
-  ++counters_.wic_decodes;
-  std::shared_ptr<const SkinDecodedImage> decoded;
-  if (!DecodeStaticImageBytes(bytes, asset.revision, next_image_id_++,
-                              max_pixels, &decoded, error_detail)) {
-    return nullptr;
+  const uint64_t mem_bytes = decoded->retained_memory_bytes;
+  if (mem_bytes <= kMaxCacheMemoryBytes) {
+    EvictCacheToBudget(mem_bytes, decoded->is_animated, protected_keys);
+    asset_cache_.push_back({cache_key, decoded, mem_bytes, ++cache_clock_});
+    cached_memory_bytes_ += mem_bytes;
   }
-
-  if (image_cache_.size() >= kMaxCachedImages) {
-    auto oldest = std::min_element(
-        image_cache_.begin(), image_cache_.end(),
-        [](const ImageCacheEntry& a, const ImageCacheEntry& b) {
-          return a.last_used < b.last_used;
-        });
-    image_cache_.erase(oldest);
-  }
-  image_cache_.push_back({cache_key, decoded, ++cache_clock_});
+  RecordResidentAnimatedPeak(0, in_flight_anims);
   return decoded;
+}
+
+std::shared_ptr<const SkinFrame> SkinSource::AdvanceAnimation(
+    uint64_t elapsed_ms) {
+  if (!has_last_ || !last_ok_)
+    return nullptr;
+
+  auto frame = std::make_shared<SkinFrame>();
+  frame->revision = prepared_style_.revision;
+  frame->style = prepared_style_;
+
+  bool any_animated = false;
+  bool has_deadline = false;
+  uint64_t earliest_deadline = (std::numeric_limits<uint64_t>::max)();
+  uint32_t max_frame_count = 1;
+  uint32_t first_delay_ms = 0;
+  std::vector<uint32_t> primary_delays_ms;
+
+  auto sample_asset = [&](const SkinAnimationPtr& anim) -> SkinDecodedImagePtr {
+    if (!anim || anim->frames.empty())
+      return nullptr;
+    if (anim->is_animated) {
+      any_animated = true;
+      const uint32_t fc = static_cast<uint32_t>(anim->frames.size());
+      if (fc > max_frame_count)
+        max_frame_count = fc;
+      if (first_delay_ms == 0 && !anim->frame_delays_ms.empty())
+        first_delay_ms = anim->frame_delays_ms[0];
+      if (primary_delays_ms.empty() && anim->frame_delays_ms.size() > 1)
+        primary_delays_ms = anim->frame_delays_ms;
+    }
+    const SkinAnimationSample s = anim->FrameAt(elapsed_ms);
+    if (s.has_next_deadline) {
+      has_deadline = true;
+      if (s.next_deadline_ms < earliest_deadline)
+        earliest_deadline = s.next_deadline_ms;
+    }
+    return anim->frames[s.frame_index];
+  };
+
+  frame->background = sample_asset(active_background_);
+  frame->preedit_background = sample_asset(active_preedit_background_);
+  frame->sprites.reserve(active_sprites_.size());
+  for (const auto& sp_anim : active_sprites_) {
+    frame->sprites.push_back(sample_asset(sp_anim));
+  }
+
+  frame->is_animated = any_animated;
+  frame->has_next_deadline = has_deadline;
+  frame->next_deadline_ms = has_deadline ? earliest_deadline : 0;
+  frame->frame_count = max_frame_count;
+  frame->first_delay_ms = first_delay_ms;
+  frame->frame_delays_ms = std::move(primary_delays_ms);
+  if (has_deadline) {
+    frame->next_frame_time =
+        animation_epoch_ + std::chrono::milliseconds(earliest_deadline);
+  } else {
+    frame->next_frame_time = std::nullopt;
+  }
+
+  last_frame_ = frame;
+  return frame;
+}
+
+std::shared_ptr<const SkinFrame> SkinSource::FrameAt(
+    std::chrono::steady_clock::time_point now) {
+  if (!has_last_ || !last_ok_ || !last_frame_)
+    return nullptr;
+  if (!last_frame_->is_animated)
+    return last_frame_;
+  uint64_t elapsed_ms = 0;
+  if (now > animation_epoch_) {
+    elapsed_ms = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - animation_epoch_)
+            .count());
+  }
+  return AdvanceAnimation(elapsed_ms);
 }
 
 SkinPrepareResult SkinSource::Prepare(const SkinStyle& skin,
@@ -613,7 +911,11 @@ SkinPrepareResult SkinSource::Prepare(const SkinStyle& skin,
     last_ok_ = false;
     last_frame_.reset();
     last_error_ = msg;
-    image_cache_.clear();
+    active_background_.reset();
+    active_preedit_background_.reset();
+    active_sprites_.clear();
+    asset_cache_.clear();
+    cached_memory_bytes_ = 0;
     cache_clock_ = 0;
     result.ok = false;
     result.error_detail = msg;
@@ -624,59 +926,250 @@ SkinPrepareResult SkinSource::Prepare(const SkinStyle& skin,
     return cache_failure("Skin style failed contract validation");
   }
 
-  auto frame = std::make_shared<SkinFrame>();
-  frame->revision = skin.revision;
-  frame->style = skin;
-  frame->next_frame_time = std::nullopt;
+  SkinStyle resolved_style = skin;
+  SkinAnimationPtr bg_anim;
+  SkinAnimationPtr pbg_anim;
+  std::vector<SkinAnimationPtr> sprite_anims;
+  sprite_anims.reserve(skin.sprites.size());
 
-  uint64_t combined_pixels = 0;
+  // Collect incoming asset references and pre-inspect bytes/PNG headers BEFORE
+  // decoding any animated frames so over-budget combos fail with zero wasted
+  // WIC decodes and peak resident animated memory never exceeds 32 MiB.
+  std::vector<const SkinAssetRef*> slot_assets;
+  if (resolved_style.has_background)
+    slot_assets.push_back(&resolved_style.background.asset);
+  if (resolved_style.has_preedit_background)
+    slot_assets.push_back(&resolved_style.preedit_background.asset);
+  for (const auto& sp : resolved_style.sprites) {
+    slot_assets.push_back(&sp.asset);
+  }
+
+  std::set<std::wstring> incoming_keys;
+  std::map<std::wstring, std::vector<uint8_t>> preloaded_bytes;
+  std::map<std::wstring, SkinPngInfo> preloaded_png_info;
+  std::set<std::wstring> seen_planned_anim_keys;
+  uint64_t planned_pixels = 0;
+  uint64_t planned_unique_animated_bytes = 0;
+  uint64_t planned_new_animated_bytes = 0;
   std::string err;
 
-  if (skin.has_background) {
-    frame->background = LoadOrDecodeImage(skin.background.asset, provider,
-                                          kSkinCombinedMaxPixels, &err);
-    if (!frame->background) {
-      return cache_failure(err.empty() ? "Failed to load background image"
-                                       : err);
-    }
-    frame->style.background.asset.width = frame->background->width;
-    frame->style.background.asset.height = frame->background->height;
-    combined_pixels += static_cast<uint64_t>(frame->background->width) *
-                       static_cast<uint64_t>(frame->background->height);
+  for (const SkinAssetRef* ref : slot_assets) {
+    const std::wstring key = BuildAssetCacheKey(*ref, provider);
+    incoming_keys.insert(key);
 
-    if (skin.background.mode == SkinBgMode::NineSlice) {
-      if (static_cast<int64_t>(skin.background.slice.left) +
-                  skin.background.slice.right >=
-              static_cast<int64_t>(frame->background->width) ||
-          static_cast<int64_t>(skin.background.slice.top) +
-                  skin.background.slice.bottom >=
-              static_cast<int64_t>(frame->background->height)) {
-        return cache_failure("Nine-slice insets leave non-positive center");
+    const AssetCacheEntry* cached_entry = nullptr;
+    for (const auto& entry : asset_cache_) {
+      if (entry.key == key) {
+        cached_entry = &entry;
+        break;
       }
+    }
+    if (cached_entry && cached_entry->animation) {
+      const uint64_t px =
+          static_cast<uint64_t>(cached_entry->animation->width) *
+          static_cast<uint64_t>(cached_entry->animation->height);
+      if (px > kSkinImageMaxPixels) {
+        return cache_failure("Image pixel count exceeds allowed limit");
+      }
+      if (planned_pixels > kSkinCombinedMaxPixels ||
+          px > kSkinCombinedMaxPixels - planned_pixels) {
+        return cache_failure("Combined decoded skin pixels exceed limit");
+      }
+      planned_pixels += px;
+      if (cached_entry->animation->is_animated &&
+          seen_planned_anim_keys.insert(key).second) {
+        const uint64_t anim_bytes =
+            cached_entry->animation->retained_memory_bytes;
+        if (anim_bytes > kSkinApngMaxMemoryBytes ||
+            planned_unique_animated_bytes >
+                kSkinApngMaxMemoryBytes - anim_bytes) {
+          return cache_failure(
+              "Combined animated skin memory exceeds 32 MiB budget");
+        }
+        planned_unique_animated_bytes += anim_bytes;
+      }
+      continue;
+    }
+
+    if (preloaded_bytes.find(key) == preloaded_bytes.end()) {
+      ++counters_.asset_opens;
+      std::vector<uint8_t> bytes;
+      if (!provider.LoadAssetBytes(*ref, &bytes, &err)) {
+        return cache_failure(err.empty() ? "Failed to load skin asset image"
+                                         : err);
+      }
+      if (HasPngSignature(bytes)) {
+        SkinPngLimits full_limits;
+        SkinPngInfo info;
+        if (!InspectSkinPng(bytes, full_limits, &info, &err)) {
+          return cache_failure(err.empty() ? "Invalid PNG/APNG skin asset"
+                                           : err);
+        }
+        const uint64_t px =
+            static_cast<uint64_t>(info.width) * static_cast<uint64_t>(info.height);
+        if (px > kSkinImageMaxPixels) {
+          return cache_failure("Image pixel count exceeds allowed limit");
+        }
+        preloaded_png_info.emplace(key, info);
+        if (info.is_animated && seen_planned_anim_keys.insert(key).second) {
+          if (info.total_frame_memory_bytes > kSkinApngMaxMemoryBytes ||
+              planned_unique_animated_bytes >
+                  kSkinApngMaxMemoryBytes - info.total_frame_memory_bytes) {
+            return cache_failure(
+                "Combined animated skin memory exceeds 32 MiB budget");
+          }
+          planned_unique_animated_bytes += info.total_frame_memory_bytes;
+          planned_new_animated_bytes += info.total_frame_memory_bytes;
+        }
+      }
+      preloaded_bytes.emplace(key, std::move(bytes));
+    }
+
+    const auto info_it = preloaded_png_info.find(key);
+    if (info_it != preloaded_png_info.end()) {
+      const uint64_t px = static_cast<uint64_t>(info_it->second.width) *
+                          static_cast<uint64_t>(info_it->second.height);
+      if (planned_pixels > kSkinCombinedMaxPixels ||
+          px > kSkinCombinedMaxPixels - planned_pixels) {
+        return cache_failure("Combined decoded skin pixels exceed limit");
+      }
+      planned_pixels += px;
     }
   }
 
-  if (skin.has_sprite) {
-    const uint64_t remaining_pixels =
-        (combined_pixels <= kSkinCombinedMaxPixels)
-            ? (kSkinCombinedMaxPixels - combined_pixels)
-            : 0ULL;
-    frame->sprite = LoadOrDecodeImage(skin.sprite.asset, provider,
-                                      remaining_pixels, &err);
-    if (!frame->sprite) {
+  // Release old active references and evict unreferenced animated cache entries
+  // BEFORE decoding any new animation so switch peak never exceeds 32 MiB.
+  last_frame_.reset();
+  active_background_.reset();
+  active_preedit_background_.reset();
+  active_sprites_.clear();
+  if (planned_new_animated_bytes > 0) {
+    EvictAnimatedCacheForIncoming(planned_new_animated_bytes, incoming_keys);
+    const uint64_t resident_after_evict = CurrentResidentAnimatedBytes();
+    if (planned_new_animated_bytes > kSkinApngMaxMemoryBytes ||
+        resident_after_evict >
+            kSkinApngMaxMemoryBytes - planned_new_animated_bytes) {
+      return cache_failure(
+          "Combined animated skin memory exceeds 32 MiB budget");
+    }
+  }
+
+  uint64_t combined_pixels = 0;
+  uint64_t active_animated_memory = 0;
+  std::set<std::wstring> seen_animated_keys;
+  std::vector<SkinAnimationPtr> in_flight_anims;
+
+  auto track_animated_budget = [&](const std::wstring& key,
+                                   const SkinAnimationPtr& anim) -> bool {
+    if (!anim || !anim->is_animated)
+      return true;
+    if (seen_animated_keys.insert(key).second) {
+      if (anim->retained_memory_bytes > kSkinApngMaxMemoryBytes ||
+          active_animated_memory >
+              kSkinApngMaxMemoryBytes - anim->retained_memory_bytes) {
+        return false;
+      }
+      active_animated_memory += anim->retained_memory_bytes;
+    }
+    return true;
+  };
+
+  auto remaining_anim_budget_for = [&](const SkinAssetRef& asset) -> uint64_t {
+    const std::wstring expected_key = BuildAssetCacheKey(asset, provider);
+    if (seen_animated_keys.count(expected_key) != 0)
+      return kSkinApngMaxMemoryBytes;
+    return (active_animated_memory <= kSkinApngMaxMemoryBytes)
+               ? (kSkinApngMaxMemoryBytes - active_animated_memory)
+               : 0ULL;
+  };
+
+  auto load_slot = [&](const SkinAssetRef& asset,
+                       uint64_t max_pixels,
+                       uint64_t max_anim_bytes,
+                       std::wstring* out_key) -> SkinAnimationPtr {
+    const std::wstring expected_key = BuildAssetCacheKey(asset, provider);
+    const auto b_it = preloaded_bytes.find(expected_key);
+    const auto i_it = preloaded_png_info.find(expected_key);
+    return LoadOrDecodeAsset(
+        asset, provider, max_pixels, max_anim_bytes,
+        (b_it != preloaded_bytes.end()) ? &b_it->second : nullptr,
+        (i_it != preloaded_png_info.end()) ? &i_it->second : nullptr,
+        &incoming_keys, &in_flight_anims, out_key, &err);
+  };
+
+  auto prepare_bg = [&](SkinBackground* bg, SkinAnimationPtr* out_anim,
+                        const char* label) -> bool {
+    const uint64_t remaining = (combined_pixels <= kSkinCombinedMaxPixels)
+                                   ? (kSkinCombinedMaxPixels - combined_pixels)
+                                   : 0ULL;
+    const uint64_t remaining_anim = remaining_anim_budget_for(bg->asset);
+    std::wstring key;
+    *out_anim = load_slot(bg->asset, remaining, remaining_anim, &key);
+    if (!*out_anim) {
+      if (err.empty())
+        err = std::string("Failed to load ") + label + " image";
+      return false;
+    }
+    if (!track_animated_budget(key, *out_anim)) {
+      err = "Combined animated skin memory exceeds 32 MiB budget";
+      return false;
+    }
+    in_flight_anims.push_back(*out_anim);
+    bg->asset.width = (*out_anim)->width;
+    bg->asset.height = (*out_anim)->height;
+    combined_pixels += static_cast<uint64_t>((*out_anim)->width) *
+                       static_cast<uint64_t>((*out_anim)->height);
+    if (bg->mode == SkinBgMode::NineSlice) {
+      if (static_cast<int64_t>(bg->slice.left) + bg->slice.right >=
+              static_cast<int64_t>((*out_anim)->width) ||
+          static_cast<int64_t>(bg->slice.top) + bg->slice.bottom >=
+              static_cast<int64_t>((*out_anim)->height)) {
+        err = "Nine-slice insets leave non-positive center";
+        return false;
+      }
+    }
+    return true;
+  };
+
+  if (resolved_style.has_background &&
+      !prepare_bg(&resolved_style.background, &bg_anim, "background")) {
+    return cache_failure(err);
+  }
+  if (resolved_style.has_preedit_background &&
+      !prepare_bg(&resolved_style.preedit_background, &pbg_anim,
+                  "preedit background")) {
+    return cache_failure(err);
+  }
+
+  for (size_t i = 0; i < resolved_style.sprites.size(); ++i) {
+    const uint64_t remaining = (combined_pixels <= kSkinCombinedMaxPixels)
+                                   ? (kSkinCombinedMaxPixels - combined_pixels)
+                                   : 0ULL;
+    const uint64_t remaining_anim =
+        remaining_anim_budget_for(resolved_style.sprites[i].asset);
+    std::wstring key;
+    SkinAnimationPtr sp_anim =
+        load_slot(resolved_style.sprites[i].asset, remaining, remaining_anim,
+                  &key);
+    if (!sp_anim) {
       return cache_failure(err.empty() ? "Failed to load sprite image" : err);
     }
-    frame->style.sprite.asset.width = frame->sprite->width;
-    frame->style.sprite.asset.height = frame->sprite->height;
-    combined_pixels += static_cast<uint64_t>(frame->sprite->width) *
-                       static_cast<uint64_t>(frame->sprite->height);
+    if (!track_animated_budget(key, sp_anim)) {
+      return cache_failure("Combined animated skin memory exceeds 32 MiB budget");
+    }
+    in_flight_anims.push_back(sp_anim);
+    resolved_style.sprites[i].asset.width = sp_anim->width;
+    resolved_style.sprites[i].asset.height = sp_anim->height;
+    combined_pixels += static_cast<uint64_t>(sp_anim->width) *
+                       static_cast<uint64_t>(sp_anim->height);
+    sprite_anims.push_back(std::move(sp_anim));
   }
 
   if (combined_pixels > kSkinCombinedMaxPixels) {
     return cache_failure("Combined decoded skin pixels exceed limit");
   }
 
-  if (!frame->background && !frame->sprite) {
+  if (!bg_anim && !pbg_anim && sprite_anims.empty()) {
     return cache_failure("Skin contains no decoded images");
   }
 
@@ -685,11 +1178,17 @@ SkinPrepareResult SkinSource::Prepare(const SkinStyle& skin,
   last_provider_epoch_ = prov_epoch;
   last_style_ = skin;
   last_ok_ = true;
-  last_frame_ = frame;
   last_error_.clear();
 
+  prepared_style_ = std::move(resolved_style);
+  active_background_ = std::move(bg_anim);
+  active_preedit_background_ = std::move(pbg_anim);
+  active_sprites_ = std::move(sprite_anims);
+  animation_epoch_ = std::chrono::steady_clock::now();
+  RecordResidentAnimatedPeak();
+
   result.ok = true;
-  result.frame = frame;
+  result.frame = AdvanceAnimation(0);
   return result;
 }
 

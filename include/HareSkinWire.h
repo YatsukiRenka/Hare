@@ -11,6 +11,8 @@
 
 namespace weasel {
 
+struct UIStyle;
+
 // Active PipeChannel<DWORD, PipeMessage> response buffer capacity:
 // 64 KiB total buffer minus 4-byte DWORD result header, measured in UTF-16
 // code units.
@@ -35,10 +37,35 @@ enum class SkinResponseAppendResult {
 // kSkinWireMaxLength UTF-16 code units.
 bool EncodeSkinWireRecord(const SkinStylePtr& skin, std::wstring* out);
 
+// Returns true iff skin is non-null and can be encoded into a valid IPC wire
+// record using EncodeSkinWireRecord.
+bool CanEncodeSkinWireRecord(const SkinStylePtr& skin);
+
 // Decodes a single-line ASCII skin wire record. Always clears *out on kCleared
 // or kInvalid.
 SkinWireDecodeStatus DecodeSkinWireRecord(const std::wstring& record,
                                           SkinStylePtr* out);
+
+struct SkinSyncPlan {
+  bool effective_inline_preedit = false;
+  SkinResponseAppendResult append_result =
+      SkinResponseAppendResult::kAppendedClear;
+  bool skin_transmitted = false;
+  bool skin_overflowed = false;
+};
+
+// Appends "config.inline_preedit=<0|1>\n" and, when syncing_style is true,
+// "style=...\n" and the optional "skin=...\n" action atomically so that
+// config.inline_preedit ALWAYS matches whether the skin record actually fit in
+// the IPC response buffer.
+SkinSyncPlan AppendConfigAndStyleResponseActions(
+    std::vector<const char*>& actions,
+    std::wstring& body,
+    const UIStyle& style,
+    const std::wstring& serialized_style,
+    bool syncing_style,
+    bool last_synced_skin_active,
+    size_t max_response_wchars = kSkinPipeResponseCapacityWchars);
 
 // Computes the exact total response size in UTF-16 code units given the action
 // list and body (excluding the final ".\n", which this helper accounts for).

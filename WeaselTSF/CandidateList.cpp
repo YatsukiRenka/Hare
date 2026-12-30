@@ -2,6 +2,7 @@
 
 #include "WeaselTSF.h"
 #include "CandidateList.h"
+#include <WeaselStyleColor.h>
 #include <KeyEvent.h>
 #include <math.h>
 
@@ -202,7 +203,7 @@ void CCandidateList::UpdateUI(const Context& ctx, const Status& status) {
   const int prev_caps = _ui->style().client_caps;
   UIStyle next_style = _style;
   next_style.client_caps = prev_caps;
-  if (next_style.inline_preedit) {
+  if (weasel::ComputeEffectiveSkinInlinePreedit(next_style)) {
     next_style.client_caps |= weasel::INLINE_PREEDIT_CAPABLE;
   } else {
     next_style.client_caps &= ~weasel::INLINE_PREEDIT_CAPABLE;

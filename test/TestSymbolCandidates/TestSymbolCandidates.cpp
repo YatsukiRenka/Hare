@@ -224,7 +224,7 @@ struct IsolatedEnv {
     t.log_dir = log_utf8.c_str();
     t.distribution_name = "HareTest";
     t.distribution_code_name = "HareTest";
-    t.distribution_version = "0.18.0";
+    t.distribution_version = "0.1.0";
     t.app_name = "rime.hare_symbol_test";
     t.min_log_level = 2;  // ERROR
     return t;
@@ -2536,7 +2536,26 @@ bool RunChildSubcase(const std::wstring& exe_path,
     std::cerr << "[FAIL] CreateProcessW failed for subcase\n";
     return false;
   }
-  ::WaitForSingleObject(pi.hProcess, INFINITE);
+  constexpr DWORD kChildTimeoutMs = 300000u;
+  const DWORD wait = ::WaitForSingleObject(pi.hProcess, kChildTimeoutMs);
+  if (wait == WAIT_TIMEOUT) {
+    ::TerminateProcess(pi.hProcess, 1);
+    ::WaitForSingleObject(pi.hProcess, 5000u);
+    std::cerr << "[FAIL] Subcase timed out after " << kChildTimeoutMs
+              << " ms: " << WideToUtf8(subcase) << "\n";
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    return false;
+  }
+  if (wait != WAIT_OBJECT_0) {
+    ::TerminateProcess(pi.hProcess, 1);
+    std::cerr << "[FAIL] WaitForSingleObject failed (status=" << wait
+              << ", err=" << ::GetLastError()
+              << ") for subcase: " << WideToUtf8(subcase) << "\n";
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    return false;
+  }
   DWORD exit_code = 1;
   ::GetExitCodeProcess(pi.hProcess, &exit_code);
   ::CloseHandle(pi.hThread);

@@ -42,6 +42,12 @@
     <ClCompile Include="SkinGeometry.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SkinPng.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SkinRowLayout.cpp">
+      <Filter>Source Files\Layouts</Filter>
+    </ClCompile>
     <ClCompile Include="SkinScene.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -85,6 +91,12 @@
     </ClInclude>
     <ClInclude Include="SkinGeometry.h">
       <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SkinPng.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SkinRowLayout.h">
+      <Filter>Header Files\Layouts</Filter>
     </ClInclude>
     <ClInclude Include="SkinScene.h">
       <Filter>Header Files</Filter>

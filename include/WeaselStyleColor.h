@@ -189,4 +189,116 @@ inline int* GetStyleColorField(UIStyle& style, const std::string& key) {
       GetStyleColorField(static_cast<const UIStyle&>(style), key));
 }
 
+// Computes the effective inline_preedit setting for an ordinary UIStyle with
+// an explicit effective skin pointer (which may be nullptr if the active skin
+// cannot be transmitted over IPC), honoring fullscreen restrictions without
+// mutating the ordinary base style.
+inline bool ComputeEffectiveSkinInlinePreedit(const UIStyle& style,
+                                              const SkinStyle* effective_skin) {
+  if (style.layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN ||
+      style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN) {
+    return false;
+  }
+  if (effective_skin && effective_skin->layout.has(kSkinLayoutInlinePreedit)) {
+    return effective_skin->layout.inline_preedit;
+  }
+  return style.inline_preedit;
+}
+
+// Computes the effective inline_preedit setting for an ordinary UIStyle with
+// an optional active skin, honoring fullscreen restrictions without mutating
+// the ordinary base style.
+inline bool ComputeEffectiveSkinInlinePreedit(const UIStyle& style) {
+  return ComputeEffectiveSkinInlinePreedit(style, style.skin.get());
+}
+
+// Applies validated skin layout and color overrides onto a render-time copy of
+// UIStyle without mutating the caller's ordinary base style.
+inline void ApplySkinVisualStyle(const SkinStyle& skin, UIStyle* target) {
+  if (!target)
+    return;
+
+  const SkinLayoutOverrides& lo = skin.layout;
+  const bool is_fullscreen =
+      (target->layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN ||
+       target->layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN ||
+       target->layout_type == UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN);
+
+  if (lo.has(kSkinLayoutHorizontal)) {
+    if (is_fullscreen) {
+      target->layout_type = lo.horizontal
+                                ? UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN
+                                : UIStyle::LAYOUT_VERTICAL_FULLSCREEN;
+    } else {
+      target->layout_type = lo.horizontal ? UIStyle::LAYOUT_HORIZONTAL
+                                          : UIStyle::LAYOUT_VERTICAL;
+    }
+  }
+  if (lo.has(kSkinLayoutInlinePreedit)) {
+    const bool fullscreen_no_inline =
+        (target->layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN ||
+         target->layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN);
+    target->inline_preedit = fullscreen_no_inline ? false : lo.inline_preedit;
+  }
+  if (lo.has(kSkinLayoutSpacing))
+    target->spacing = lo.spacing;
+  if (lo.has(kSkinLayoutCandidateSpacing))
+    target->candidate_spacing = lo.candidate_spacing;
+  if (lo.has(kSkinLayoutHiliteSpacing))
+    target->hilite_spacing = lo.hilite_spacing;
+  if (lo.has(kSkinLayoutMarginX))
+    target->margin_x = lo.margin_x;
+  if (lo.has(kSkinLayoutMarginY))
+    target->margin_y = lo.margin_y;
+  if (lo.has(kSkinLayoutHilitePaddingX))
+    target->hilite_padding_x = lo.hilite_padding_x;
+  if (lo.has(kSkinLayoutHilitePaddingY))
+    target->hilite_padding_y = lo.hilite_padding_y;
+  if (lo.has(kSkinLayoutMinWidth))
+    target->min_width = lo.min_width;
+  if (lo.has(kSkinLayoutMinHeight))
+    target->min_height = lo.min_height;
+  if (lo.has(kSkinLayoutBorder))
+    target->border = lo.border;
+  if (lo.has(kSkinLayoutRoundCorner))
+    target->round_corner = lo.round_corner;
+  if (lo.has(kSkinLayoutRoundCornerEx))
+    target->round_corner_ex = lo.round_corner_ex;
+  if (lo.has(kSkinLayoutShadowRadius))
+    target->shadow_radius = lo.shadow_radius;
+  if (lo.has(kSkinLayoutFontFace) && IsValidSkinFontFace(lo.font_face)) {
+    target->font_face = lo.font_face;
+    target->label_font_face = lo.font_face;
+    target->comment_font_face = lo.font_face;
+  }
+  if (lo.has(kSkinLayoutFontPoint) &&
+      lo.font_point >= kSkinLayoutFontPointMin &&
+      lo.font_point <= kSkinLayoutFontPointMax) {
+    target->font_point = lo.font_point;
+    target->label_font_point = lo.font_point;
+    target->comment_font_point = lo.font_point;
+  }
+  if (lo.has(kSkinLayoutLabelFormat) &&
+      IsValidSkinLabelFormat(lo.label_format)) {
+    target->label_text_format = lo.label_format;
+  }
+  if (lo.rows.present) {
+    // Imported Sogou row geometry defines exact row coordinates; isolate from
+    // user's ordinary baseline/line-spacing customizations.
+    target->baseline = 0;
+    target->linespacing = 0;
+  }
+
+  if (skin.color_mask != 0) {
+    const auto& keys = GetColorKeys();
+    for (size_t i = 0; i < keys.size() && i < kSkinColorCount; ++i) {
+      if (skin.color_mask & (1u << i)) {
+        if (int* field = GetStyleColorField(*target, keys[i])) {
+          *field = static_cast<int>(skin.colors[i]);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace weasel

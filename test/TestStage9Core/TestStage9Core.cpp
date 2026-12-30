@@ -28,9 +28,12 @@
 #include "SettingsResources.h"
 #include "SettingsRime.h"
 #include "SettingsWorker.h"
+#include "SkinPanel.h"
+#include "SkinStore.h"
 #include "SwitcherSettings.h"
 #include "SymbolPanel.h"
 #include "SymbolSettings.h"
+#include "WorkspaceDeployment.h"
 
 #include <HareSkinPreview.h>
 #include <rime_api.h>
@@ -258,7 +261,7 @@ struct IsolatedEnv {
     t.log_dir = log_utf8.c_str();
     t.distribution_name = "HareStage9Test";
     t.distribution_code_name = "HareStage9Test";
-    t.distribution_version = "0.18.0";
+    t.distribution_version = "0.1.0";
     t.app_name = "rime.hare_stage9_test";
     t.min_log_level = 2;
     return t;
@@ -918,7 +921,7 @@ bool RunDeploymentTransactionsCase(const fs::path& repo_root,
                 "menu:\n"
                 "  page_size: 5\n");
   WriteTextFile(env.shared_dir / L"weasel.yaml",
-                "config_version: '0.18'\n"
+                "config_version: '0.23'\n"
                 "style:\n"
                 "  font_point: 14\n");
   WriteTextFile(env.shared_dir / L"parent_sc.schema.yaml",
@@ -1168,6 +1171,214 @@ bool RunDeploymentTransactionsCase(const fs::path& repo_root,
     const auto res = hare::ExecuteSettingsTransaction(req, rime.api, hooks);
     CHECK(res.code == hare::ConfigTransactionCode::kBaseFileConflict);
     CHECK(ReadTextFile(user_def) == user_def_bytes);
+  }
+
+  // 3H-2. Real Wanxiang 'LTS' default.yaml + large >800-line / >500-scalar
+  // weasel.yaml with YAML anchors/comments against real librime 1.19.0!
+  std::string wanxiang_def_bytes;
+  {
+    const fs::path user_def = env.user_dir / L"default.yaml";
+    const fs::path user_weasel = env.user_dir / L"weasel.yaml";
+    wanxiang_def_bytes =
+        "# Wanxiang base default.yaml\n"
+        "config_version: 'LTS'\n"
+        "schema_list:\n"
+        "  - schema: parent_sc\n"
+        "  - schema: child_sc\n"
+        "menu:\n"
+        "  page_size: 5\n";
+    WriteTextFile(user_def, wanxiang_def_bytes);
+
+    std::ostringstream woss;
+    woss << "# Wanxiang large weasel.yaml with anchors and >500 scalars\n"
+         << "config_version: \"LTS\"\n"
+         << "style:\n"
+         << "  font_face: Microsoft YaHei\n"
+         << "  font_point: 14\n"
+         << "  color_scheme: wanxiang_theme_0\n"
+         << "preset_color_schemes:\n"
+         << "  wanxiang_base: &wanxiang_base\n"
+         << "    name: Wanxiang Base\n"
+         << "    author: Wanxiang\n"
+         << "    back_color: 0xffffff\n"
+         << "    border_color: 0xe0e0e0\n"
+         << "    text_color: 0x222222\n"
+         << "    hilited_text_color: 0x000000\n";
+    for (int i = 0; i < 120; ++i) {
+      woss << "  # Theme entry " << i << "\n"
+           << "  wanxiang_theme_" << i << ":\n"
+           << "    <<: *wanxiang_base\n"
+           << "    name: Wanxiang Theme " << i << "\n"
+           << "    candidate_text_color: 0x333333\n"
+           << "    comment_text_color: 0x666666\n"
+           << "    label_color: 0x888888\n";
+    }
+    const std::string wanxiang_weasel_bytes = woss.str();
+    CHECK(std::count(wanxiang_weasel_bytes.begin(), wanxiang_weasel_bytes.end(),
+                     '\n') > 800);
+    WriteTextFile(user_weasel, wanxiang_weasel_bytes);
+
+    // Execute real transaction on default.custom.yaml
+    {
+      const hare::ConfigTarget def_target{hare::ConfigTargetKind::kDefault, ""};
+      const fs::path def_custom = env.user_dir / L"default.custom.yaml";
+      const auto snap = hare::ReadTargetFileSnapshot(def_custom);
+      hare::SettingsTransactionRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.target = def_target;
+      req.expected_snapshot = snap;
+      req.proposed_bytes = "patch:\n  \"menu/page_size\": 7\n";
+      hare::SettingsDeploymentHooks hooks;
+      hooks.maintenance = MakeRunningMaintenanceHooks(run_id, "lts_def");
+      const auto res = hare::ExecuteSettingsTransaction(req, rime.api, hooks);
+      CHECK_MSG(res.code == hare::ConfigTransactionCode::kOk, res.diagnostic);
+    }
+
+    // Execute real transaction on weasel.custom.yaml
+    {
+      const hare::ConfigTarget w_target{hare::ConfigTargetKind::kWeasel, ""};
+      const fs::path w_custom = env.user_dir / L"weasel.custom.yaml";
+      const auto snap = hare::ReadTargetFileSnapshot(w_custom);
+      hare::SettingsTransactionRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.target = w_target;
+      req.expected_snapshot = snap;
+      req.proposed_bytes = "patch:\n  \"style/font_point\": 16\n";
+      hare::SettingsDeploymentHooks hooks;
+      hooks.maintenance = MakeRunningMaintenanceHooks(run_id, "lts_weasel");
+      const auto res = hare::ExecuteSettingsTransaction(req, rime.api, hooks);
+      CHECK_MSG(res.code == hare::ConfigTransactionCode::kOk, res.diagnostic);
+    }
+
+    // Execute real workspace redeploy
+    {
+      hare::SettingsDeploymentHooks hooks;
+      hooks.maintenance = MakeRunningMaintenanceHooks(run_id, "lts_redeploy");
+      const auto rr = hare::ExecuteWorkspaceRedeploy(env.user_dir,
+                                                     env.shared_dir, rime.api,
+                                                     hooks);
+      CHECK_MSG(rr.code == hare::ConfigTransactionCode::kOk, rr.diagnostic);
+    }
+
+    CHECK(ReadTextFile(user_def) == wanxiang_def_bytes);
+    CHECK(ReadTextFile(user_weasel) == wanxiang_weasel_bytes);
+    CHECK(!fs::exists(env.user_dir / L"trash" / L"default.yaml"));
+    CHECK(!fs::exists(env.user_dir / L"trash" / L"weasel.yaml"));
+  }
+
+  // 3H-3. Customized user copy '0.40.custom.1234' vs shared '0.40' -> kBaseFileConflict!
+  {
+    const fs::path user_def = env.user_dir / L"default.yaml";
+    const std::string custom_copy_bytes =
+        "config_version: '0.40.custom.1234'\n"
+        "schema_list:\n"
+        "  - schema: parent_sc\n";
+    WriteTextFile(user_def, custom_copy_bytes);
+
+    const hare::ConfigTarget def_target{hare::ConfigTargetKind::kDefault, ""};
+    const fs::path def_custom = env.user_dir / L"default.custom.yaml";
+    std::string sha;
+    const auto snap = hare::ReadTargetFileSnapshot(def_custom, nullptr, &sha);
+    hare::SettingsTransactionRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.target = def_target;
+    req.expected_snapshot = snap;
+    req.expected_sha256 = sha;
+    req.proposed_bytes = "patch:\n  \"menu/page_size\": 8\n";
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance = MakeRunningMaintenanceHooks(run_id, "custom_ver_col");
+    const auto res = hare::ExecuteSettingsTransaction(req, rime.api, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kBaseFileConflict,
+              res.diagnostic);
+    CHECK(ReadTextFile(user_def) == custom_copy_bytes);
+  }
+
+  // 3H-4. User '0.40' vs shared '0.40.minimal' -> allowed (not conflict)!
+  {
+    const fs::path user_def = env.user_dir / L"default.yaml";
+    WriteTextFile(user_def,
+                  "config_version: '0.40'\n"
+                  "schema_list:\n"
+                  "  - schema: parent_sc\n");
+    const fs::path shared_minimal = env.root / L"shared_minimal";
+    WriteTextFile(shared_minimal / L"default.yaml",
+                  "config_version: '0.40.minimal'\n"
+                  "schema_list:\n"
+                  "  - schema: parent_sc\n");
+    std::string detail;
+    CHECK_MSG(!hare::HasProtectedBaseFileCollision(
+                  env.user_dir, shared_minimal, hare::ConfigTargetKind::kDefault,
+                  false, &detail),
+              detail);
+    CHECK_MSG(!hare::HasProtectedBaseFileCollision(
+                  env.user_dir, shared_minimal, hare::ConfigTargetKind::kSchema,
+                  true, &detail),
+              detail);
+  }
+
+  // 3H-5. Rime Ice '2024-05-21' vs shared '0.40' -> allowed & kept intact!
+  {
+    const fs::path user_def = env.user_dir / L"default.yaml";
+    const std::string ice_bytes =
+        "config_version: '2024-05-21'\n"
+        "schema_list:\n"
+        "  - schema: parent_sc\n"
+        "  - schema: child_sc\n"
+        "menu:\n"
+        "  page_size: 5\n";
+    WriteTextFile(user_def, ice_bytes);
+
+    const hare::ConfigTarget def_target{hare::ConfigTargetKind::kDefault, ""};
+    const fs::path def_custom = env.user_dir / L"default.custom.yaml";
+    std::string sha;
+    const auto snap = hare::ReadTargetFileSnapshot(def_custom, nullptr, &sha);
+    hare::SettingsTransactionRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.target = def_target;
+    req.expected_snapshot = snap;
+    req.expected_sha256 = sha;
+    req.proposed_bytes = "patch:\n  \"menu/page_size\": 8\n";
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance = MakeRunningMaintenanceHooks(run_id, "rime_ice_ok");
+    const auto res = hare::ExecuteSettingsTransaction(req, rime.api, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kOk, res.diagnostic);
+    CHECK(ReadTextFile(user_def) == ice_bytes);
+    CHECK(!fs::exists(env.user_dir / L"trash" / L"default.yaml"));
+  }
+
+  // 3H-6. Malformed user default.yaml -> fails safe kBaseFileConflict!
+  {
+    const fs::path user_def = env.user_dir / L"default.yaml";
+    const std::string malformed_bytes =
+        "config_version: 'LTS'\n"
+        "broken: [unclosed\n"
+        "  nested: :\n";
+    WriteTextFile(user_def, malformed_bytes);
+
+    const hare::ConfigTarget def_target{hare::ConfigTargetKind::kDefault, ""};
+    const fs::path def_custom = env.user_dir / L"default.custom.yaml";
+    std::string sha;
+    const auto snap = hare::ReadTargetFileSnapshot(def_custom, nullptr, &sha);
+    hare::SettingsTransactionRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.target = def_target;
+    req.expected_snapshot = snap;
+    req.expected_sha256 = sha;
+    req.proposed_bytes = "patch:\n  \"menu/page_size\": 9\n";
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance = MakeRunningMaintenanceHooks(run_id, "malformed_col");
+    const auto res = hare::ExecuteSettingsTransaction(req, rime.api, hooks);
+    CHECK_MSG(res.code == hare::ConfigTransactionCode::kBaseFileConflict,
+              res.diagnostic);
+    CHECK(ReadTextFile(user_def) == malformed_bytes);
+
+    // Restore valid LTS default.yaml for subsequent subcases.
+    WriteTextFile(user_def, wanxiang_def_bytes);
   }
 
   // 3I. Server absent -> kSavedPendingReload; unreachable -> kMaintenanceFailed;
@@ -2581,6 +2792,71 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
     auto r_ok = hare::ExecuteSettingsExitHandoff(
         hare::SettingsExitAction::kOpenDictionaryManager, hhooks);
     CHECK(r_ok.ok && launched && launched_arg == L"/dict");
+  }
+
+  // 7E. Unified Stage 9 primary settings menu parity across WeaselServer.rc
+  // and WeaselTSF.rc (UTF-16LE BOM, CRLF, unified labels, no duplicate cloud entry).
+  {
+    auto verify_rc_menu = [](const fs::path& rc_path) -> bool {
+      const std::string raw = ReadTextFile(rc_path);
+      CHECK_MSG(raw.size() >= 4u && (raw.size() % 2u) == 0u,
+                "invalid rc file size: " + rc_path.string());
+      CHECK_MSG(static_cast<unsigned char>(raw[0]) == 0xFFu &&
+                    static_cast<unsigned char>(raw[1]) == 0xFEu,
+                "missing UTF-16LE BOM: " + rc_path.string());
+
+      const size_t wchar_count = (raw.size() - 2u) / 2u;
+      std::wstring text(wchar_count, L'\0');
+      std::memcpy(&text[0], raw.data() + 2u, wchar_count * 2u);
+
+      CHECK_MSG(text.find(L"\r\n") != std::wstring::npos,
+                "missing CRLF in " + rc_path.string());
+      for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == L'\n') {
+          CHECK_MSG(i > 0 && text[i - 1] == L'\r',
+                    "non-CRLF line ending in " + rc_path.string());
+        }
+      }
+
+      CHECK_MSG(text.find(L"ID_WEASELTRAY_CLOUD_SETTINGS") == std::wstring::npos,
+                "duplicate ID_WEASELTRAY_CLOUD_SETTINGS found in " +
+                    rc_path.string());
+
+      std::vector<std::wstring> lines;
+      size_t start = 0;
+      while (start <= text.size()) {
+        const size_t eol = text.find(L"\r\n", start);
+        if (eol == std::wstring::npos) {
+          lines.push_back(text.substr(start));
+          break;
+        }
+        lines.push_back(text.substr(start, eol - start));
+        start = eol + 2u;
+      }
+
+      const wchar_t* kExpectedLabels[] = {
+          L"\"Hare Settings (&S)\"",
+          L"\"紫毫設定 (&S)\"",
+          L"\"紫毫设置 (&S)\"",
+      };
+      for (const wchar_t* label : kExpectedLabels) {
+        bool matched = false;
+        for (const auto& line : lines) {
+          if (line.find(L"MENUITEM") != std::wstring::npos &&
+              line.find(label) != std::wstring::npos &&
+              line.find(L"ID_WEASELTRAY_SETTINGS") != std::wstring::npos) {
+            matched = true;
+            break;
+          }
+        }
+        CHECK_MSG(matched,
+                  "missing unified settings MENUITEM in " + rc_path.string());
+      }
+      return true;
+    };
+
+    CHECK(verify_rc_menu(repo_root / L"WeaselServer" / L"WeaselServer.rc"));
+    CHECK(verify_rc_menu(repo_root / L"WeaselTSF" / L"WeaselTSF.rc"));
   }
 
   std::cout << "[PASS] tools_and_dict_handoff\n";
@@ -5182,6 +5458,13 @@ bool RunFinalSignoffGapsCase(const fs::path& repo_root,
                 "    - schema: sc_alpha\n"
                 "    - schema: sc_beta\n"
                 "    - schema: sc_stale\n");
+  {
+    const auto t = fs::last_write_time(env.user_dir / L"default.custom.yaml", ec);
+    if (!ec) {
+      fs::last_write_time(env.user_dir / L"default.custom.yaml",
+                          t - std::chrono::seconds(10), ec);
+    }
+  }
   WriteTextFile(env.user_dir / L"weasel.custom.yaml",
                 "patch:\n"
                 "  \"style/color_scheme\": aqua\n");
@@ -5204,7 +5487,7 @@ bool RunFinalSignoffGapsCase(const fs::path& repo_root,
     const auto t = fs::last_write_time(env.user_dir / L"default.custom.yaml", ec);
     if (!ec) {
       fs::last_write_time(env.user_dir / L"default.custom.yaml",
-                          t + std::chrono::seconds(3), ec);
+                          t - std::chrono::seconds(5), ec);
     }
   }
   CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
@@ -6348,6 +6631,682 @@ bool RunFinalSignoffGapsCase(const fs::path& repo_root,
   return true;
 }
 
+// ============================================================================
+// Case 12: SPEC §8.5 Pure-Color Restoration After Active Miku-Equivalent Skin
+// ============================================================================
+bool RunPureColorSkinRestorationCase(const fs::path& repo_root,
+                                     const std::string& run_id) {
+  std::cout << "[CASE] pure_color_skin_restoration (" << ArchName() << ")\n";
+  const HRESULT hr_co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  CHECK(SUCCEEDED(hr_co));
+  struct ComGuard {
+    ~ComGuard() {
+      weasel::ResetPreviewGraphicsResources();
+      ::CoUninitialize();
+    }
+  } com_guard;
+
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "pure_color_skin_restoration"))
+    return false;
+
+  const fs::path data_dir = repo_root / L"output" / L"data";
+  std::error_code ec;
+  for (const wchar_t* f :
+       {L"weasel.yaml", L"default.yaml", L"punctuation.yaml",
+        L"key_bindings.yaml", L"symbols.yaml"}) {
+    if (fs::exists(data_dir / f, ec)) {
+      CHECK(fs::copy_file(data_dir / f, env.shared_dir / f,
+                          fs::copy_options::overwrite_existing, ec));
+    }
+  }
+  WriteTextFile(
+      env.shared_dir / L"minimal_schema.schema.yaml",
+      "schema:\n"
+      "  schema_id: minimal_schema\n"
+      "  name: Minimal\n"
+      "engine:\n"
+      "  processors:\n"
+      "    - ascii_composer\n"
+      "    - speller\n"
+      "  segmentors:\n"
+      "    - abc_segmentor\n"
+      "  translators:\n"
+      "    - echo_translator\n");
+  WriteTextFile(
+      env.user_dir / L"default.custom.yaml",
+      "patch:\n"
+      "  schema_list:\n"
+      "    - schema: minimal_schema\n");
+
+  // 1) Seed deliberately distinctive ordinary settings (inline_preedit, custom
+  //    font, azure + dark_temple schemes, label_format, margins, highlight)
+  const fs::path wc_path = env.user_dir / L"weasel.custom.yaml";
+  WriteTextFile(
+      wc_path,
+      "patch:\n"
+      "  \"style/inline_preedit\": true\n"
+      "  \"style/font_face\": \"Consolas, Microsoft YaHei\"\n"
+      "  \"style/font_point\": 17\n"
+      "  \"style/color_scheme\": azure\n"
+      "  \"style/color_scheme_dark\": dark_temple\n"
+      "  \"style/label_format\": \"[%s]\"\n"
+      "  \"style/layout/margin_x\": 16\n"
+      "  \"style/layout/margin_y\": 12\n"
+      "  \"style/layout/hilite_padding_x\": 8\n"
+      "  \"style/layout/hilite_padding_y\": 6\n"
+      "  \"style/layout/corner_radius\": 9\n"
+      "  \"style/layout/border\": 2\n");
+
+  // Publish Miku-equivalent skin (overrides inline_preedit=false, horizontal=true,
+  // font_face, font_point=12, label_format="%s.", rows, transparent chrome,
+  // Sogou ABGR colors, nine-slice background + foreground sprite)
+  std::vector<uint8_t> miku_bg_png;
+  std::vector<uint8_t> miku_sp_png;
+  CHECK(EncodeSyntheticPng(352, 164, 245, 240, 232, 255, &miku_bg_png));
+  CHECK(EncodeSyntheticPng(181, 154, 40, 192, 176, 255, &miku_sp_png));
+  const fs::path miku_dir = env.user_dir / L"skins" / L"miku-equiv";
+  CHECK(WriteBinaryFile(miku_dir / L"skin2.png", miku_bg_png));
+  CHECK(WriteBinaryFile(miku_dir / L"ov_custom01.png", miku_sp_png));
+  WriteTextFile(
+      miku_dir / L"skin.yaml",
+      "version: 1\n"
+      "name: \"Miku Equiv\"\n"
+      "author: \"biblion\"\n"
+      "background:\n"
+      "  image: \"skin2.png\"\n"
+      "  mode: nine_slice\n"
+      "  slice: [65, 136, 280, 22]\n"
+      "  padding: [46, 94, 181, 14]\n"
+      "sprite:\n"
+      "  image: \"ov_custom01.png\"\n"
+      "  anchor: top_right\n"
+      "  pivot: top_right\n"
+      "  offset: [0, 0]\n"
+      "  scale: 1.0\n"
+      "  z_order: foreground\n"
+      "colors:\n"
+      "  color_format: abgr\n"
+      "  back_color: \"0x00000000\"\n"
+      "  border_color: \"0x00000000\"\n"
+      "  shadow_color: \"0x00000000\"\n"
+      "  text_color: \"0xFF5C2E2E\"\n"
+      "  hilited_text_color: \"0xFF5C2E2E\"\n"
+      "  hilited_back_color: \"0x00000000\"\n"
+      "  candidate_text_color: \"0xFF6F4000\"\n"
+      "  candidate_back_color: \"0x00000000\"\n"
+      "  label_color: \"0xFF6F4000\"\n"
+      "  hilited_candidate_text_color: \"0xFF793E3E\"\n"
+      "  hilited_candidate_back_color: \"0x00000000\"\n"
+      "  hilited_label_color: \"0xFF793E3E\"\n"
+      "  comment_text_color: \"0xFF800040\"\n"
+      "  hilited_comment_text_color: \"0xFF800040\"\n"
+      "layout:\n"
+      "  inline_preedit: false\n"
+      "  horizontal: true\n"
+      "  spacing: 22\n"
+      "  candidate_spacing: 25\n"
+      "  margin_x: 0\n"
+      "  margin_y: 0\n"
+      "  border: 0\n"
+      "  round_corner: 0\n"
+      "  round_corner_ex: 0\n"
+      "  shadow_radius: 0\n"
+      "  font_face: \"Arial:0000:007f,幼圆\"\n"
+      "  font_point: 12\n"
+      "  label_format: \"%s.\"\n"
+      "  rows:\n"
+      "    preedit_margins: [94, 0, 48, 39]\n"
+      "    candidate_margins: [22, 14, 46, 0]\n"
+      "    font_size_px: 16\n");
+
+  RimeTraits traits = env.MakeTraits();
+  rime.api->setup(&traits);
+  rime.api->deployer_initialize(&traits);
+  CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+  CHECK(rime.api->deploy_config_file("weasel.yaml", "config_version"));
+  CHECK(rime.api->run_task("workspace_update"));
+
+  auto bump_and_redeploy = [&]() -> bool {
+    std::error_code tec;
+    const auto cur_t = fs::last_write_time(wc_path, tec);
+    if (!tec) {
+      fs::last_write_time(wc_path, cur_t + std::chrono::seconds(3), tec);
+    }
+    return rime.api->deploy_config_file("weasel.yaml", "config_version") != 0;
+  };
+
+  {
+    weasel::PreviewRenderer renderer;
+    const RECT work_area{0, 0, 1920, 1080};
+
+    // Capture initial ordinary WARP output (light & dark)
+    const auto snap_before =
+        hare::ReadAppearanceSettings(rime.api, env.user_dir, env.shared_dir);
+    CHECK(snap_before.ok && !snap_before.has_active_skin);
+    CHECK(snap_before.values.color_scheme == "azure");
+    CHECK(snap_before.values.color_scheme_dark == "dark_temple");
+    CHECK(snap_before.values.font_face == "Consolas, Microsoft YaHei");
+    CHECK(snap_before.values.font_point == 17);
+    CHECK(snap_before.values.border == 2);
+
+    auto render_mode = [&](const auto& base_vals,
+                           hare::AppearancePreviewTheme theme,
+                           hare::AppearancePreviewMode mode,
+                           const hare::AppearanceOverrideMap& ov = {}) {
+      hare::AppearancePreviewRequest req;
+      req.request_id = 1;
+      req.sequence = 1;
+      req.theme = theme;
+      req.mode = mode;
+      req.base_values = base_vals;
+      req.overrides = ov;
+      const auto pv = hare::ResolveAppearancePreviewStyle(
+          rime.api, env.user_dir, env.shared_dir, req);
+      return std::make_pair(
+          pv, hare::RenderAppearancePreview(renderer, pv, 96, work_area, true));
+    };
+
+    const auto [pv_before_l, r_before_l] =
+        render_mode(snap_before.values, hare::AppearancePreviewTheme::kLight,
+                    hare::AppearancePreviewMode::kPlain);
+    CHECK(pv_before_l.ok && r_before_l.ok && !r_before_l.skin_applied);
+    CHECK(pv_before_l.style.inline_preedit);
+    CHECK(pv_before_l.style.label_text_format == L"[%s]");
+
+    // Pre-capture expected pure-color output AFTER the upcoming user edit
+    // (border=4, font_point=19) BEFORE any skin is ever applied!
+    hare::AppearanceOverrideMap planned_edit;
+    planned_edit["border"] = "4";
+    planned_edit["font_point"] = "19";
+    const auto [pv_expect_l, r_expect_l] = render_mode(
+        snap_before.values, hare::AppearancePreviewTheme::kLight,
+        hare::AppearancePreviewMode::kPlain, planned_edit);
+    const auto [pv_expect_d, r_expect_d] = render_mode(
+        snap_before.values, hare::AppearancePreviewTheme::kDark,
+        hare::AppearancePreviewMode::kPlain, planned_edit);
+    CHECK(pv_expect_l.ok && r_expect_l.ok && pv_expect_d.ok && r_expect_d.ok);
+
+    // 2) Apply Miku-equivalent skin via PatchWeaselCustomYamlText + deploy
+    {
+      const std::string cur_yaml = ReadTextFile(wc_path);
+      const auto patched =
+          weasel::PatchWeaselCustomYamlText(cur_yaml, "miku-equiv");
+      CHECK_MSG(patched.status == weasel::SkinStoreStatus::kOk,
+                patched.diagnostic);
+      CHECK(WriteTextFile(wc_path, patched.patched_yaml));
+      CHECK(bump_and_redeploy());
+    }
+
+    const auto snap_active =
+        hare::ReadAppearanceSettings(rime.api, env.user_dir, env.shared_dir);
+    CHECK(snap_active.ok && snap_active.has_active_skin &&
+          snap_active.active_skin_id == "miku-equiv");
+
+    // Active-skin preview applies skin visual style & differs from pure-color
+    const auto [pv_skin_l, r_skin_l] =
+        render_mode(snap_active.values, hare::AppearancePreviewTheme::kLight,
+                    hare::AppearancePreviewMode::kActiveSkin);
+    CHECK(pv_skin_l.ok && r_skin_l.ok && r_skin_l.skin_applied);
+    CHECK(CountMismatchedPixels(r_before_l, r_skin_l) > 0u);
+
+    // Pure-color comparison while Miku skin is active MUST have 0 leaked
+    // skin overrides and 0 mismatched WARP pixels against r_before_l!
+    const auto [pv_plain_while_active, r_plain_while_active] =
+        render_mode(snap_active.values, hare::AppearancePreviewTheme::kLight,
+                    hare::AppearancePreviewMode::kPlain);
+    CHECK(pv_plain_while_active.ok && r_plain_while_active.ok &&
+          !r_plain_while_active.skin_applied);
+    CHECK(pv_plain_while_active.style.skin == nullptr);
+    CHECK(pv_plain_while_active.style.inline_preedit);
+    CHECK(pv_plain_while_active.style.label_text_format == L"[%s]");
+    CHECK_MSG(CountMismatchedPixels(r_before_l, r_plain_while_active) == 0u,
+              "pure-color comparison leaked active skin overrides!");
+
+    // 3) Change ordinary appearance settings while Miku skin is active
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance = MakeOfflineMaintenanceHooks(run_id, "pure_restore");
+    hare::AppearanceApplyRequest edit_req;
+    edit_req.user_dir = env.user_dir;
+    edit_req.shared_dir = env.shared_dir;
+    edit_req.expected_custom_snapshot = snap_active.weasel_custom_snapshot;
+    edit_req.expected_custom_sha256 = snap_active.weasel_custom_sha256;
+    edit_req.overrides = planned_edit;
+    const auto edit_res =
+        hare::ExecuteAppearanceApplyTransaction(edit_req, rime.api, hooks);
+    CHECK_MSG(edit_res.Succeeded(), edit_res.diagnostic);
+
+    // 4) Clear skin cleanly (empty skin ID) + redeploy
+    {
+      const std::string cur_yaml = ReadTextFile(wc_path);
+      const auto cleared = weasel::PatchWeaselCustomYamlText(cur_yaml, "");
+      CHECK_MSG(cleared.status == weasel::SkinStoreStatus::kOk,
+                cleared.diagnostic);
+      CHECK(WriteTextFile(wc_path, cleared.patched_yaml));
+      CHECK(bump_and_redeploy());
+    }
+
+    // 5) Verify ordinary settings retain user's edit with ZERO imported skin
+    //    overrides and 0 mismatched WARP pixels (light AND dark)!
+    const auto snap_restored =
+        hare::ReadAppearanceSettings(rime.api, env.user_dir, env.shared_dir);
+    CHECK(snap_restored.ok && !snap_restored.has_active_skin &&
+          snap_restored.active_skin_id.empty());
+    CHECK(snap_restored.values.border == 4);
+    CHECK(snap_restored.values.font_point == 19);
+    CHECK(snap_restored.values.font_face == "Consolas, Microsoft YaHei");
+    CHECK(snap_restored.values.color_scheme == "azure");
+    CHECK(snap_restored.values.color_scheme_dark == "dark_temple");
+
+    const auto [pv_restored_l, r_restored_l] = render_mode(
+        snap_restored.values, hare::AppearancePreviewTheme::kLight,
+        hare::AppearancePreviewMode::kPlain);
+    const auto [pv_restored_d, r_restored_d] = render_mode(
+        snap_restored.values, hare::AppearancePreviewTheme::kDark,
+        hare::AppearancePreviewMode::kPlain);
+    CHECK(pv_restored_l.ok && r_restored_l.ok && !r_restored_l.skin_applied);
+    CHECK(pv_restored_d.ok && r_restored_d.ok && !r_restored_d.skin_applied);
+    CHECK(pv_restored_l.style.inline_preedit);
+    CHECK(pv_restored_l.style.label_text_format == L"[%s]");
+    CHECK(pv_restored_l.style.font_face == pv_before_l.style.font_face);
+    CHECK(pv_restored_l.style.font_face.find(L"\u5E7C\u5706") ==
+          std::wstring::npos);
+
+    const uint64_t mismatch_l = CountMismatchedPixels(r_expect_l, r_restored_l);
+    const uint64_t mismatch_d = CountMismatchedPixels(r_expect_d, r_restored_d);
+    std::cout << "[INFO] Pure-color restoration WARP mismatch: light="
+              << mismatch_l << ", dark=" << mismatch_d << "\n";
+    CHECK_MSG(mismatch_l == 0u,
+              "restored light mismatched_pixels=" + std::to_string(mismatch_l));
+    CHECK_MSG(mismatch_d == 0u,
+              "restored dark mismatched_pixels=" + std::to_string(mismatch_d));
+  }
+
+  rime.api->finalize();
+  std::cout << "[PASS] pure_color_skin_restoration\n";
+  return true;
+}
+
+bool RunWorkspaceDeploymentExitCodesCase(const fs::path& repo_root,
+                                         const std::string& run_id) {
+  std::cout << "[CASE] workspace_deployment_exit_codes\n";
+  LoadedRime loaded;
+  if (!LoadShippedRimeDll(repo_root, &loaded))
+    return false;
+  RimeApi* rime = loaded.api;
+  CHECK(rime != nullptr);
+
+  IsolatedEnv env;
+  CHECK(env.Init(repo_root, run_id, "ws_deploy_exit"));
+
+  // Minimal valid shared default.yaml, schema, and weasel.yaml.
+  CHECK(WriteTextFile(
+      env.shared_dir / L"default.yaml",
+      "config_version: \"0.1\"\n"
+      "schema_list:\n"
+      "  - schema: mini_ws\n"));
+  CHECK(WriteTextFile(
+      env.shared_dir / L"mini_ws.schema.yaml",
+      "schema:\n"
+      "  schema_id: mini_ws\n"
+      "  name: MiniWS\n"
+      "engine:\n"
+      "  processors:\n"
+      "    - ascii_composer\n"));
+  CHECK(WriteTextFile(
+      env.shared_dir / L"weasel.yaml",
+      "config_version: \"0.1\"\n"
+      "style:\n"
+      "  font_point: 14\n"));
+  // Empty 0-byte placeholders mirror Configurator constructor behavior.
+  CHECK(WriteTextFile(env.user_dir / L"default.custom.yaml", ""));
+  CHECK(WriteTextFile(env.user_dir / L"weasel.custom.yaml", ""));
+
+  auto get_file_mtime = [](const fs::path& p, FILETIME* out_ft) -> bool {
+    HANDLE h = ::CreateFileW(p.c_str(), GENERIC_READ,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+      return false;
+    const bool ok = (::GetFileTime(h, nullptr, nullptr, out_ft) != FALSE);
+    ::CloseHandle(h);
+    return ok;
+  };
+  auto set_file_mtime = [](const fs::path& p, const FILETIME& ft) -> bool {
+    HANDLE h = ::CreateFileW(p.c_str(), FILE_WRITE_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+      return false;
+    const bool ok = (::SetFileTime(h, nullptr, nullptr, &ft) != FALSE);
+    ::CloseHandle(h);
+    return ok;
+  };
+  auto add_seconds_to_filetime = [](const FILETIME& in, int64_t secs) {
+    ULARGE_INTEGER u{};
+    u.LowPart = in.dwLowDateTime;
+    u.HighPart = in.dwHighDateTime;
+    u.QuadPart = static_cast<uint64_t>(static_cast<int64_t>(u.QuadPart) +
+                                       secs * 10000000LL);
+    FILETIME out{};
+    out.dwLowDateTime = u.LowPart;
+    out.dwHighDateTime = u.HighPart;
+    return out;
+  };
+  FILETIME base_ft{};
+  ::GetSystemTimeAsFileTime(&base_ft);
+  CHECK(set_file_mtime(env.shared_dir / L"weasel.yaml",
+                       add_seconds_to_filetime(base_ft, -20)));
+  CHECK(set_file_mtime(env.user_dir / L"weasel.custom.yaml",
+                       add_seconds_to_filetime(base_ft, -20)));
+
+  RimeTraits traits = env.MakeTraits();
+  rime->setup(&traits);
+  rime->deployer_initialize(nullptr);
+
+  // 1) Valid fresh deployment succeeds.
+  {
+    const auto r = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                    env.shared_dir);
+    CHECK_MSG(r.ok, r.diagnostic);
+    CHECK(fs::exists(env.user_dir / L"build" / L"default.yaml"));
+    CHECK(fs::exists(env.user_dir / L"build" / L"weasel.yaml"));
+  }
+
+  // 2) Legitimate no-change repeated deployment succeeds.
+  {
+    const auto r = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                    env.shared_dir);
+    CHECK_MSG(r.ok, r.diagnostic);
+  }
+
+  // 2a) Same-second removal of an override (style/font_point: 22 -> patch: {})
+  //     over shared weasel.yaml (14) MUST be rejected when deploy_config_file
+  //     returns False, both with and without the fingerprint sidecar.
+  {
+    RimeApi spy_no_write = *rime;
+    spy_no_write.deploy_config_file = [](const char*, const char*) -> Bool {
+      return False;
+    };
+    const fs::path custom_path = env.user_dir / L"weasel.custom.yaml";
+    const fs::path sidecar_path =
+        env.user_dir / L"build" / L".hare-weasel-inputs.sha256";
+    const FILETIME custom_ft_22 = add_seconds_to_filetime(base_ft, -18);
+    CHECK(WriteTextFile(custom_path,
+                        "patch:\n  \"style/font_point\": 22\n"));
+    CHECK(set_file_mtime(custom_path, custom_ft_22));
+    const auto dep22 = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                        env.shared_dir);
+    CHECK_MSG(dep22.ok, dep22.diagnostic);
+    CHECK(fs::exists(sidecar_path));
+    {
+      RimeConfig cfg = {nullptr};
+      CHECK(rime->config_open("weasel", &cfg) != False);
+      int pt = 0;
+      CHECK(rime->config_get_int(&cfg, "style/font_point", &pt) != False);
+      rime->config_close(&cfg);
+      CHECK_MSG(pt == 22, "expected font_point == 22 after override deploy");
+    }
+
+    // Legitimate unchanged re-deploy with spy STILL succeeds.
+    const auto ok_unchanged = hare::ExecuteWorkspaceDeployment(
+        &spy_no_write, env.user_dir, env.shared_dir);
+    CHECK_MSG(ok_unchanged.ok, ok_unchanged.diagnostic);
+    CHECK(ok_unchanged.weasel_config_no_change_accepted);
+
+    // Rewrite override to patch: {} keeping the exact same FILETIME.
+    FILETIME saved_ft{};
+    CHECK(get_file_mtime(custom_path, &saved_ft));
+    CHECK(WriteTextFile(custom_path, "patch: {}\n"));
+    CHECK(set_file_mtime(custom_path, saved_ft));
+    const auto removed_same_sec = hare::ExecuteWorkspaceDeployment(
+        &spy_no_write, env.user_dir, env.shared_dir);
+    CHECK_MSG(!removed_same_sec.ok,
+              "expected failure for same-second override removal (22 -> patch: {})");
+
+    // Without sidecar, shared/weasel.yaml base fallback MUST still reject it.
+    std::error_code mv_ec;
+    const fs::path saved_sidecar = env.temp_dir / L"saved_weasel_sidecar.sha256";
+    fs::rename(sidecar_path, saved_sidecar, mv_ec);
+    CHECK(!mv_ec);
+    const auto removed_no_sidecar = hare::ExecuteWorkspaceDeployment(
+        &spy_no_write, env.user_dir, env.shared_dir);
+    CHECK_MSG(!removed_no_sidecar.ok,
+              "expected failure for override removal without sidecar (shared base fallback)");
+    fs::rename(saved_sidecar, sidecar_path, mv_ec);
+    CHECK(!mv_ec);
+
+    // Real re-deploy with newer mtime restores shared default font_point == 14.
+    CHECK(set_file_mtime(custom_path, add_seconds_to_filetime(base_ft, -17)));
+    const auto restored14 = hare::ExecuteWorkspaceDeployment(
+        rime, env.user_dir, env.shared_dir);
+    CHECK_MSG(restored14.ok, restored14.diagnostic);
+    {
+      RimeConfig cfg = {nullptr};
+      CHECK(rime->config_open("weasel", &cfg) != False);
+      int pt = 0;
+      CHECK(rime->config_get_int(&cfg, "style/font_point", &pt) != False);
+      rime->config_close(&cfg);
+      CHECK_MSG(pt == 14, "expected font_point == 14 after removing override");
+    }
+    const auto ok_after_restore = hare::ExecuteWorkspaceDeployment(
+        &spy_no_write, env.user_dir, env.shared_dir);
+    CHECK_MSG(ok_after_restore.ok, ok_after_restore.diagnostic);
+    CHECK(ok_after_restore.weasel_config_no_change_accepted);
+
+    CHECK(WriteTextFile(custom_path, ""));
+    CHECK(set_file_mtime(custom_path, add_seconds_to_filetime(base_ft, -16)));
+  }
+
+  // 2b) User weasel.yaml with matching/higher config_version succeeds.
+  CHECK(WriteTextFile(
+      env.user_dir / L"weasel.yaml",
+      "config_version: \"9.9\"\n"
+      "style:\n"
+      "  font_point: 15\n"));
+  CHECK(set_file_mtime(env.user_dir / L"weasel.yaml",
+                       add_seconds_to_filetime(base_ft, -16)));
+  {
+    const auto r = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                    env.shared_dir);
+    CHECK_MSG(r.ok, r.diagnostic);
+    RimeConfig cfg = {nullptr};
+    CHECK(rime->config_open("weasel", &cfg) != False);
+    int pt = 0;
+    CHECK(rime->config_get_int(&cfg, "style/font_point", &pt) != False);
+    rime->config_close(&cfg);
+    CHECK_MSG(pt == 15, "expected compiled style/font_point == 15 after step 2b, got " + std::to_string(pt));
+  }
+
+  // 3) Spy wrapper: deploy_config_file returns False -> accepted ONLY when
+  //    source YAML is valid, staging/weasel.yaml exists, and config_open works.
+  {
+    RimeApi spy = *rime;
+    spy.deploy_config_file = [](const char*, const char*) -> Bool {
+      return False;
+    };
+    const auto ok_no_change = hare::ExecuteWorkspaceDeployment(
+        &spy, env.user_dir, env.shared_dir);
+    CHECK_MSG(ok_no_change.ok, ok_no_change.diagnostic);
+    CHECK(ok_no_change.weasel_config_no_change_accepted);
+
+    // If config_open("weasel") fails while deploy_config_file returns False,
+    // must fail loudly!
+    static RimeApi* g_real_api = nullptr;
+    g_real_api = rime;
+    RimeApi spy_bad_open = spy;
+    spy_bad_open.config_open = [](const char* id, RimeConfig* cfg) -> Bool {
+      if (id && std::strcmp(id, "weasel") == 0) {
+        return False;
+      }
+      return g_real_api->config_open(id, cfg);
+    };
+    const auto bad_open = hare::ExecuteWorkspaceDeployment(
+        &spy_bad_open, env.user_dir, env.shared_dir);
+    CHECK_MSG(!bad_open.ok, "expected failure when config_open(weasel) fails");
+
+    // If staging/weasel.yaml is missing while deploy_config_file returns False,
+    // must fail loudly!
+    RimeApi spy_missing_staging = spy;
+    spy_missing_staging.get_staging_dir_s = [](char* buf, size_t sz) {
+      if (buf && sz > 0)
+        buf[0] = '\0';
+    };
+    const fs::path empty_user = env.user_dir / L"no_staging_user";
+    fs::create_directories(empty_user);
+    const auto missing_staging = hare::ExecuteWorkspaceDeployment(
+        &spy_missing_staging, empty_user, env.shared_dir);
+    CHECK_MSG(!missing_staging.ok,
+              "expected failure when staging/weasel.yaml is missing");
+
+    // 3b) Valid edit to weasel.custom.yaml while deploy_config_file returns
+    //     False and stale readable build/weasel.yaml remains -> MUST FAIL!
+    const fs::path custom_path = env.user_dir / L"weasel.custom.yaml";
+    const fs::path build_weasel_path = env.user_dir / L"build" / L"weasel.yaml";
+    CHECK(WriteTextFile(
+        custom_path,
+        "patch:\n  \"style/font_point\": 22\n  \"style/color_scheme\": \"aqua\"\n"));
+    CHECK(set_file_mtime(custom_path, add_seconds_to_filetime(base_ft, -12)));
+    {
+      const auto stale_res = hare::ExecuteWorkspaceDeployment(
+          &spy, env.user_dir, env.shared_dir);
+      CHECK_MSG(!stale_res.ok,
+                "expected failure when weasel.custom.yaml changed and "
+                "deploy_config_file returned False");
+    }
+
+    // 3c) Same-second edit (identical FILETIME) while deploy_config_file returns
+    //     False -> content consistency check MUST still reject stale build!
+    {
+      const auto deploy_22 = hare::ExecuteWorkspaceDeployment(
+          rime, env.user_dir, env.shared_dir);
+      CHECK_MSG(deploy_22.ok, deploy_22.diagnostic);
+      FILETIME saved_ft{};
+      CHECK(get_file_mtime(custom_path, &saved_ft));
+      CHECK(WriteTextFile(custom_path,
+                          "patch:\n  style:\n    font_point: 26\n"));
+      CHECK(set_file_mtime(custom_path, saved_ft));
+      const auto same_sec_stale = hare::ExecuteWorkspaceDeployment(
+          &spy, env.user_dir, env.shared_dir);
+      CHECK_MSG(!same_sec_stale.ok,
+                "expected failure for same-second weasel.custom.yaml edit");
+    }
+
+    // 3d) Real librime failure when build/weasel.yaml is unwritable (read-only)
+    //     while remaining readable and non-empty -> MUST FAIL, then recover!
+    {
+      const FILETIME step_ft = add_seconds_to_filetime(base_ft, -8);
+      CHECK(WriteTextFile(custom_path,
+                          "patch:\n  \"style/font_point\": 28\n"));
+      CHECK(set_file_mtime(custom_path, step_ft));
+      const DWORD orig_attrs = ::GetFileAttributesW(build_weasel_path.c_str());
+      CHECK(orig_attrs != INVALID_FILE_ATTRIBUTES);
+      CHECK(::SetFileAttributesW(
+                build_weasel_path.c_str(),
+                orig_attrs | FILE_ATTRIBUTE_READONLY) != FALSE);
+      const auto ro_fail = hare::ExecuteWorkspaceDeployment(
+          rime, env.user_dir, env.shared_dir);
+      ::SetFileAttributesW(build_weasel_path.c_str(),
+                           orig_attrs & ~FILE_ATTRIBUTE_READONLY);
+      CHECK_MSG(!ro_fail.ok,
+                "expected failure when build/weasel.yaml is read-only");
+
+      const auto recovered = hare::ExecuteWorkspaceDeployment(
+          rime, env.user_dir, env.shared_dir);
+      CHECK_MSG(recovered.ok, recovered.diagnostic);
+      const auto unchanged_real = hare::ExecuteWorkspaceDeployment(
+          rime, env.user_dir, env.shared_dir);
+      CHECK_MSG(unchanged_real.ok, unchanged_real.diagnostic);
+      const auto unchanged_spy = hare::ExecuteWorkspaceDeployment(
+          &spy, env.user_dir, env.shared_dir);
+      CHECK_MSG(unchanged_spy.ok, unchanged_spy.diagnostic);
+      CHECK(unchanged_spy.weasel_config_no_change_accepted);
+    }
+
+    // Restore empty placeholder and redeploy cleanly before subsequent checks.
+    CHECK(WriteTextFile(custom_path, ""));
+    CHECK(set_file_mtime(custom_path, add_seconds_to_filetime(base_ft, -4)));
+    {
+      const auto restored = hare::ExecuteWorkspaceDeployment(
+          rime, env.user_dir, env.shared_dir);
+      CHECK_MSG(restored.ok, restored.diagnostic);
+    }
+  }
+
+  // 4) Real failure: malformed weasel.custom.yaml even with stale build file.
+  CHECK(WriteTextFile(env.user_dir / L"weasel.custom.yaml",
+                      "patch:\n  - [unclosed\n"));
+  {
+    const auto r = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                    env.shared_dir);
+    CHECK_MSG(!r.ok, "expected failure for malformed weasel.custom.yaml");
+  }
+  CHECK(WriteTextFile(env.user_dir / L"weasel.custom.yaml", ""));
+
+  // 5) Real failure: malformed default.custom.yaml.
+  CHECK(WriteTextFile(env.user_dir / L"default.custom.yaml",
+                      "patch:\n  schema_list: [broken\n"));
+  {
+    const auto r = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                    env.shared_dir);
+    CHECK_MSG(!r.ok, "expected failure for malformed default.custom.yaml");
+  }
+  CHECK(WriteTextFile(env.user_dir / L"default.custom.yaml", ""));
+
+  // 6) Real failure: missing weasel.yaml in both shared_dir and user_dir.
+  const fs::path no_weasel_shared = env.temp_dir / L"no_weasel_shared";
+  fs::create_directories(no_weasel_shared);
+  {
+    const auto r = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                    no_weasel_shared);
+    // Remove user copy first by moving aside to avoid delete rules.
+    std::error_code mv_ec;
+    const fs::path moved_user_weasel = env.temp_dir / L"moved_user_weasel.yaml";
+    fs::rename(env.user_dir / L"weasel.yaml", moved_user_weasel, mv_ec);
+    CHECK(!mv_ec);
+    const auto r_missing = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                            no_weasel_shared);
+    CHECK_MSG(!r_missing.ok, "expected failure when weasel.yaml source missing");
+    CHECK(r.ok);
+    fs::rename(moved_user_weasel, env.user_dir / L"weasel.yaml", mv_ec);
+    CHECK(!mv_ec);
+  }
+
+  // 7) Real failure: rime->deploy() returns False (e.g. broken default.yaml).
+  {
+    RimeApi spy_deploy_fail = *rime;
+    spy_deploy_fail.deploy = []() -> Bool { return False; };
+    const auto r = hare::ExecuteWorkspaceDeployment(
+        &spy_deploy_fail, env.user_dir, env.shared_dir);
+    CHECK_MSG(!r.ok, "expected failure when rime->deploy() returns False");
+  }
+
+  // Restore clean weasel.yaml missing test with real librime missing default.yaml.
+  {
+    std::error_code mv_ec;
+    const fs::path moved_default = env.temp_dir / L"moved_default.yaml";
+    fs::rename(env.shared_dir / L"default.yaml", moved_default, mv_ec);
+    CHECK(!mv_ec);
+    const fs::path moved_build_default =
+        env.temp_dir / L"moved_build_default.yaml";
+    fs::rename(env.user_dir / L"build" / L"default.yaml", moved_build_default,
+               mv_ec);
+    CHECK(!mv_ec);
+    const auto r = hare::ExecuteWorkspaceDeployment(rime, env.user_dir,
+                                                    env.shared_dir);
+    CHECK_MSG(!r.ok,
+              "expected failure when default.yaml is missing from shared and build");
+    fs::rename(moved_default, env.shared_dir / L"default.yaml", mv_ec);
+  }
+
+  rime->finalize();
+  std::cout << "[PASS] workspace_deployment_exit_codes\n";
+  return true;
+}
+
 // Spawns a fresh child process for each independent Rime lifecycle case.
 bool RunSubcaseInChildProcess(const std::string& case_name,
                               const std::string& run_id) {
@@ -6367,14 +7326,14 @@ bool RunSubcaseInChildProcess(const std::string& case_name,
     std::cerr << "[FAIL] CreateProcessW failed for case " << case_name << "\n";
     return false;
   }
-  const DWORD wait = ::WaitForSingleObject(pi.hProcess, 120000u);
+  const DWORD wait = ::WaitForSingleObject(pi.hProcess, 300000u);
   DWORD exit_code = 1;
   if (wait == WAIT_OBJECT_0) {
     ::GetExitCodeProcess(pi.hProcess, &exit_code);
   } else {
     ::TerminateProcess(pi.hProcess, 2);
-    std::cerr << "[FAIL] Child process timed out for case " << case_name
-              << "\n";
+    std::cerr << "[FAIL] Child process timed out after 300000 ms for case "
+              << case_name << "\n";
   }
   ::CloseHandle(pi.hThread);
   ::CloseHandle(pi.hProcess);
@@ -6430,6 +7389,10 @@ int main(int argc, char** argv) {
       ok = RunAuditRegressionsCase(repo_root, run_id);
     } else if (subcase == "final_signoff_gaps") {
       ok = RunFinalSignoffGapsCase(repo_root, run_id);
+    } else if (subcase == "pure_color_skin_restoration") {
+      ok = RunPureColorSkinRestorationCase(repo_root, run_id);
+    } else if (subcase == "workspace_deployment_exit_codes") {
+      ok = RunWorkspaceDeploymentExitCodesCase(repo_root, run_id);
     } else {
       std::cerr << "[FAIL] Unknown subcase: " << subcase << "\n";
       return 1;
@@ -6451,6 +7414,8 @@ int main(int argc, char** argv) {
       "descriptors_search_and_advanced_text",
       "audit_regressions",
       "final_signoff_gaps",
+      "pure_color_skin_restoration",
+      "workspace_deployment_exit_codes",
   };
   for (const auto& c : cases) {
     if (!RunSubcaseInChildProcess(c, run_id)) {

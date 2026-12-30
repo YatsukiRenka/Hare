@@ -6,6 +6,11 @@
 #include "SymbolSettings.h"
 #include "../RimeWithWeasel/SkinYaml.h"
 
+#ifndef YAML_DECLARE_STATIC
+#define YAML_DECLARE_STATIC
+#endif
+#include "../third_party/libyaml/include/yaml.h"
+
 #include <windows.h>
 #include <bcrypt.h>
 #include <shellapi.h>
@@ -1222,6 +1227,204 @@ DependentSchemaGraph FindTransitiveDependentEnabledSchemas(
   return out;
 }
 
+constexpr uint64_t kProtectedBaseFileMaxBytes = 2u * 1024u * 1024u;
+
+bool IsYamlPlainNull(std::string_view val) {
+  return val.empty() || val == "~" || val == "null" || val == "Null" ||
+         val == "NULL";
+}
+
+// Streaming O(1)-memory parser that validates the full YAML stream and
+// extracts the top-level scalar "config_version" from document 1, without
+// imposing SkinYaml's scalar limit or rejecting YAML anchors/aliases/merges.
+bool ExtractTopLevelConfigVersion(std::string_view yaml_bytes,
+                                  bool* out_has_version,
+                                  std::string* out_version) {
+  if (!out_has_version || !out_version)
+    return false;
+  *out_has_version = false;
+  out_version->clear();
+
+  if (yaml_bytes.size() > kProtectedBaseFileMaxBytes)
+    return false;
+  if (yaml_bytes.find('\0') != std::string_view::npos)
+    return false;
+
+  if (yaml_bytes.size() >= 3u &&
+      static_cast<unsigned char>(yaml_bytes[0]) == 0xEFu &&
+      static_cast<unsigned char>(yaml_bytes[1]) == 0xBBu &&
+      static_cast<unsigned char>(yaml_bytes[2]) == 0xBFu) {
+    yaml_bytes.remove_prefix(3u);
+  }
+
+  yaml_parser_t parser;
+  if (!yaml_parser_initialize(&parser))
+    return false;
+  struct ParserGuard {
+    yaml_parser_t* p;
+    ~ParserGuard() { yaml_parser_delete(p); }
+  } guard{&parser};
+
+  yaml_parser_set_encoding(&parser, YAML_UTF8_ENCODING);
+  yaml_parser_set_input_string(
+      &parser, reinterpret_cast<const unsigned char*>(yaml_bytes.data()),
+      yaml_bytes.size());
+
+  int doc_index = 0;
+  bool root_is_mapping = false;
+  size_t depth = 0;
+  bool expect_top_key = true;
+  bool capture_next_value = false;
+
+  for (;;) {
+    yaml_event_t ev;
+    if (!yaml_parser_parse(&parser, &ev))
+      return false;
+    const yaml_event_type_t type = ev.type;
+
+    if (type == YAML_DOCUMENT_START_EVENT) {
+      ++doc_index;
+      root_is_mapping = false;
+      depth = 0;
+      expect_top_key = true;
+      capture_next_value = false;
+    } else if (type == YAML_DOCUMENT_END_EVENT) {
+      capture_next_value = false;
+    } else if (type == YAML_MAPPING_START_EVENT) {
+      if (doc_index == 1 && depth == 0) {
+        root_is_mapping = true;
+        expect_top_key = true;
+      } else if (doc_index == 1 && root_is_mapping && depth == 1) {
+        if (!expect_top_key && capture_next_value) {
+          *out_has_version = false;
+          out_version->clear();
+          capture_next_value = false;
+        }
+      }
+      ++depth;
+    } else if (type == YAML_SEQUENCE_START_EVENT) {
+      if (doc_index == 1 && root_is_mapping && depth == 1) {
+        if (!expect_top_key && capture_next_value) {
+          *out_has_version = false;
+          out_version->clear();
+          capture_next_value = false;
+        }
+      }
+      ++depth;
+    } else if (type == YAML_MAPPING_END_EVENT ||
+               type == YAML_SEQUENCE_END_EVENT) {
+      if (depth == 0) {
+        yaml_event_delete(&ev);
+        return false;
+      }
+      --depth;
+      if (doc_index == 1 && root_is_mapping && depth == 1) {
+        expect_top_key = !expect_top_key;
+      }
+    } else if (type == YAML_SCALAR_EVENT) {
+      if (doc_index == 1 && root_is_mapping && depth == 1) {
+        const std::string_view val(
+            reinterpret_cast<const char*>(ev.data.scalar.value),
+            ev.data.scalar.length);
+        if (expect_top_key) {
+          capture_next_value = (val == "config_version");
+          expect_top_key = false;
+        } else {
+          if (capture_next_value) {
+            if (ev.data.scalar.style == YAML_PLAIN_SCALAR_STYLE &&
+                IsYamlPlainNull(val)) {
+              *out_has_version = false;
+              out_version->clear();
+            } else {
+              *out_has_version = true;
+              out_version->assign(val.data(), val.size());
+            }
+            capture_next_value = false;
+          }
+          expect_top_key = true;
+        }
+      }
+    } else if (type == YAML_ALIAS_EVENT) {
+      if (doc_index == 1 && root_is_mapping && depth == 1) {
+        if (expect_top_key) {
+          capture_next_value = false;
+          expect_top_key = false;
+        } else {
+          if (capture_next_value) {
+            *out_has_version = false;
+            out_version->clear();
+            capture_next_value = false;
+          }
+          expect_top_key = true;
+        }
+      }
+    }
+
+    yaml_event_delete(&ev);
+    if (type == YAML_STREAM_END_EVENT)
+      return true;
+  }
+}
+
+bool RemoveVersionSuffix(std::string* version, std::string_view suffix) {
+  if (!version || suffix.empty())
+    return false;
+  const size_t pos = version->find(suffix);
+  if (pos == std::string::npos)
+    return false;
+  version->resize(pos);
+  return true;
+}
+
+int ParseRimeVersionSegment(std::string_view seg) {
+  uint32_t v = 0;
+  for (char ch : seg) {
+    const uint32_t d = static_cast<uint32_t>(
+        static_cast<int>(static_cast<signed char>(ch)) -
+        static_cast<int>('0'));
+    v = v * 10u + d;
+  }
+  return static_cast<int>(v);
+}
+
+// Matches librime 1.19.0 CompareVersionString (src/rime/algo/utilities.cc).
+int CompareRimeVersionString(std::string_view x, std::string_view y) {
+  if (x.empty() && y.empty())
+    return 0;
+  if (x.empty())
+    return -1;
+  if (y.empty())
+    return 1;
+
+  auto split_dots = [](std::string_view s) {
+    std::vector<std::string_view> parts;
+    size_t start = 0;
+    for (;;) {
+      const size_t dot = s.find('.', start);
+      if (dot == std::string_view::npos) {
+        parts.push_back(s.substr(start));
+        break;
+      }
+      parts.push_back(s.substr(start, dot - start));
+      start = dot + 1u;
+    }
+    return parts;
+  };
+
+  const auto xx = split_dots(x);
+  const auto yy = split_dots(y);
+  const size_t n = (std::min)(xx.size(), yy.size());
+  for (size_t i = 0; i < n; ++i) {
+    const int dx = ParseRimeVersionSegment(xx[i]);
+    const int dy = ParseRimeVersionSegment(yy[i]);
+    if (dx != dy)
+      return dx < dy ? -1 : 1;
+  }
+  if (xx.size() != yy.size())
+    return xx.size() < yy.size() ? -1 : 1;
+  return 0;
+}
+
 bool HasProtectedBaseFileCollision(const fs::path& user_dir,
                                    const fs::path& shared_dir,
                                    ConfigTargetKind target_kind,
@@ -1243,18 +1446,68 @@ bool HasProtectedBaseFileCollision(const fs::path& user_dir,
         !RegularFileExistsNoReparse(shared_file)) {
       continue;
     }
-    std::string user_sha;
-    std::string shared_sha;
-    const auto us = ReadTargetFileSnapshot(user_file, nullptr, &user_sha,
-                                           1024u * 1024u);
-    const auto ss = ReadTargetFileSnapshot(shared_file, nullptr, &shared_sha,
-                                           1024u * 1024u);
-    if (us.state != weasel::FileHashState::kPresent ||
-        ss.state != weasel::FileHashState::kPresent || user_sha != shared_sha) {
+    std::error_code eq_ec;
+    if (fs::equivalent(user_file, shared_file, eq_ec) && !eq_ec) {
+      continue;
+    }
+
+    const std::string name_utf8 = WideToUtf8(std::wstring(name));
+    std::string user_bytes;
+    std::string shared_bytes;
+    const auto us = ReadTargetFileSnapshot(user_file, &user_bytes, nullptr,
+                                           kProtectedBaseFileMaxBytes);
+    const auto ss = ReadTargetFileSnapshot(shared_file, &shared_bytes, nullptr,
+                                           kProtectedBaseFileMaxBytes);
+    if (us.state != weasel::FileHashState::kPresent) {
       if (out_detail) {
         *out_detail =
-            "Protected user/shared base file collision on " +
-            WideToUtf8(std::wstring(name));
+            "Protected user/shared base file collision on " + name_utf8 +
+            " (failed to read user copy)";
+      }
+      return true;
+    }
+    bool user_has_ver = false;
+    std::string user_ver;
+    if (!ExtractTopLevelConfigVersion(user_bytes, &user_has_ver, &user_ver)) {
+      if (out_detail) {
+        *out_detail =
+            "Protected user/shared base file collision on " + name_utf8 +
+            " (failed to parse user copy YAML)";
+      }
+      return true;
+    }
+    if (ss.state != weasel::FileHashState::kPresent) {
+      if (out_detail) {
+        *out_detail =
+            "Protected user/shared base file collision on " + name_utf8 +
+            " (failed to read shared copy)";
+      }
+      return true;
+    }
+    bool shared_has_ver = false;
+    std::string shared_ver;
+    if (!ExtractTopLevelConfigVersion(shared_bytes, &shared_has_ver,
+                                      &shared_ver)) {
+      if (out_detail) {
+        *out_detail =
+            "Protected user/shared base file collision on " + name_utf8 +
+            " (failed to parse shared copy YAML)";
+      }
+      return true;
+    }
+
+    const std::string raw_user_ver = user_ver;
+    const std::string raw_shared_ver = shared_ver;
+    RemoveVersionSuffix(&shared_ver, ".minimal");
+    const bool is_customized_user_copy =
+        user_has_ver && RemoveVersionSuffix(&user_ver, ".custom.");
+    const int cmp = CompareRimeVersionString(shared_ver, user_ver);
+    if (cmp > 0 || (cmp == 0 && is_customized_user_copy)) {
+      if (out_detail) {
+        *out_detail =
+            "Protected user/shared base file collision on " + name_utf8 +
+            " (user config_version='" + raw_user_ver +
+            "', shared config_version='" + raw_shared_ver + "')";
       }
       return true;
     }

@@ -80,7 +80,8 @@ bool BuildPreviewFrameMessages(uint64_t request_id,
                                uint64_t frame_id,
                                const weasel::PreviewResult& result,
                                bool has_image,
-                               std::vector<std::wstring>* out_messages);
+                               std::vector<std::wstring>* out_messages,
+                               uint64_t animation_time_ms = 0);
 
 // Maps SkinImporter / SkinDeployer error details to stable UI-SPEC status codes.
 const wchar_t* MapSkinImportErrorCode(const std::string& importer_error_code);
@@ -196,6 +197,9 @@ class SkinPanelController {
     uint64_t revision = 0;
     bool dark_preview = false;
     UINT dpi = 96;
+    uint64_t animation_time_ms = 0;
+    std::optional<uint32_t> animation_frame_index;
+    bool has_explicit_anim_ms = false;
   };
 
   void HandleList(uint64_t request_id, const SkinFields& fields);
@@ -215,7 +219,8 @@ class SkinPanelController {
   // success, or a stable UI-SPEC error code string on validation failure.
   const wchar_t* ApplyWireFieldsToDraft(const SkinFields& fields,
                                         weasel::SkinDraft* draft,
-                                        bool require_any_image);
+                                        bool require_any_image,
+                                        std::wstring* out_error_field = nullptr);
 
   void RefreshCustomYamlSnapshot();
   void SendResult(uint64_t request_id,
@@ -259,19 +264,26 @@ class SkinPanelController {
   std::optional<weasel::SkinDraft> active_draft_;
   bool active_draft_shared_readonly_ = false;
   bool active_draft_from_ssf_ = false;
+  std::string active_draft_ssf_scheme_;
   std::string active_draft_source_skin_id_;
   // Tracks which dark fields are explicitly overridden vs inherited from light.
   struct DarkOverrideMask {
     bool bg_asset = false;
     bool bg_mode = false;
+    bool bg_repeat = false;
     bool bg_slice = false;
     bool bg_pad = false;
+    bool preedit_bg = false;
     bool sp_asset = false;
     bool sp_anchor = false;
     bool sp_pivot = false;
     bool sp_offset = false;
     bool sp_scale = false;
     bool sp_z = false;
+    bool sprites = false;
+    bool layout = false;
+    bool rows = false;
+    bool colors = false;
   };
   DarkOverrideMask dark_overrides_;
 

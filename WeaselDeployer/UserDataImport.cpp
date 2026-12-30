@@ -2048,10 +2048,15 @@ ImportScanResult ScanImport(const ImportSource& source,
       }
       skin_rel_files.push_back(rel);
     };
-    add_asset(manifest.light.background_image);
-    add_asset(manifest.light.sprite_image);
-    add_asset(manifest.dark.background_image);
-    add_asset(manifest.dark.sprite_image);
+    auto add_variant_assets = [&](const weasel::SkinVariantSpec& v) {
+      add_asset(v.background_image);
+      add_asset(v.preedit_background.image);
+      for (const auto& sp : v.sprites) {
+        add_asset(sp.image);
+      }
+    };
+    add_variant_assets(manifest.light);
+    add_variant_assets(manifest.dark);
 
     const size_t before_count = plan.files.size();
     bool skin_ok = true;

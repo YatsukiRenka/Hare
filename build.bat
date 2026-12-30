@@ -8,35 +8,8 @@ if exist env.bat call env.bat
 
 if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
 
-if not defined VERSION_MAJOR set VERSION_MAJOR=0
-if not defined VERSION_MINOR set VERSION_MINOR=18
-if not defined VERSION_PATCH set VERSION_PATCH=0
-
-if not defined WEASEL_VERSION set WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%
-if not defined WEASEL_BUILD set WEASEL_BUILD=0
-
-rem use numeric build version for release build
-set PRODUCT_VERSION=%WEASEL_VERSION%.%WEASEL_BUILD%
-rem for non-release build, try to use git commit hash as product build version
-if not defined RELEASE_BUILD (
-  rem check if git is installed and available, then get the short commit id of head
-  git --version >nul 2>&1
-  if not errorlevel 1 (
-    for /f "delims=" %%i in ('git tag --sort=-creatordate ^| findstr /r "%WEASEL_VERSION%"') do (
-      set LAST_TAG=%%i
-      goto found_tag
-    )
-    :found_tag
-    for /f "delims=" %%i in ('git rev-list %LAST_TAG%..HEAD --count') do (
-      set WEASEL_BUILD=%%i
-    )
-    rem get short commmit id of head
-    for /F %%i in ('git rev-parse --short HEAD') do (set PRODUCT_VERSION=%WEASEL_VERSION%.%WEASEL_BUILD%.%%i)
-  )
-)
-
-rem FILE_VERSION is always 4 numbers; same as PRODUCT_VERSION in release build
-if not defined FILE_VERSION set FILE_VERSION=%WEASEL_VERSION%.%WEASEL_BUILD%
+call "%WEASEL_ROOT%\tools\hare-version.bat"
+if errorlevel 1 exit /b 1
 
 echo PRODUCT_VERSION=%PRODUCT_VERSION%
 echo WEASEL_VERSION=%WEASEL_VERSION%
@@ -48,6 +21,7 @@ echo.
 if defined GITHUB_ENV (
 	setlocal enabledelayedexpansion
 	echo git_ref_name=%PRODUCT_VERSION%>>!GITHUB_ENV!
+	endlocal
 )
 
 if defined BOOST_ROOT (
@@ -80,8 +54,11 @@ set build_opencc=0
 set build_rime=0
 set rime_build_variant=release
 set build_weasel=0
+set build_tests=0
 set build_installer=0
+set build_installer_only=0
 set build_arm64=0
+set is_rebuild=0
 
 rem parse the command line options
 :parse_cmdline_options
@@ -96,14 +73,22 @@ rem parse the command line options
     set boost_build_variant=release
     set rime_build_variant=release
   )
-  if "%1" == "rebuild" set build_option=/t:Rebuild
+  if "%1" == "rebuild" (
+    set build_option=/t:Rebuild
+    set is_rebuild=1
+  )
   if "%1" == "boost" set build_boost=1
   if "%1" == "data" set build_data=1
   if "%1" == "opencc" set build_opencc=1
   if "%1" == "rime" set build_rime=1
   if "%1" == "librime" set build_rime=1
   if "%1" == "weasel" set build_weasel=1
+  if "%1" == "tests" set build_tests=1
   if "%1" == "installer" set build_installer=1
+  if "%1" == "installer-only" (
+    set build_installer=1
+    set build_installer_only=1
+  )
   if "%1" == "arm64" set build_arm64=1
   if "%1" == "all" (
     set build_boost=1
@@ -118,18 +103,21 @@ rem parse the command line options
   goto parse_cmdline_options
 :end_parsing_cmdline_options
 
+if %build_installer_only% == 0 (
 if %build_weasel% == 0 (
 if %build_boost% == 0 (
 if %build_data% == 0 (
 if %build_opencc% == 0 (
 if %build_rime% == 0 (
   set build_weasel=1
-)))))
+))))))
 
 rem quit WeaselServer.exe before building
 cd /d %WEASEL_ROOT%
-if exist output\HareServer.exe (
-  output\HareServer.exe /q
+if %build_installer_only% == 0 (
+  if exist output\HareServer.exe (
+    output\HareServer.exe /q
+  )
 )
 
 rem build booost
@@ -188,7 +176,10 @@ if %stage_hare_lua% == 1 (
   if errorlevel 1 goto error
 )
 
-if %build_weasel% == 0 goto end
+if %build_weasel% == 0 (
+  if %build_installer% == 1 goto build_installer_step
+  goto end
+)
 
 cd /d %WEASEL_ROOT%
 
@@ -197,28 +188,67 @@ set WEASEL_PROJECT_PROPERTIES=BOOST_ROOT^
   VERSION_MAJOR^
   VERSION_MINOR^
   VERSION_PATCH^
+  WEASEL_BUILD^
   PRODUCT_VERSION^
   FILE_VERSION
 
 cscript.exe render.js weasel.props %WEASEL_PROJECT_PROPERTIES%
+if errorlevel 1 goto error
 
 del msbuild*.log
 
 if defined SDKVER set build_sdk_option=/p:WindowsTargetPlatformVersion=%SDKVER%
 if not defined SDKVER set build_sdk_option=
 
+set build_x64=1
+set build_win32=1
+if defined HARE_ARCH (
+  if /i "%HARE_ARCH%"=="x64" (
+    set build_x64=1
+    set build_win32=0
+  ) else if /i "%HARE_ARCH%"=="Win32" (
+    set build_x64=0
+    set build_win32=1
+  ) else if /i "%HARE_ARCH%"=="both" (
+    set build_x64=1
+    set build_win32=1
+  ) else (
+    echo ERROR: invalid HARE_ARCH="%HARE_ARCH%" ^(expected x64, Win32, or both^).
+    goto error
+  )
+)
+
+if not defined HARE_MSBUILD_PROCS set "HARE_MSBUILD_PROCS=2"
+if not defined HARE_CL_MP_COUNT set "HARE_CL_MP_COUNT=4"
+set "build_mp_option=/m:%HARE_MSBUILD_PROCS% /p:CL_MP=true /p:CL_MPCount=%HARE_CL_MP_COUNT%"
+
+if %build_tests% == 1 (
+  set "x64_targets=%build_option%"
+  set "win32_targets=%build_option%"
+) else if %is_rebuild% == 1 (
+  set "x64_targets=/t:WeaselTSF:Rebuild;WeaselServer:Rebuild;WeaselDeployer:Rebuild"
+  set "win32_targets=/t:WeaselTSF:Rebuild;WeaselServer:Rebuild;WeaselDeployer:Rebuild;WeaselSetup:Rebuild"
+) else (
+  set "x64_targets=/t:WeaselTSF;WeaselServer;WeaselDeployer"
+  set "win32_targets=/t:WeaselTSF;WeaselServer;WeaselDeployer;WeaselSetup"
+)
+
 if %build_arm64% == 1 (
 
-  msbuild.exe weasel.sln %build_option% /p:Configuration=%build_config% /p:Platform="ARM" /fl6 %build_sdk_option%
+  msbuild.exe weasel.sln %build_option% /p:Configuration=%build_config% /p:Platform="ARM" /fl6 %build_mp_option% %build_sdk_option%
   if errorlevel 1 goto error
-  msbuild.exe weasel.sln %build_option% /p:Configuration=%build_config% /p:Platform="ARM64" /fl5 %build_sdk_option%
+  msbuild.exe weasel.sln %build_option% /p:Configuration=%build_config% /p:Platform="ARM64" /fl5 %build_mp_option% %build_sdk_option%
   if errorlevel 1 goto error
 )
 
-msbuild.exe weasel.sln %build_option% /p:Configuration=%build_config% /p:Platform="x64" /fl2 %build_sdk_option%
-if errorlevel 1 goto error
-msbuild.exe weasel.sln %build_option% /p:Configuration=%build_config% /p:Platform="Win32" /fl1 %build_sdk_option%
-if errorlevel 1 goto error
+if %build_x64% == 1 (
+  msbuild.exe weasel.sln "%x64_targets%" /p:Configuration=%build_config% /p:Platform="x64" /fl2 %build_mp_option% %build_sdk_option%
+  if errorlevel 1 goto error
+)
+if %build_win32% == 1 (
+  msbuild.exe weasel.sln "%win32_targets%" /p:Configuration=%build_config% /p:Platform="Win32" /fl1 %build_mp_option% %build_sdk_option%
+  if errorlevel 1 goto error
+)
 
 if %build_arm64% == 1 (
   pushd arm64x_wrapper
@@ -230,14 +260,35 @@ if %build_arm64% == 1 (
   if errorlevel 1 goto error
 )
 
-if %build_installer% == 1 (
-  "%ProgramFiles(x86)%"\NSIS\Bin\makensis.exe ^
+:build_installer_step
+if %build_installer% == 0 goto end
+cd /d %WEASEL_ROOT%
+for %%f in (
+  "output\hare.dll"
+  "output\harex64.dll"
+  "output\HareDeployer.exe"
+  "output\HareServer.exe"
+  "output\HareSetup.exe"
+  "output\rime.dll"
+  "output\WinSparkle.dll"
+  "output\Win32\HareDeployer.exe"
+  "output\Win32\HareServer.exe"
+  "output\Win32\rime.dll"
+  "output\Win32\WinSparkle.dll"
+  "output\data\lua\hare\symbols.lua"
+  "output\data\lua\hare\symbols_data.lua"
+) do (
+  if not exist %%f (
+    echo ERROR: missing required installer payload: %%~f
+    goto error
+  )
+)
+"%ProgramFiles(x86)%"\NSIS\Bin\makensis.exe ^
   /DWEASEL_VERSION=%WEASEL_VERSION% ^
   /DWEASEL_BUILD=%WEASEL_BUILD% ^
   /DPRODUCT_VERSION=%PRODUCT_VERSION% ^
   output\install.nsi
-  if errorlevel 1 goto error
-)
+if errorlevel 1 goto error
 
 goto end
 

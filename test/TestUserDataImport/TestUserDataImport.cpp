@@ -928,7 +928,7 @@ struct RealRimeSession {
     traits.log_dir = l_dir.c_str();
     traits.distribution_name = "HareTest";
     traits.distribution_code_name = "HareTest";
-    traits.distribution_version = "0.18.0";
+    traits.distribution_version = "0.1.0";
     traits.app_name = "rime.hare.test";
 
     rime->setup(&traits);

@@ -2,6 +2,7 @@
 #include "WeaselServerApp.h"
 #include "SyncScheduler.h"
 #include <filesystem>
+#include <thread>
 
 WeaselServerApp::WeaselServerApp()
     : m_handler(std::make_unique<RimeWithWeaselHandler>(&m_ui)),
@@ -77,6 +78,15 @@ void WeaselServerApp::SetupMenuHandlers() {
   std::filesystem::path dir = install_dir();
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                           [this] { return m_server.Stop() == 0; });
+  m_server.AddMenuHandler(ID_WEASELTRAY_RERUN_SERVICE, [dir]() {
+    const std::wstring script = (dir / L"start_service.bat").wstring();
+    const std::wstring workdir = dir.wstring();
+    std::thread([script, workdir]() {
+      ShellExecuteW(NULL, L"open", script.c_str(), NULL, workdir.c_str(),
+                    SW_HIDE);
+    }).detach();
+    return true;
+  });
   m_server.AddMenuHandler(
       ID_WEASELTRAY_DEPLOY,
       std::bind(execute, dir / L"HareDeployer.exe", std::wstring(L"/deploy")));

@@ -201,6 +201,7 @@ function Resolve-SuitesForChangedPaths {
   $allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'version')
   $picked = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
   $fallbackAll = $false
+  $includeLive = $false
   foreach ($p in $Paths) {
     if ($p -match '^(README\.md|CHANGELOG\.md|docs/|LICENSE\.txt$)') {
       continue
@@ -211,6 +212,9 @@ function Resolve-SuitesForChangedPaths {
     } elseif ($p -match '^WeaselDeployer/(Skin|Ssf|skin-panel)') {
       [void]$picked.Add('skins')
       [void]$picked.Add('stage9')
+    } elseif ($p -match '^WeaselDeployer/(SettingsPanel|WeaselDeployer)\.') {
+      [void]$picked.Add('stage9')
+      [void]$picked.Add('live')
     } elseif ($p -match '^(WeaselDeployer/(Cloud|S3Backend|WebDavBackend|WorkerBackend)|test/TestCloudSyncCore/|tools/test-cloud-sync\.bat$)') {
       [void]$picked.Add('cloud')
     } elseif ($p -match '^(WeaselDeployer/(UserDataImport|Import)|test/Test(SettingsCore|UserDataImport)/|tools/test-settings-import\.bat$)') {
@@ -219,7 +223,11 @@ function Resolve-SuitesForChangedPaths {
       [void]$picked.Add('symbols')
     } elseif ($p -match '^(WeaselDeployer/|test/TestStage9Core/|tools/test-stage9\.bat$)') {
       [void]$picked.Add('stage9')
-    } elseif ($p -match '^(WeaselTSF/|WeaselServer/|WeaselSetup/|RimeWithWeasel/|WeaselIPC/|WeaselIPCServer/|include/|build\.bat$|weasel\.sln$|env\.bat|tools/verify-hare\.ps1$|\.vcxproj$)' -or $p -match '\.vcxproj$') {
+    } elseif ($p -match '^(WeaselTSF/|WeaselServer/)') {
+      $includeLive = $true
+      $fallbackAll = $true
+      break
+    } elseif ($p -match '^(WeaselSetup/|RimeWithWeasel/|WeaselIPC/|WeaselIPCServer/|include/|build\.bat$|weasel\.sln$|env\.bat|tools/verify-hare\.ps1$|tools/test-post-install\.ps1$|\.vcxproj$)' -or $p -match '\.vcxproj$') {
       $fallbackAll = $true
       break
     } else {
@@ -228,7 +236,8 @@ function Resolve-SuitesForChangedPaths {
     }
   }
   if ($fallbackAll) {
-    return [PSCustomObject]@{ Suites = $allTestSuites; FallbackAll = $true }
+    $suites = if ($includeLive) { $allTestSuites + @('live') } else { $allTestSuites }
+    return [PSCustomObject]@{ Suites = $suites; FallbackAll = $true }
   }
   return [PSCustomObject]@{ Suites = @($picked); FallbackAll = $false }
 }
@@ -313,7 +322,7 @@ if ($MsBuildProcs -lt 1 -or $ClMpCount -lt 1) {
   throw '-MsBuildProcs and -ClMpCount must be >= 1.'
 }
 
-$validSuites = @('all', 'skins', 'import', 'symbols', 'stage9', 'cloud', 'version', 'product')
+$validSuites = @('all', 'skins', 'import', 'symbols', 'stage9', 'cloud', 'version', 'product', 'live')
 $requestedSuites = New-Object System.Collections.Generic.List[string]
 foreach ($entry in $Suite) {
   foreach ($part in ($entry -split ',')) {
@@ -443,6 +452,10 @@ try {
       & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'test\TestHareVersion.ps1')
       if ($LASTEXITCODE -ne 0) { throw "TestHareVersion.ps1 failed (exit $LASTEXITCODE)" }
     }
+    Invoke-TimedStep -Name "Live post-build smoke ($Arch)" -Action {
+      & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'tools\test-post-install.ps1') -Mode Build -Arch $Arch -Repetitions 3
+      if ($LASTEXITCODE -ne 0) { throw "test-post-install.ps1 failed (exit $LASTEXITCODE)" }
+    }
     if (-not $NoInstaller) {
       Invoke-TimedStep -Name 'build.bat installer-only' -Action {
         & cmd.exe /d /c "call `"$repoRoot\build.bat`" installer-only"
@@ -545,6 +558,13 @@ try {
         Invoke-TimedStep -Name 'TestHareVersion.ps1' -Action {
           & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'test\TestHareVersion.ps1')
           if ($LASTEXITCODE -ne 0) { throw "TestHareVersion.ps1 failed (exit $LASTEXITCODE)" }
+        }
+      }
+
+      if ($resolvedSuites.Contains('live')) {
+        Invoke-TimedStep -Name "Live post-build smoke ($Arch)" -Action {
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'tools\test-post-install.ps1') -Mode Build -Arch $Arch -Repetitions 2
+          if ($LASTEXITCODE -ne 0) { throw "test-post-install.ps1 failed (exit $LASTEXITCODE)" }
         }
       }
     }

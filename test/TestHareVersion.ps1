@@ -458,6 +458,25 @@ try {
       Assert-True (-not $res.FallbackAll) "unexpected fallbackAll for $p"
       Assert-True (($res.Suites -contains 'skins') -and ($res.Suites -contains 'stage9')) "expected both skins and stage9 for $p, got: $($res.Suites -join ',')"
     }
+
+    foreach ($p in @(
+      'WeaselDeployer/SettingsPanel.cpp',
+      'WeaselDeployer/WeaselDeployer.vcxproj',
+      'WeaselTSF/LanguageBar.cpp',
+      'WeaselServer/WeaselServer.rc'
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths @($p)
+      Assert-True ($res.Suites -contains 'live') "expected live suite for $p, got: $($res.Suites -join ',')"
+    }
+  }
+
+  # 8. tools/test-post-install.ps1 AST parse check
+  Run-Check 'test-post-install.ps1: AST parse' {
+    $tpiPath = Join-Path $repoRoot 'tools\test-post-install.ps1'
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($tpiPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
   }
 } finally {
   if (Test-Path -LiteralPath $tempRoot) {

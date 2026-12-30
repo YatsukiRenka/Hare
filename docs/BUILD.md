@@ -32,7 +32,12 @@ cmd /c tools\build-hare.bat installer-only  # 校验已有产物与 Lua 资源�
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Changed
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite skins
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite stage9 -Case workspace_deployment_exit_codes
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite live
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -InstallerOnly
+
+# 构建后 / 安装后实机冒烟与菜单资源一致性门禁
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-post-install.ps1 -Mode Build
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-post-install.ps1 -Mode Installed
 
 # 发版前门禁：每架构单次 weasel.sln 全图构建 + 全 7 套双架构测试 + 版本脚本测试 + 安装包
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full

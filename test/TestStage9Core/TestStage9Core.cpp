@@ -2834,29 +2834,83 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
         start = eol + 2u;
       }
 
-      const wchar_t* kExpectedLabels[] = {
-          L"\"Hare Settings (&S)\"",
-          L"\"紫毫設定 (&S)\"",
-          L"\"紫毫设置 (&S)\"",
+      const wchar_t* kExpectedPairs[][2] = {
+          {L"\"Hare Settings (&S)\"", L"ID_WEASELTRAY_SETTINGS"},
+          {L"\"紫毫設定 (&S)\"", L"ID_WEASELTRAY_SETTINGS"},
+          {L"\"紫毫设置 (&S)\"", L"ID_WEASELTRAY_SETTINGS"},
+          {L"\"程序文件夹 (&P)\"", L"ID_WEASELTRAY_INSTALLDIR"},
+          {L"\"Restart (&E)\"", L"ID_WEASELTRAY_RERUN_SERVICE"},
+          {L"\"重啓算法服務 (&E)\"", L"ID_WEASELTRAY_RERUN_SERVICE"},
+          {L"\"重启算法服务 (&E)\"", L"ID_WEASELTRAY_RERUN_SERVICE"},
+          {L"\"Exit (&Q)\"", L"ID_WEASELTRAY_QUIT"},
+          {L"\"退出算法服務 (&Q)\"", L"ID_WEASELTRAY_QUIT"},
+          {L"\"退出算法服务 (&Q)\"", L"ID_WEASELTRAY_QUIT"},
       };
-      for (const wchar_t* label : kExpectedLabels) {
+      for (const auto& pair : kExpectedPairs) {
         bool matched = false;
         for (const auto& line : lines) {
           if (line.find(L"MENUITEM") != std::wstring::npos &&
-              line.find(label) != std::wstring::npos &&
-              line.find(L"ID_WEASELTRAY_SETTINGS") != std::wstring::npos) {
+              line.find(pair[0]) != std::wstring::npos &&
+              line.find(pair[1]) != std::wstring::npos) {
             matched = true;
             break;
           }
         }
         CHECK_MSG(matched,
-                  "missing unified settings MENUITEM in " + rc_path.string());
+                  "missing unified MENUITEM in " + rc_path.string());
       }
+      int popup_count = 0;
+      for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].find(L"POPUP \"WeaselTray\"") != std::wstring::npos) {
+          ++popup_count;
+          int item_count = 0;
+          bool in_block = false;
+          for (size_t j = i + 1; j < lines.size(); ++j) {
+            if (lines[j].find(L"BEGIN") != std::wstring::npos) {
+              in_block = true;
+              continue;
+            }
+            if (lines[j].find(L"END") != std::wstring::npos) {
+              break;
+            }
+            if (in_block &&
+                lines[j].find(L"MENUITEM") != std::wstring::npos) {
+              ++item_count;
+            }
+          }
+          CHECK_MSG(item_count == 16,
+                    "expected 16 menu entries in " + rc_path.string() +
+                        ", got " + std::to_string(item_count));
+        }
+      }
+      CHECK_MSG(popup_count == 3,
+                "expected 3 POPUP WeaselTray menus in " + rc_path.string());
       return true;
     };
 
     CHECK(verify_rc_menu(repo_root / L"WeaselServer" / L"WeaselServer.rc"));
     CHECK(verify_rc_menu(repo_root / L"WeaselTSF" / L"WeaselTSF.rc"));
+
+    const std::string lang_bar =
+        ReadTextFile(repo_root / L"WeaselTSF" / L"LanguageBar.cpp");
+    CHECK_MSG(lang_bar.find("LoadLocalizedPopupMenu()") != std::string::npos,
+              "WeaselTSF/LanguageBar.cpp missing LoadLocalizedPopupMenu()");
+    const size_t init_menu_pos =
+        lang_bar.find("CLangBarItemButton::InitMenu(");
+    CHECK(init_menu_pos != std::string::npos);
+    const size_t init_menu_end = lang_bar.find("\n}", init_menu_pos);
+    const std::string init_menu_body =
+        lang_bar.substr(init_menu_pos, init_menu_end - init_menu_pos);
+    CHECK_MSG(init_menu_body.find("LoadLocalizedPopupMenu()") !=
+                  std::string::npos,
+              "InitMenu must use LoadLocalizedPopupMenu()");
+    CHECK_MSG(init_menu_body.find("IDR_MENU_POPUP") == std::string::npos,
+              "InitMenu must not hardcode IDR_MENU_POPUP");
+
+    const std::string srv_app =
+        ReadTextFile(repo_root / L"WeaselServer" / L"WeaselServerApp.cpp");
+    CHECK_MSG(srv_app.find("ID_WEASELTRAY_RERUN_SERVICE") != std::string::npos,
+              "WeaselServerApp.cpp must handle ID_WEASELTRAY_RERUN_SERVICE");
   }
 
   std::cout << "[PASS] tools_and_dict_handoff\n";

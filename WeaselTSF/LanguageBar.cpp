@@ -10,6 +10,17 @@
 
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
+static HMENU LoadLocalizedPopupMenu() {
+  const LANGID langid = get_language_id();
+  if (langid == TEXTSERVICE_LANGID_HANS) {
+    return LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANS));
+  }
+  if (langid == TEXTSERVICE_LANGID_HANT) {
+    return LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANT));
+  }
+  return LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+}
+
 static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
   /* NOTE: Only limited functions are supported */
   int N = GetMenuItemCount(hMenu);
@@ -163,31 +174,32 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
     /* Open menu */
     HWND hwnd = _pTextService->_GetFocusedContextWindow();
     if (hwnd != NULL) {
-      LANGID langid = get_language_id();
-      HMENU menu;
-      if (langid == TEXTSERVICE_LANGID_HANS) {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANS));
-      } else if (langid == TEXTSERVICE_LANGID_HANT) {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANT));
-      } else {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+      HMENU menu = LoadLocalizedPopupMenu();
+      if (menu) {
+        HMENU popupMenu = GetSubMenu(menu, 0);
+        UINT wID = popupMenu
+                       ? TrackPopupMenuEx(popupMenu,
+                                          TPM_NONOTIFY | TPM_RETURNCMD |
+                                              TPM_HORPOSANIMATION,
+                                          pt.x, pt.y, hwnd, NULL)
+                       : 0;
+        DestroyMenu(menu);
+        if (wID != 0)
+          _pTextService->_HandleLangBarMenuSelect(wID);
       }
-      HMENU popupMenu = GetSubMenu(menu, 0);
-      UINT wID = TrackPopupMenuEx(
-          popupMenu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_HORPOSANIMATION, pt.x,
-          pt.y, hwnd, NULL);
-      DestroyMenu(menu);
-      _pTextService->_HandleLangBarMenuSelect(wID);
     }
   }
   return S_OK;
 }
 
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
-  HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
-  HMENU popupMenu = GetSubMenu(menu, 0);
-  HMENU2ITfMenu(popupMenu, pMenu);
-  DestroyMenu(menu);
+  HMENU menu = LoadLocalizedPopupMenu();
+  if (menu) {
+    HMENU popupMenu = GetSubMenu(menu, 0);
+    if (popupMenu)
+      HMENU2ITfMenu(popupMenu, pMenu);
+    DestroyMenu(menu);
+  }
   return S_OK;
 }
 

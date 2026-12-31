@@ -6,6 +6,7 @@
 #include <WeaselConstants.h>
 #include <WeaselUtility.h>
 #include "InstallOptionsDlg.h"
+#include "SetupFileOps.h"
 
 // These must stay in sync with WeaselTSF/Globals.cpp.
 // {F158648F-2429-4760-B7DB-3A9117E71847}
@@ -26,70 +27,18 @@ static const GUID c_guidProfile = {
   L"SOFTWARE\\Microsoft\\Windows\\Windows Error " \
   L"Reporting\\LocalDumps\\HareServer.exe"
 
-static bool cleanup_old_files(const std::wstring& target) {
-  bool locked_remaining = false;
-  for (int i = 0; i < 10; ++i) {
-    std::wstring old = target + L".old." + std::to_wstring(i);
-    if (GetFileAttributesW(old.c_str()) == INVALID_FILE_ATTRIBUTES) {
-      continue;
-    }
-    if (!DeleteFileW(old.c_str())) {
-      const DWORD err = GetLastError();
-      if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
-        locked_remaining = true;
-      }
-    }
-  }
-  return locked_remaining;
-}
-
 BOOL copy_file(const std::wstring& src,
                const std::wstring& dest,
                bool* reboot_required = nullptr) {
-  BOOL ret = CopyFileW(src.c_str(), dest.c_str(), FALSE);
-  if (!ret) {
-    for (int i = 0; i < 10; ++i) {
-      std::wstring old = dest + L".old." + std::to_wstring(i);
-      if (MoveFileExW(dest.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        MoveFileExW(old.c_str(), NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
-        if (reboot_required) {
-          *reboot_required = true;
-        }
-        break;
-      }
-    }
-    ret = CopyFileW(src.c_str(), dest.c_str(), FALSE);
-  }
-  if (ret && cleanup_old_files(dest) && reboot_required) {
-    *reboot_required = true;
-  }
-  return ret;
+  return hare::setup::CopyFileWithRetire(src, dest, reboot_required, true)
+             ? TRUE
+             : FALSE;
 }
 
 BOOL delete_file(const std::wstring& file, bool* reboot_required = nullptr) {
-  BOOL ret = DeleteFileW(file.c_str());
-  if (!ret) {
-    const DWORD err = GetLastError();
-    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
-      ret = TRUE;
-    } else {
-      for (int i = 0; i < 10; ++i) {
-        std::wstring old = file + L".old." + std::to_wstring(i);
-        if (MoveFileExW(file.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-          MoveFileExW(old.c_str(), NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
-          if (reboot_required) {
-            *reboot_required = true;
-          }
-          ret = TRUE;
-          break;
-        }
-      }
-    }
-  }
-  if (cleanup_old_files(file) && reboot_required) {
-    *reboot_required = true;
-  }
-  return ret;
+  return hare::setup::DeleteFileWithRetire(file, reboot_required, true)
+             ? TRUE
+             : FALSE;
 }
 
 typedef BOOL(WINAPI* PISWOW64P2)(HANDLE, USHORT*, USHORT*);

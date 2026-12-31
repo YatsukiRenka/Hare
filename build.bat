@@ -305,6 +305,8 @@ for %%f in (
     goto error
   )
 )
+powershell.exe -NoProfile -Command "$dataDir = 'output\data'; $def = Join-Path $dataDir 'default.yaml'; if (-not (Test-Path -LiteralPath $def)) { Write-Error ('Missing ' + $def); exit 1 }; $inList = $false; $schemas = @(); foreach ($line in [IO.File]::ReadAllLines($def, [Text.Encoding]::UTF8)) { if ($line -match '^\s*(#.*)?$') { continue }; if (-not $inList) { if ($line -match '^schema_list\s*:\s*(#.*)?$') { $inList = $true }; continue }; if ($line -match '^\S') { break }; if ($line -match '^\s*-\s*schema\s*:\s*([^\s#]+)') { $id = $Matches[1].Trim([char]39, [char]34); if ($id -ne '') { $schemas += $id } } }; if ($schemas.Count -lt 1) { Write-Error ('No schema_list entries found in ' + $def); exit 1 }; $missing = @(); foreach ($s in $schemas) { $f = $s + '.schema.yaml'; if (-not (Test-Path -LiteralPath (Join-Path $dataDir $f))) { $missing += $f } }; if ($missing.Count -gt 0) { Write-Error ('Missing default schema file(s) in ' + $dataDir + ': ' + ($missing -join ', ')); exit 1 }"
+if errorlevel 1 goto error
 if %build_installer_only% == 0 goto skip_provenance_check
 if "%HARE_ALLOW_VERSION_MISMATCH%"=="1" goto skip_provenance_check
 powershell.exe -NoProfile -Command "$exp = $env:PRODUCT_VERSION; $bins = @('output\HareDeployer.exe','output\HareServer.exe','output\harex64.dll','output\hare.dll','output\HareSetup.exe','output\Win32\HareDeployer.exe','output\Win32\HareServer.exe'); $bad = @(); foreach ($b in $bins) { $pv = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $b).Path).ProductVersion; if ($pv -ne $exp) { $bad += ($b + ' (' + $pv + ' != ' + $exp + ')') } }; if ($bad.Count -gt 0) { Write-Error ('Staged PE ProductVersion mismatch (expected ' + $exp + '; set HARE_ALLOW_VERSION_MISMATCH=1 to override): ' + ($bad -join '; ')); exit 1 }"
@@ -378,7 +380,9 @@ rem ---------------------------------------------------------------------------
   set plum_dir=plum
   set rime_dir=output/data
   set WSLENV=plum_dir:rime_dir
-  bash plum/rime-install %WEASEL_BUNDLED_RECIPES%
+  set "HARE_BUNDLED_RECIPES=%WEASEL_BUNDLED_RECIPES%"
+  if not defined HARE_BUNDLED_RECIPES set "HARE_BUNDLED_RECIPES=:preset quick"
+  bash plum/rime-install %HARE_BUNDLED_RECIPES%
   if errorlevel 1 goto error
   exit /b
 

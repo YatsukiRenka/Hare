@@ -142,6 +142,14 @@ function Evaluate-GateCProcessScan {
   }
 }
 
+function Select-HarePendingRenameEntries {
+  param([string[]]$Entries = @())
+  $matched = @($Entries | Where-Object {
+    $_ -and ($_ -match '(?i)(?:^|[\\/])hare(?:x64)?\.dll(?:\.old\.\d+)?$')
+  })
+  return [string[]]$matched
+}
+
 if (-not ('HarePostInstall.Native' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
@@ -1037,7 +1045,7 @@ if ($Mode -eq 'Installed') {
 
   $smKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
   $pendingOps = @((Get-ItemProperty -LiteralPath $smKey -Name 'PendingFileRenameOperations' -ErrorAction SilentlyContinue).PendingFileRenameOperations)
-  $harePending = @($pendingOps | Where-Object { $_ -and ($_ -match 'hare\.dll') })
+  $harePending = @(Select-HarePendingRenameEntries -Entries $pendingOps)
   if ($harePending.Count -gt 0) {
     Write-Host "  [WARN] PendingFileRenameOperations contains hare.dll entries:" -ForegroundColor Yellow
     foreach ($entry in $harePending) {

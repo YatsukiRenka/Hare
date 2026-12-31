@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <WebView2.h>
 
 #include <boost/detail/lightweight_test.hpp>
@@ -10,11 +11,14 @@
 #include "../../WeaselDeployer/SettingsAppearance.h"
 #include "../../WeaselDeployer/SettingsRime.h"
 #include "../../WeaselDeployer/SettingsWorker.h"
+#include "../../WeaselSetup/SetupFileOps.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1047,9 +1051,658 @@ void TestSettingsRimeImportCloudIsolation() {
   BOOST_TEST_EQ(cloud_sync_calls.load(), 0);
 }
 
+// ---------------------------------------------------------------------------
+// 11. Installer & TSF update-locking hardening (SetupFileOps)
+// ---------------------------------------------------------------------------
+namespace fs = std::filesystem;
+
+bool g_probe_ignore_close = false;
+
+LRESULT CALLBACK ProbeWindowProc(HWND hwnd,
+                                 UINT msg,
+                                 WPARAM wparam,
+                                 LPARAM lparam) {
+  switch (msg) {
+    case WM_CLOSE:
+      if (g_probe_ignore_close) {
+        return 0;
+      }
+      ::DestroyWindow(hwnd);
+      return 0;
+    case WM_TIMER:
+      ::KillTimer(hwnd, wparam);
+      ::DestroyWindow(hwnd);
+      return 0;
+    case WM_DESTROY:
+      ::PostQuitMessage(0);
+      return 0;
+    default:
+      return ::DefWindowProcW(hwnd, msg, wparam, lparam);
+  }
+}
+
+int RunSleepChild(UINT timeout_ms,
+                  bool ignore_close,
+                  const std::wstring& ready_event_name) {
+  g_probe_ignore_close = ignore_close;
+  HINSTANCE inst = ::GetModuleHandleW(nullptr);
+  const wchar_t kClassName[] = L"HareStopProbeWindowClass";
+
+  WNDCLASSW wc = {};
+  wc.lpfnWndProc = ProbeWindowProc;
+  wc.hInstance = inst;
+  wc.lpszClassName = kClassName;
+  if (!::RegisterClassW(&wc) &&
+      ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+    return 2;
+  }
+
+  HWND hwnd = ::CreateWindowExW(0, kClassName, L"HareStopProbe",
+                                WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                CW_USEDEFAULT, 120, 80, nullptr, nullptr, inst,
+                                nullptr);
+  if (hwnd == nullptr) {
+    return 3;
+  }
+
+  if (::SetTimer(hwnd, 1, timeout_ms, nullptr) == 0) {
+    ::DestroyWindow(hwnd);
+    return 4;
+  }
+
+  if (!ready_event_name.empty()) {
+    HANDLE ev =
+        ::OpenEventW(EVENT_MODIFY_STATE, FALSE, ready_event_name.c_str());
+    if (ev == nullptr) {
+      ::DestroyWindow(hwnd);
+      return 5;
+    }
+    ::SetEvent(ev);
+    ::CloseHandle(ev);
+  }
+
+  MSG msg = {};
+  while (::GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    ::TranslateMessage(&msg);
+    ::DispatchMessageW(&msg);
+  }
+  return 0;
+}
+
+bool TryHandleSleepChildArgs(int* out_exit_code) {
+  int wargc = 0;
+  LPWSTR* wargv = ::CommandLineToArgvW(::GetCommandLineW(), &wargc);
+  if (wargv == nullptr) {
+    return false;
+  }
+
+  struct LocalFreeGuard {
+    LPWSTR* ptr;
+    ~LocalFreeGuard() { ::LocalFree(ptr); }
+  } guard{wargv};
+
+  bool is_child = false;
+  UINT timeout_ms = 0;
+  bool ignore_close = false;
+  std::wstring ready_event;
+
+  for (int i = 1; i < wargc; ++i) {
+    const std::wstring arg(wargv[i]);
+    if (arg == L"--sleep-child") {
+      if (i + 1 >= wargc) {
+        *out_exit_code = 2;
+        return true;
+      }
+      wchar_t* end = nullptr;
+      const unsigned long parsed = std::wcstoul(wargv[++i], &end, 10);
+      if (end == wargv[i] || *end != L'\0' || parsed == 0) {
+        *out_exit_code = 2;
+        return true;
+      }
+      timeout_ms = static_cast<UINT>(parsed);
+      is_child = true;
+    } else if (arg == L"--ignore-close") {
+      ignore_close = true;
+    } else if (arg == L"--ready-event") {
+      if (i + 1 >= wargc) {
+        *out_exit_code = 2;
+        return true;
+      }
+      ready_event = wargv[++i];
+    }
+  }
+
+  if (!is_child) {
+    return false;
+  }
+  *out_exit_code = RunSleepChild(timeout_ms, ignore_close, ready_event);
+  return true;
+}
+
+fs::path CurrentExePath() {
+  wchar_t exe_path[MAX_PATH] = {};
+  const DWORD len = ::GetModuleFileNameW(
+      nullptr, exe_path, static_cast<DWORD>(std::size(exe_path)));
+  BOOST_TEST(len > 0 && len < std::size(exe_path));
+  return fs::path(exe_path, exe_path + len);
+}
+
+fs::path RepoRoot() {
+  // msbuild/<Config>/<Platform>/TestSettingsCore.exe -> repo root is 3 levels up
+  return CurrentExePath()
+      .parent_path()
+      .parent_path()
+      .parent_path()
+      .parent_path();
+}
+
+class ScopedWinHandle {
+ public:
+  explicit ScopedWinHandle(HANDLE h = nullptr) : handle_(h) {}
+  ~ScopedWinHandle() { reset(); }
+
+  ScopedWinHandle(const ScopedWinHandle&) = delete;
+  ScopedWinHandle& operator=(const ScopedWinHandle&) = delete;
+  ScopedWinHandle(ScopedWinHandle&& other) noexcept : handle_(other.handle_) {
+    other.handle_ = nullptr;
+  }
+
+  HANDLE get() const { return handle_; }
+  bool valid() const {
+    return handle_ != nullptr && handle_ != INVALID_HANDLE_VALUE;
+  }
+  void reset(HANDLE next = nullptr) {
+    if (valid()) {
+      ::CloseHandle(handle_);
+    }
+    handle_ = next;
+  }
+
+ private:
+  HANDLE handle_;
+};
+
+class ScopedRecycleDir {
+ public:
+  explicit ScopedRecycleDir(const std::wstring& tag) {
+    static std::atomic<uint64_t> seq{0};
+    const fs::path base = RepoRoot() / L".temp";
+    std::error_code ec;
+    fs::create_directories(base, ec);
+    BOOST_TEST(!ec);
+    const auto tick =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    dir_ = base / (L"TestSetupFileOps-" + tag + L"-" +
+                   std::to_wstring(::GetCurrentProcessId()) + L"-" +
+                   std::to_wstring(tick) + L"-" + std::to_wstring(++seq));
+    fs::create_directories(dir_, ec);
+    BOOST_TEST(!ec);
+  }
+
+  ~ScopedRecycleDir() {
+    if (dir_.empty() ||
+        ::GetFileAttributesW(dir_.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      return;
+    }
+    std::wstring from = dir_.wstring();
+    from.push_back(L'\0');
+    from.push_back(L'\0');
+    SHFILEOPSTRUCTW op = {};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags =
+        FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    ::SHFileOperationW(&op);
+  }
+
+  ScopedRecycleDir(const ScopedRecycleDir&) = delete;
+  ScopedRecycleDir& operator=(const ScopedRecycleDir&) = delete;
+
+  const fs::path& path() const { return dir_; }
+
+ private:
+  fs::path dir_;
+};
+
+class ScopedMappedImage {
+ public:
+  explicit ScopedMappedImage(const fs::path& image_path) {
+    file_.reset(::CreateFileW(image_path.c_str(), GENERIC_READ | GENERIC_EXECUTE,
+                              FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file_.valid()) {
+      return;
+    }
+    mapping_.reset(::CreateFileMappingW(
+        file_.get(), nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr));
+    if (!mapping_.valid()) {
+      return;
+    }
+    view_ = ::MapViewOfFile(mapping_.get(), FILE_MAP_READ, 0, 0, 0);
+  }
+
+  ~ScopedMappedImage() { reset(); }
+
+  ScopedMappedImage(const ScopedMappedImage&) = delete;
+  ScopedMappedImage& operator=(const ScopedMappedImage&) = delete;
+
+  bool valid() const { return view_ != nullptr; }
+
+  void reset() {
+    if (view_ != nullptr) {
+      ::UnmapViewOfFile(view_);
+      view_ = nullptr;
+    }
+    mapping_.reset();
+    file_.reset();
+  }
+
+ private:
+  ScopedWinHandle file_;
+  ScopedWinHandle mapping_;
+  LPVOID view_ = nullptr;
+};
+
+class ScopedChildProcess {
+ public:
+  ScopedChildProcess() = default;
+  ~ScopedChildProcess() { TerminateAndClose(); }
+
+  ScopedChildProcess(const ScopedChildProcess&) = delete;
+  ScopedChildProcess& operator=(const ScopedChildProcess&) = delete;
+
+  bool Start(const fs::path& exe_path, const std::wstring& args) {
+    std::wstring cmd = L"\"" + exe_path.wstring() + L"\" " + args;
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!::CreateProcessW(exe_path.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                          CREATE_NO_WINDOW, nullptr,
+                          exe_path.parent_path().c_str(), &si, &pi)) {
+      return false;
+    }
+    process_.reset(pi.hProcess);
+    thread_.reset(pi.hThread);
+    return true;
+  }
+
+  HANDLE process() const { return process_.get(); }
+
+  void CloseHandles() {
+    thread_.reset();
+    process_.reset();
+  }
+
+  void TerminateAndClose() {
+    if (process_.valid() &&
+        ::WaitForSingleObject(process_.get(), 0) == WAIT_TIMEOUT) {
+      ::TerminateProcess(process_.get(), 1);
+      ::WaitForSingleObject(process_.get(), 3000);
+    }
+    CloseHandles();
+  }
+
+ private:
+  ScopedWinHandle process_;
+  ScopedWinHandle thread_;
+};
+
+std::string MakePatternBytes(size_t size, uint8_t seed) {
+  std::string data;
+  data.resize(size);
+  for (size_t i = 0; i < size; ++i) {
+    data[i] = static_cast<char>((i * 31u + seed) & 0xFFu);
+  }
+  return data;
+}
+
+void WriteBytesFile(const fs::path& path, const std::string& bytes) {
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  BOOST_TEST(!ec);
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  BOOST_TEST(out.is_open());
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  out.close();
+  BOOST_TEST(out.good());
+}
+
+std::string ReadBytesFile(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  BOOST_TEST(in.is_open());
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+
+bool GetFileMtime(const fs::path& path, FILETIME* out_mtime) {
+  ScopedWinHandle h(::CreateFileW(
+      path.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  return h.valid() && ::GetFileTime(h.get(), nullptr, nullptr, out_mtime);
+}
+
+bool BackdateFileMtimeSeconds(const fs::path& path, int seconds) {
+  FILETIME ft = {};
+  if (!GetFileMtime(path, &ft)) {
+    return false;
+  }
+  ULARGE_INTEGER uli = {};
+  uli.LowPart = ft.dwLowDateTime;
+  uli.HighPart = ft.dwHighDateTime;
+  uli.QuadPart -= static_cast<ULONGLONG>(seconds) * 10000000ULL;
+  ft.dwLowDateTime = uli.LowPart;
+  ft.dwHighDateTime = uli.HighPart;
+
+  ScopedWinHandle h(::CreateFileW(
+      path.c_str(), FILE_WRITE_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  return h.valid() && ::SetFileTime(h.get(), nullptr, nullptr, &ft);
+}
+
+bool SameFileTime(const FILETIME& a, const FILETIME& b) {
+  return a.dwLowDateTime == b.dwLowDateTime &&
+         a.dwHighDateTime == b.dwHighDateTime;
+}
+
+void TestCopyFileIdenticalWhileLocked() {
+  ScopedRecycleDir dir(L"identical-locked");
+  const fs::path src = dir.path() / L"src.dll";
+  const fs::path dest = dir.path() / L"harex64.dll";
+  const std::string payload = MakePatternBytes(150 * 1024, 0x17);
+  WriteBytesFile(src, payload);
+  WriteBytesFile(dest, payload);
+  BOOST_TEST(BackdateFileMtimeSeconds(dest, 10));
+
+  FILETIME mtime_before = {};
+  BOOST_TEST(GetFileMtime(dest, &mtime_before));
+
+  {
+    ScopedWinHandle lock(::CreateFileW(dest.c_str(), GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                       nullptr, OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL, nullptr));
+    BOOST_TEST(lock.valid());
+
+    bool reboot_required = false;
+    BOOST_TEST(hare::setup::CopyFileWithRetire(src, dest, &reboot_required,
+                                               false));
+    BOOST_TEST(!reboot_required);
+    BOOST_TEST(!fs::exists(dir.path() / L"harex64.dll.old.0"));
+
+    // Monotonic latch: a pre-existing true must never be cleared to false.
+    bool reboot_latch = true;
+    BOOST_TEST(hare::setup::CopyFileWithRetire(src, dest, &reboot_latch,
+                                               false));
+    BOOST_TEST(reboot_latch);
+  }
+
+  FILETIME mtime_after = {};
+  BOOST_TEST(GetFileMtime(dest, &mtime_after));
+  BOOST_TEST(SameFileTime(mtime_before, mtime_after));
+
+  // Missing source must fail fast without touching existing dest.
+  bool missing_src_reboot = false;
+  BOOST_TEST(!hare::setup::CopyFileWithRetire(dir.path() / L"missing.dll", dest,
+                                              &missing_src_reboot, false));
+  BOOST_TEST(!missing_src_reboot);
+  BOOST_TEST(fs::exists(dest));
+
+  // Missing dest parent dir must fail fast without attempting retirement.
+  bool missing_dest_reboot = false;
+  BOOST_TEST(!hare::setup::CopyFileWithRetire(
+      src, dir.path() / L"no-such-dir" / L"out.dll", &missing_dest_reboot,
+      false));
+  BOOST_TEST(!missing_dest_reboot);
+}
+
+void TestCopyFileIdenticalWithLockedOldBackup() {
+  ScopedRecycleDir dir(L"identical-locked-old");
+  const fs::path src = dir.path() / L"src.dll";
+  const fs::path dest = dir.path() / L"hare.dll";
+  const fs::path old0 = dir.path() / L"hare.dll.old.0";
+  const std::string payload = MakePatternBytes(96 * 1024, 0x29);
+  WriteBytesFile(src, payload);
+  WriteBytesFile(dest, payload);
+  WriteBytesFile(old0, "locked-old");
+  BOOST_TEST(BackdateFileMtimeSeconds(dest, 10));
+
+  FILETIME mtime_before = {};
+  BOOST_TEST(GetFileMtime(dest, &mtime_before));
+
+  {
+    ScopedWinHandle old_lock(::CreateFileW(old0.c_str(), GENERIC_READ,
+                                           FILE_SHARE_READ, nullptr,
+                                           OPEN_EXISTING,
+                                           FILE_ATTRIBUTE_NORMAL, nullptr));
+    BOOST_TEST(old_lock.valid());
+
+    bool reboot_required = false;
+    BOOST_TEST(hare::setup::CopyFileWithRetire(src, dest, &reboot_required,
+                                               false));
+    BOOST_TEST(reboot_required);
+    BOOST_TEST(fs::exists(old0));
+  }
+
+  FILETIME mtime_after = {};
+  BOOST_TEST(GetFileMtime(dest, &mtime_after));
+  BOOST_TEST(SameFileTime(mtime_before, mtime_after));
+}
+
+void TestCopyFileIdenticalCleansNumericOldBackups() {
+  ScopedRecycleDir dir(L"identical-cleanup");
+  const fs::path src = dir.path() / L"src.dll";
+  const fs::path dest = dir.path() / L"hare.dll";
+  const std::string payload = MakePatternBytes(80 * 1024, 0x3A);
+  WriteBytesFile(src, payload);
+  WriteBytesFile(dest, payload);
+
+  const fs::path old0 = dir.path() / L"hare.dll.old.0";
+  const fs::path old15 = dir.path() / L"hare.dll.old.15";
+  const fs::path old_big = dir.path() / L"hare.dll.old.999999";
+  const fs::path old_keep = dir.path() / L"hare.dll.old.keep";
+  const fs::path old_dir = dir.path() / L"hare.dll.old.99";
+  WriteBytesFile(old0, "old0");
+  WriteBytesFile(old15, "old15");
+  WriteBytesFile(old_big, "old_big");
+  WriteBytesFile(old_keep, "keep");
+  std::error_code ec;
+  fs::create_directories(old_dir, ec);
+  BOOST_TEST(!ec);
+
+  bool reboot_required = false;
+  BOOST_TEST(hare::setup::CopyFileWithRetire(src, dest, &reboot_required,
+                                             false));
+  BOOST_TEST(!reboot_required);
+  BOOST_TEST(!fs::exists(old0));
+  BOOST_TEST(!fs::exists(old15));
+  BOOST_TEST(!fs::exists(old_big));
+  BOOST_TEST(fs::exists(old_keep));
+  BOOST_TEST(fs::is_directory(old_dir));
+}
+
+void TestCopyFileDifferentWhileLocked() {
+  ScopedRecycleDir dir(L"different-locked");
+  const fs::path src = dir.path() / L"src.dll";
+  const fs::path dest = dir.path() / L"hare.dll";
+  const fs::path old0 = dir.path() / L"hare.dll.old.0";
+  const std::string old_bytes = MakePatternBytes(70 * 1024, 0x41);
+  const std::string new_bytes = MakePatternBytes(70 * 1024, 0x77);
+  WriteBytesFile(dest, old_bytes);
+  WriteBytesFile(src, new_bytes);
+
+  {
+    ScopedWinHandle lock(::CreateFileW(dest.c_str(), GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                       nullptr, OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL, nullptr));
+    BOOST_TEST(lock.valid());
+
+    bool reboot_required = false;
+    BOOST_TEST(hare::setup::CopyFileWithRetire(src, dest, &reboot_required,
+                                               false));
+    BOOST_TEST(reboot_required);
+    BOOST_TEST(ReadBytesFile(dest) == new_bytes);
+    BOOST_TEST(fs::exists(old0));
+    BOOST_TEST(ReadBytesFile(old0) == old_bytes);
+  }
+}
+
+void TestCopyFileRetiresPastTenLockedSlots() {
+  ScopedRecycleDir dir(L"many-locked-slots");
+  const fs::path src = dir.path() / L"src.dll";
+  const fs::path dest = dir.path() / L"harex64.dll";
+  const std::string old_bytes = MakePatternBytes(68 * 1024, 0x51);
+  const std::string new_bytes = MakePatternBytes(68 * 1024, 0x93);
+  WriteBytesFile(dest, old_bytes);
+  WriteBytesFile(src, new_bytes);
+
+  {
+    std::vector<ScopedWinHandle> old_locks;
+    old_locks.reserve(12);
+    for (int i = 0; i < 12; ++i) {
+      const fs::path slot =
+          dir.path() / (L"harex64.dll.old." + std::to_wstring(i));
+      WriteBytesFile(slot, "slot-" + std::to_string(i));
+      old_locks.emplace_back(::CreateFileW(slot.c_str(), GENERIC_READ,
+                                           FILE_SHARE_READ, nullptr,
+                                           OPEN_EXISTING,
+                                           FILE_ATTRIBUTE_NORMAL, nullptr));
+      BOOST_TEST(old_locks.back().valid());
+    }
+
+    ScopedWinHandle dest_lock(::CreateFileW(
+        dest.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    BOOST_TEST(dest_lock.valid());
+
+    bool reboot_required = false;
+    BOOST_TEST(hare::setup::CopyFileWithRetire(src, dest, &reboot_required,
+                                               false));
+    BOOST_TEST(reboot_required);
+    const fs::path retired = dir.path() / L"harex64.dll.old.12";
+    BOOST_TEST(fs::exists(retired));
+    BOOST_TEST(ReadBytesFile(retired) == old_bytes);
+    BOOST_TEST(ReadBytesFile(dest) == new_bytes);
+  }
+}
+
+void TestDeleteFileWithRetire() {
+  ScopedRecycleDir dir(L"delete-retire");
+
+  // Missing file
+  bool missing_reboot = false;
+  BOOST_TEST(hare::setup::DeleteFileWithRetire(dir.path() / L"absent.dll",
+                                               &missing_reboot, false));
+  BOOST_TEST(!missing_reboot);
+
+  // Unlocked file
+  const fs::path unlocked = dir.path() / L"unlocked.dll";
+  WriteBytesFile(unlocked, "bye");
+  bool unlocked_reboot = false;
+  BOOST_TEST(
+      hare::setup::DeleteFileWithRetire(unlocked, &unlocked_reboot, false));
+  BOOST_TEST(!unlocked_reboot);
+  BOOST_TEST(!fs::exists(unlocked));
+
+  // Locked PE image (SEC_IMAGE mapping reproduces a loaded TSF DLL lock)
+  const fs::path locked = dir.path() / L"locked-image.dll";
+  std::error_code ec;
+  fs::copy_file(CurrentExePath(), locked, ec);
+  BOOST_TEST(!ec);
+
+  {
+    ScopedMappedImage image(locked);
+    BOOST_TEST(image.valid());
+
+    bool locked_reboot = false;
+    BOOST_TEST(
+        hare::setup::DeleteFileWithRetire(locked, &locked_reboot, false));
+    BOOST_TEST(locked_reboot);
+    BOOST_TEST(!fs::exists(locked));
+    BOOST_TEST(fs::exists(dir.path() / L"locked-image.dll.old.0"));
+  }
+}
+
+void TestMatchesTargetImageName() {
+  const std::vector<std::wstring> targets = {L"HareServer.exe",
+                                             L"HareDeployer.exe"};
+  BOOST_TEST(hare::setup::MatchesTargetImageName(L"HareServer.exe", targets));
+  BOOST_TEST(hare::setup::MatchesTargetImageName(L"haredeployer.exe", targets));
+  BOOST_TEST(hare::setup::MatchesTargetImageName(L"HARESERVER.EXE", targets));
+  BOOST_TEST(!hare::setup::MatchesTargetImageName(L"WeaselServer.exe", targets));
+  BOOST_TEST(
+      !hare::setup::MatchesTargetImageName(L"WeaselDeployer.exe", targets));
+  BOOST_TEST(!hare::setup::MatchesTargetImageName(L"MyHareServer.exe", targets));
+  BOOST_TEST(
+      !hare::setup::MatchesTargetImageName(L"HareServer.exe.bak", targets));
+  BOOST_TEST(!hare::setup::MatchesTargetImageName(L"", targets));
+}
+
+void RunStopProbeSubcase(const fs::path& dir,
+                         const std::wstring& exe_name,
+                         bool ignore_close,
+                         DWORD graceful_timeout_ms) {
+  const fs::path probe_exe = dir / exe_name;
+  std::error_code ec;
+  fs::copy_file(CurrentExePath(), probe_exe, ec);
+  BOOST_TEST(!ec);
+
+  const std::wstring event_name =
+      L"Local\\HareStopProbeReady-" + std::to_wstring(::GetCurrentProcessId()) +
+      L"-" + std::to_wstring(::GetTickCount64()) + L"-" +
+      (ignore_close ? L"stubborn" : L"graceful");
+  ScopedWinHandle ready_event(
+      ::CreateEventW(nullptr, TRUE, FALSE, event_name.c_str()));
+  BOOST_TEST(ready_event.valid());
+
+  std::wstring args = L"--sleep-child 30000 --ready-event \"" + event_name + L"\"";
+  if (ignore_close) {
+    args += L" --ignore-close";
+  }
+
+  ScopedChildProcess child;
+  BOOST_TEST(child.Start(probe_exe, args));
+  BOOST_TEST(::WaitForSingleObject(ready_event.get(), 5000) == WAIT_OBJECT_0);
+
+  BOOST_TEST(hare::setup::StopProcessesByImageNames({exe_name},
+                                                    graceful_timeout_ms, 3000));
+  BOOST_TEST(::WaitForSingleObject(child.process(), 1000) == WAIT_OBJECT_0);
+  if (!ignore_close) {
+    DWORD exit_code = 1;
+    BOOST_TEST(::GetExitCodeProcess(child.process(), &exit_code));
+    BOOST_TEST_EQ(exit_code, 0u);
+  }
+  child.CloseHandles();
+
+  // Image must be immediately writable and deletable without retirement.
+  WriteBytesFile(probe_exe, "overwritten");
+  bool reboot_required = false;
+  BOOST_TEST(hare::setup::DeleteFileWithRetire(probe_exe, &reboot_required,
+                                               false));
+  BOOST_TEST(!reboot_required);
+  BOOST_TEST(!fs::exists(probe_exe));
+}
+
+void TestStopProcessesByImageNames() {
+  ScopedRecycleDir dir(L"stop-probe");
+  const std::wstring pid_str = std::to_wstring(::GetCurrentProcessId());
+  RunStopProbeSubcase(dir.path(), L"HareStopProbe_" + pid_str + L"_graceful.exe",
+                      false, 5000);
+  RunStopProbeSubcase(dir.path(), L"HareStopProbe_" + pid_str + L"_stubborn.exe",
+                      true, 400);
+}
+
 }  // namespace
 
 int main() {
+  int child_exit = 0;
+  if (TryHandleSleepChildArgs(&child_exit)) {
+    return child_exit;
+  }
+
   const HRESULT hr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   BOOST_TEST(SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE);
 
@@ -1063,6 +1716,14 @@ int main() {
   TestSettingsHtmlContract();
   TestRequestStopReleasesQueuedJobBusy();
   TestSettingsRimeImportCloudIsolation();
+  TestCopyFileIdenticalWhileLocked();
+  TestCopyFileIdenticalWithLockedOldBackup();
+  TestCopyFileIdenticalCleansNumericOldBackups();
+  TestCopyFileDifferentWhileLocked();
+  TestCopyFileRetiresPastTenLockedSlots();
+  TestDeleteFileWithRetire();
+  TestMatchesTargetImageName();
+  TestStopProcessesByImageNames();
 
   if (SUCCEEDED(hr))
     ::CoUninitialize();

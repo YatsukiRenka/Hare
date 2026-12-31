@@ -53,7 +53,6 @@ RequestExecutionLevel admin
 ;--------------------------------
 ; State variables
 
-Var IsReinstall
 Var BaseDir
 Var SetupMode
 Var SetupRebootRequired
@@ -169,7 +168,6 @@ toquit:
     Quit
   ${EndIf}
 
-  StrCpy $IsReinstall "0"
   StrCpy $SetupRebootRequired "0"
 
   SetRegView 32
@@ -199,7 +197,6 @@ toquit:
     Goto init_done
   ${EndIf}
 
-  StrCpy $IsReinstall "1"
   IfSilent init_done
   MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CONFIRMATION)" IDOK init_done
   SetErrorLevel 2
@@ -235,9 +232,34 @@ Section "Hare"
   ${EndIf}
   StrCpy $INSTDIR "$BaseDir\hare-${WEASEL_VERSION}"
 
+  SetRegView 32
+  ReadRegStr $R1 HKLM "${REG_HARE_KEY}" "WeaselRoot"
+  ${If} $R1 != ""
+    Push $R1
+    Call TrimTrailingSlash
+    Pop $R1
+    ${If} $R1 != ""
+    ${AndIf} $R1 != "$INSTDIR"
+    ${AndIf} ${FileExists} "$R1\HareServer.exe"
+      ExecWait '"$R1\HareServer.exe" /quit'
+    ${EndIf}
+  ${EndIf}
+
   ${If} ${FileExists} "$INSTDIR\HareServer.exe"
     ExecWait '"$INSTDIR\HareServer.exe" /quit'
-    Sleep 800
+  ${EndIf}
+
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  SetOverwrite on
+  ClearErrors
+  File "HareSetup.exe"
+  IfErrors payload_failed
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\HareSetup.exe" /stop' $R0
+  IfErrors payload_failed
+  ${If} $R0 != 0
+    Goto payload_failed
   ${EndIf}
 
   SetOutPath "$INSTDIR"
@@ -310,20 +332,28 @@ Section "Hare"
 
   ClearErrors
   File "HareSetup.exe"
+  File "WeaselLanguageProfile.ps1"
   IfErrors payload_failed
   SetOverwrite try
-  File "WeaselLanguageProfile.ps1"
 
   ; shared data files
   SetOutPath "$INSTDIR\data"
+  SetOverwrite on
+  ClearErrors
   File "data\*.yaml"
+  IfErrors payload_failed
+  SetOverwrite try
   File /nonfatal "data\*.txt"
   File /nonfatal "data\*.gram"
 
   ; opencc data files
   SetOutPath "$INSTDIR\data\opencc"
+  SetOverwrite on
+  ClearErrors
   File "data\opencc\*.json"
   File "data\opencc\*.ocd*"
+  IfErrors payload_failed
+  SetOverwrite try
 
   ; Hare built-in Lua modules (mandatory)
   SetOutPath "$INSTDIR\data\lua\hare"
@@ -455,7 +485,6 @@ auto_check_done:
   Exec '"$INSTDIR\HareServer.exe"'
 
   ${If} $SetupRebootRequired == "1"
-  ${OrIf} $IsReinstall == "1"
     SetRebootFlag true
     ${If} ${Silent}
       SetErrorLevel 3010
@@ -489,6 +518,9 @@ Section "Uninstall"
 
   StrCpy $SetupRebootRequired "0"
   ExecWait '"$INSTDIR\HareServer.exe" /quit'
+  ${If} ${FileExists} "$INSTDIR\HareSetup.exe"
+    ExecWait '"$INSTDIR\HareSetup.exe" /stop' $R0
+  ${EndIf}
 
   ClearErrors
   ExecWait '"$INSTDIR\HareSetup.exe" /u' $R0

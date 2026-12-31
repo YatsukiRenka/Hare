@@ -361,8 +361,8 @@ try {
     $relMatches = [regex]::Matches($nsi, '(?m)^\s*(IfErrors|IfSilent|StrCmp|IntCmp)\b.*\s[+-]\d+')
     Assert-True ($relMatches.Count -eq 0) ("found relative numeric jumps: " + (($relMatches | ForEach-Object { $_.Value.Trim() }) -join '; '))
 
-    foreach ($forbidden in @('RMDir /r', 'CopyFiles', 'ValidateOldRoot')) {
-      Assert-True (-not $nsi.Contains($forbidden)) "unexpected removed migration construct '$forbidden' in output/install.nsi"
+    foreach ($forbidden in @('RMDir /r', 'CopyFiles', 'ValidateOldRoot', '${OrIf} $IsReinstall == "1"', 'Var IsReinstall')) {
+      Assert-True (-not $nsi.Contains($forbidden)) "unexpected removed construct '$forbidden' in output/install.nsi"
     }
 
     foreach ($token in @(
@@ -377,6 +377,8 @@ try {
       'setup_failed:',
       'deploy_failed:',
       'UNINST_SETUP_FAILED',
+      'ExecWait ''"$PLUGINSDIR\HareSetup.exe" /stop'' $R0',
+      'ExecWait ''"$INSTDIR\HareSetup.exe" /stop'' $R0',
       'ExecWait ''"$INSTDIR\HareSetup.exe" /u'' $R0',
       'IfErrors uninst_setup_failed',
       'uninst_setup_failed:',
@@ -392,9 +394,11 @@ try {
     $uninstStart = $nsi.IndexOf('Section "Uninstall"')
     Assert-True ($uninstStart -ge 0) 'missing Section "Uninstall"'
     $uninstSection = $nsi.Substring($uninstStart)
+    $stopIdx = $uninstSection.IndexOf('ExecWait ''"$INSTDIR\HareSetup.exe" /stop'' $R0')
     $execIdx = $uninstSection.IndexOf('ExecWait ''"$INSTDIR\HareSetup.exe" /u'' $R0')
     $abortIdx = $uninstSection.IndexOf('Abort')
     $delRegIdx = $uninstSection.IndexOf('DeleteRegKey')
+    Assert-True ($stopIdx -ge 0 -and $execIdx -gt $stopIdx) 'uninstaller must run HareSetup.exe /stop before HareSetup.exe /u'
     Assert-True ($execIdx -ge 0 -and $abortIdx -gt $execIdx -and $delRegIdx -gt $abortIdx) 'uninstaller must check HareSetup.exe /u exit code and Abort before DeleteRegKey'
     Assert-True ($uninstSection.IndexOf('SetErrorLevel 1') -gt $execIdx -and $uninstSection.IndexOf('SetErrorLevel 1') -lt $abortIdx) 'uninstaller must set errorlevel 1 before Abort'
   }
@@ -509,7 +513,7 @@ try {
     $paramNames = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
     Assert-True ($paramNames -contains 'AllowStaleHosts') 'missing param -AllowStaleHosts'
 
-    foreach ($fnName in @('Get-ExpectedDisplayVersion', 'Resolve-GateCExitDecision')) {
+    foreach ($fnName in @('Get-ExpectedDisplayVersion', 'Resolve-GateCExitDecision', 'Select-HarePendingRenameEntries')) {
       $fnAst = $ast.Find({
         param($n)
         $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName
@@ -533,6 +537,33 @@ try {
 
     $dFail = Resolve-GateCExitDecision -FailureCount 1 -StaleCount 2 -AllowStaleHosts $false -Mode 'Installed' -ElapsedSeconds 1.0
     Assert-True ($dFail.ExitCode -eq 1 -and $dFail.Verdict -eq 'FAIL' -and $dFail.Banner -notmatch 'PASSED') "unexpected fail-over-stale decision: $($dFail | ConvertTo-Json -Compress)"
+
+    $samplePending = @(
+      '',
+      $null,
+      '*\??\C:\Users\Administrator\AppData\Local\Temp\foo\Microsoft.VisualStudio.LiveShare.dll',
+      'C:\dir\myhare.dll',
+      '\??\C:\Windows\System32\hare.dll',
+      '\??\C:\Windows\SysWOW64\hare.dll.old.0',
+      '\??\C:\Windows\System32\harex64.dll.old.12',
+      'hare.dll'
+    )
+    $selectedPending = @(Select-HarePendingRenameEntries -Entries $samplePending)
+    $expectedPending = @(
+      '\??\C:\Windows\System32\hare.dll',
+      '\??\C:\Windows\SysWOW64\hare.dll.old.0',
+      '\??\C:\Windows\System32\harex64.dll.old.12',
+      'hare.dll'
+    )
+    Assert-True ($selectedPending.Count -eq $expectedPending.Count) "expected $($expectedPending.Count) pending Hare entries, got $($selectedPending.Count): $($selectedPending -join '; ')"
+    for ($i = 0; $i -lt $expectedPending.Count; $i++) {
+      Assert-True ($selectedPending[$i] -eq $expectedPending[$i]) "pending entry[$i] mismatch: got '$($selectedPending[$i])', expected '$($expectedPending[$i])'"
+    }
+    $nonePending = @(Select-HarePendingRenameEntries -Entries @(
+      '*\??\C:\Users\Administrator\AppData\Local\Temp\foo\Microsoft.VisualStudio.LiveShare.dll',
+      'C:\dir\myhare.dll'
+    ))
+    Assert-True ($nonePending.Count -eq 0) "expected 0 matches for unrelated DLLs, got: $($nonePending -join '; ')"
   }
 
   # 10. build.bat README.txt refresh & installer-only provenance guard
@@ -781,6 +812,80 @@ try {
       } else {
         $env:HARE_TRACK_FILE_ACCESS = $prevTfa
       }
+    }
+  }
+
+  # 15. build.bat & install-deps.ps1: default.yaml schema_list guard and quick5 bundling
+  Run-Check 'build.bat & install-deps.ps1: default.yaml schema_list guard and quick5 bundling' {
+    $batPath = Join-Path $repoRoot 'build.bat'
+    $batBytes = [IO.File]::ReadAllBytes($batPath)
+    $nonAscii = @($batBytes | Where-Object { $_ -gt 127 }).Count
+    Assert-True ($nonAscii -eq 0) "build.bat must remain pure ASCII, found $nonAscii non-ASCII byte(s)"
+    $bat = [IO.File]::ReadAllText($batPath, [Text.Encoding]::ASCII)
+
+    $dataMatch = [regex]::Match($bat, '(?m)^:build_data\s*$')
+    $openccMatch = [regex]::Match($bat, '(?m)^:build_opencc_data\s*$')
+    Assert-True ($dataMatch.Success -and $openccMatch.Success -and $openccMatch.Index -gt $dataMatch.Index) 'missing :build_data or :build_opencc_data label in build.bat'
+    $buildDataSlice = $bat.Substring($dataMatch.Index, $openccMatch.Index - $dataMatch.Index)
+    Assert-True ($buildDataSlice.Contains(':preset quick') -and $buildDataSlice.Contains('WEASEL_BUNDLED_RECIPES')) ':build_data must default to :preset quick while honoring WEASEL_BUNDLED_RECIPES'
+
+    $instMatch = [regex]::Match($bat, '(?m)^:build_installer_step\s*$')
+    $boostMatch = [regex]::Match($bat, '(?m)^:build_boost\s*$')
+    Assert-True ($instMatch.Success -and $boostMatch.Success -and $boostMatch.Index -gt $instMatch.Index) 'missing :build_installer_step or :build_boost label in build.bat'
+    $instSlice = $bat.Substring($instMatch.Index, $boostMatch.Index - $instMatch.Index)
+    $cmdMatch = [regex]::Match($instSlice, '(?m)^\s*powershell\.exe\s+-NoProfile\s+-Command\s+"([^"]*schema_list[^"]*)"')
+    Assert-True $cmdMatch.Success ':build_installer_step missing default.yaml schema_list PowerShell integrity check'
+    $checkCmd = $cmdMatch.Groups[1].Value
+    Assert-True ($checkCmd.Contains('default.yaml') -and $checkCmd.Contains('.schema.yaml')) 'integrity check must validate default.yaml entries against .schema.yaml'
+
+    function Invoke-SchemaCheck([string]$WorkDir) {
+      Push-Location $WorkDir
+      try {
+        $out = (& powershell.exe -NoProfile -Command $checkCmd 2>&1) -join "`n"
+        return [PSCustomObject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+      } finally {
+        Pop-Location
+      }
+    }
+
+    $dOk = Join-Path $tempRoot 'schema-ok'
+    $dOkData = Join-Path $dOk 'output\data'
+    New-Item -ItemType Directory -Path $dOkData -Force | Out-Null
+    $validDefault = "# comment`r`n`r`nschema_list:`r`n  # inline`r`n  - schema: luna_pinyin`r`n  - schema: 'quick5'`r`n`r`nswitcher:`r`n  - schema: ignored_schema`r`n"
+    [IO.File]::WriteAllText((Join-Path $dOkData 'default.yaml'), $validDefault, [Text.Encoding]::UTF8)
+    [IO.File]::WriteAllText((Join-Path $dOkData 'luna_pinyin.schema.yaml'), "schema: luna_pinyin`n", [Text.Encoding]::UTF8)
+    [IO.File]::WriteAllText((Join-Path $dOkData 'quick5.schema.yaml'), "schema: quick5`n", [Text.Encoding]::UTF8)
+    $rOk = Invoke-SchemaCheck $dOk
+    Assert-True ($rOk.ExitCode -eq 0) "expected exit 0 for valid default.yaml, got $($rOk.ExitCode): $($rOk.Output)"
+
+    $dMissSchema = Join-Path $tempRoot 'schema-missing-file'
+    $dMissData = Join-Path $dMissSchema 'output\data'
+    New-Item -ItemType Directory -Path $dMissData -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dMissData 'default.yaml'), $validDefault, [Text.Encoding]::UTF8)
+    [IO.File]::WriteAllText((Join-Path $dMissData 'luna_pinyin.schema.yaml'), "schema: luna_pinyin`n", [Text.Encoding]::UTF8)
+    $rMiss = Invoke-SchemaCheck $dMissSchema
+    Assert-True ($rMiss.ExitCode -ne 0 -and $rMiss.Output.Contains('quick5.schema.yaml')) "expected failure mentioning quick5.schema.yaml, got exit=$($rMiss.ExitCode): $($rMiss.Output)"
+
+    $dEmpty = Join-Path $tempRoot 'schema-empty'
+    $dEmptyData = Join-Path $dEmpty 'output\data'
+    New-Item -ItemType Directory -Path $dEmptyData -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dEmptyData 'default.yaml'), "schema_list:`r`nswitcher:`r`n  - schema: ignored_schema`r`n", [Text.Encoding]::UTF8)
+    $rEmpty = Invoke-SchemaCheck $dEmpty
+    Assert-True ($rEmpty.ExitCode -ne 0) "expected failure for empty schema_list, got exit=$($rEmpty.ExitCode): $($rEmpty.Output)"
+
+    $dNoDef = Join-Path $tempRoot 'schema-no-default'
+    New-Item -ItemType Directory -Path (Join-Path $dNoDef 'output\data') -Force | Out-Null
+    $rNoDef = Invoke-SchemaCheck $dNoDef
+    Assert-True ($rNoDef.ExitCode -ne 0) "expected failure for missing default.yaml, got exit=$($rNoDef.ExitCode): $($rNoDef.Output)"
+
+    $depsScriptPath = Join-Path $repoRoot 'tools\install-deps.ps1'
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($depsScriptPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("install-deps.ps1 parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+    $depsText = [IO.File]::ReadAllText($depsScriptPath, [Text.Encoding]::UTF8)
+    foreach ($tok in @('deps\rime-quick.zip', 'quick5.dict.yaml', 'quick5.schema.yaml', 'quick5.supplement.dict.yaml')) {
+      Assert-True ($depsText.Contains($tok)) "tools\install-deps.ps1 missing required token '$tok'"
     }
   }
 } finally {

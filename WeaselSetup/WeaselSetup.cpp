@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "InstallOptionsDlg.h"
+#include "SetupFileOps.h"
 
 #include <ShellScalingApi.h>
 #pragma comment(lib, "Shcore.lib")
@@ -202,6 +203,7 @@ static int Run(LPTSTR lpCmdLine) {
           L"Usage: HareSetup.exe [options]\n"
           L"/? or /help    - Show this help message\n"
           L"/u             - Uninstall Hare\n"
+          L"/stop          - Stop running Hare runtime processes\n"
           L"/i             - Install Hare\n"
           L"/s             - Install Hare (Simplified Chinese)\n"
           L"/t             - Install Hare (Traditional Chinese)\n"
@@ -274,6 +276,10 @@ static int Run(LPTSTR lpCmdLine) {
   if (!wcscmp(L"/release", lpCmdLine)) {
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\Hare",
                           L"UpdateChannel", L"release", REG_SZ);
+  }
+
+  if (!wcscmp(L"/stop", lpCmdLine)) {
+    return hare::setup::StopHareRuntimeProcesses() ? 0 : 1;
   }
 
   if (!IsProcAdmin()) {

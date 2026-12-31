@@ -118,6 +118,39 @@ try {
         Write-Warning "no shared data at $SharedDataSource; build.bat will run plum to fetch it"
     }
 
+    # --- quick5 (referenced by rime-prelude default.yaml) -------------------
+    $defaultYaml = Join-Path $dataDir 'default.yaml'
+    $quickFiles = @('quick5.dict.yaml', 'quick5.schema.yaml', 'quick5.supplement.dict.yaml')
+    if (Test-Path -LiteralPath $defaultYaml) {
+        $defaultText = [IO.File]::ReadAllText($defaultYaml, [Text.Encoding]::UTF8)
+        $needsQuick5 = $defaultText -match '(?m)^\s*-\s*schema\s*:\s*[''"]?quick5[''"]?\s*(#.*)?$'
+        $missingQuick = @($quickFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dataDir $_)) })
+        if ($needsQuick5 -and $missingQuick.Count -gt 0) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $root 'deps') | Out-Null
+            $quickArchive = Join-Path $root 'deps\rime-quick.zip'
+            if (-not (Test-Path -LiteralPath $quickArchive)) {
+                $quickUrl = 'https://github.com/rime/rime-quick/archive/refs/heads/master.zip'
+                Write-Host "downloading $quickUrl"
+                curl.exe -sSL --retry 2 --fail -o $quickArchive $quickUrl
+                if ($LASTEXITCODE -ne 0) { throw 'failed to download rime-quick archive' }
+            }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($quickArchive)
+            try {
+                foreach ($fileName in $quickFiles) {
+                    $entry = $zip.Entries | Where-Object { $_.Name -eq $fileName -and $_.FullName -notlike '*/*/*' } | Select-Object -First 1
+                    if (-not $entry) { throw "$fileName missing from $quickArchive" }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $dataDir $fileName), $true)
+                }
+            } finally {
+                $zip.Dispose()
+            }
+            Write-Host 'quick5 schema files extracted to output\data'
+        } else {
+            Write-Host 'quick5 already present or not referenced, skipping'
+        }
+    }
+
     Write-Host ''
     Write-Host 'dependencies ready. Next: tools\build-boost.bat, then tools\build-hare.bat'
 } finally {

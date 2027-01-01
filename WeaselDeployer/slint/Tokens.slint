@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+// Design tokens from UI-SPEC-slint-settings.md Section 1 (Light / Dark / High Contrast).
+export global Theme {
+    in-out property <bool> dark-mode: false;
+    in-out property <bool> high-contrast: false;
+    in-out property <bool> is-zh-tw: false;
+
+    out property <string> font-sans: is-zh-tw ? "Microsoft JhengHei UI" : "Microsoft YaHei UI";
+    out property <string> font-mono: "Cascadia Mono";
+
+    // High Contrast system-like fallback colors (overridden from Win32 if needed).
+    in-out property <color> hc-window: #000000;
+    in-out property <color> hc-window-text: #FFFFFF;
+    in-out property <color> hc-highlight: #1AEBFF;
+    in-out property <color> hc-highlight-text: #000000;
+    in-out property <color> hc-gray-text: #8C8C8C;
+
+    out property <color> bg-canvas: high-contrast ? hc-window : (dark-mode ? #1B1A1F : #FFFFFF);
+    out property <color> bg-rail: high-contrast ? hc-window : (dark-mode ? #222028 : #F6F5F9);
+    out property <color> bg-surface: high-contrast ? hc-window : (dark-mode ? #232128 : #FFFFFF);
+    out property <color> bg-hover: high-contrast ? hc-window : (dark-mode ? #2D2A35 : #F0EEF5);
+    out property <color> bg-selected: high-contrast ? hc-highlight : (dark-mode ? #332B45 : #ECE7F6);
+    out property <color> fg-on-selected: high-contrast ? hc-highlight-text : fg-primary;
+
+    out property <color> border-subtle: high-contrast ? hc-window-text : (dark-mode ? #35323D : #DCD9E3);
+    out property <color> border-strong: high-contrast ? hc-window-text : (dark-mode ? #4F4A5C : #B8B3C4);
+
+    out property <color> fg-primary: high-contrast ? hc-window-text : (dark-mode ? #E8E4EE : #1C1B1F);
+    out property <color> fg-secondary: high-contrast ? hc-window-text : (dark-mode ? #A29DAF : #5F5B66);
+    out property <color> fg-disabled: high-contrast ? hc-gray-text : (dark-mode ? #6E6A78 : #8E8A96);
+
+    out property <color> accent-primary: high-contrast ? hc-highlight : (dark-mode ? #B9A2E8 : #6B4EA8);
+    out property <color> accent-hover: high-contrast ? hc-highlight : (dark-mode ? #C7B4EE : #5B4094);
+    out property <color> accent-fg: high-contrast ? hc-highlight-text : (dark-mode ? #241A3A : #FFFFFF);
+
+    out property <color> status-ok: high-contrast ? hc-window-text : (dark-mode ? #7AD6A4 : #1F7A4D);
+    out property <color> status-ok-bg: high-contrast ? hc-window : (dark-mode ? #1E2E26 : #EDF7F1);
+    out property <color> status-warn: high-contrast ? hc-window-text : (dark-mode ? #F0C46C : #8A5300);
+    out property <color> status-warn-bg: high-contrast ? hc-window : (dark-mode ? #30281B : #FFF7E8);
+    out property <color> status-error: high-contrast ? hc-window-text : (dark-mode ? #F2B8B5 : #B3261E);
+    out property <color> status-error-bg: high-contrast ? hc-window : (dark-mode ? #332022 : #FCEEEE);
+    out property <color> modal-backdrop: #00000066;
+
+    // Typography scale (UI-SPEC §1.2)
+    out property <length> type-page-title: 20px;
+    out property <length> type-section-title: 14px;
+    out property <length> type-body: 14px;
+    out property <length> type-body-strong: 13px;
+    out property <length> type-caption: 12px;
+    out property <length> type-badge: 12px;
+    out property <length> type-mono: 12px;
+
+    // Radius scale (UI-SPEC §1.3)
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 6px;
+    out property <length> radius-lg: 8px;
+
+    // Control heights (UI-SPEC §1.3)
+    out property <length> control-h: 32px;
+    out property <length> control-h-compact: 28px;
+    out property <length> list-row-min-h: 44px;
+    out property <length> footer-h: 56px;
+}

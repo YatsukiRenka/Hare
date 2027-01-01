@@ -6,7 +6,7 @@ Windows 平台的 Rime 输入法，[小狼毫（rime/weasel）](https://github.c
 
 ## 现状
 
-当前独立版本号为 `0.1.0`（见 [VERSION](VERSION)）。云同步、图片与 APNG 动图皮肤（含完整搜狗 `.ssf` 兼容）、独立默认用户目录与本地数据导入、符号候选，以及整合全部日常配置的六标签现代 WebView2 设置面板均已可用。
+当前独立版本号为 `0.1.0`（见 [VERSION](VERSION)）。云同步、图片与 APNG 动图皮肤（含完整搜狗 `.ssf` 兼容）、独立默认用户目录与本地数据导入、符号候选，以及基于原生 Slint（C++ / Fluent 风格 / Direct2D 实时预览）的六分区紫毫设置窗口均已可用。
 
 | 功能 | 状态 |
 |---|---|
@@ -14,7 +14,7 @@ Windows 平台的 Rime 输入法，[小狼毫（rime/weasel）](https://github.c
 | 词频云同步，本地目录与 Cloudflare R2 | 可用 |
 | WebDAV 与 Worker 后端 | 坚果云行为已实测并安全拒绝；新版 Worker 已部署并通过线上验证 |
 | 端到端加密 | 可用 |
-| 紫毫设置面板（云同步 / 外观 / 方案与部署 / 插件与开关 / 通用设置 / 数据导入） | 可用（防白屏启动、串行惰性 Rime 初始化与跨页草稿隔离） |
+| 紫毫设置面板（云同步 / 外观 / 方案与部署 / 插件与开关 / 通用设置 / 数据导入） | 可用（原生 Slint 界面、窗口内用户词典管理、串行惰性 Rime 初始化与跨页草稿隔离） |
 | 定时同步 | 可用 |
 | 图片与动图皮肤（含搜狗 `.ssf`） | 可用（整合于「外观」内，PNG/JPEG/BMP/APNG 动图、九宫格拉伸与平铺、最多 4 张有序立绘、完整搜狗 `.ssf` ZIP/v1/v3 与 `skin.ini` 导入、皮肤级布局覆盖与无损纯色还原、实时 Direct2D 原生预览） |
 | 独立用户目录与数据导入 | 可用（默认 `%APPDATA%\Hare`，支持方案/词典/皮肤/`hare-settings.yaml` 与 `*.userdb.txt` 快照安全迁移） |
@@ -67,7 +67,7 @@ S3 后端已在 Cloudflare R2 上验证；当前签名 region 固定为 R2 使�
 - **皮肤目录与配置**：每个皮肤位于 `skins/<id>/`，包含 `skin.yaml`（v1）与图片/动图资源（PNG、APNG、JPEG、BMP），支持九宫格最小尺寸保持、横纵独立拉伸或平铺、透明底图无圆角裁切、最多 4 张有序背景/前景立绘（含前景立绘内缩边距预留）、皮肤级布局/字体/配色覆盖，以及可选暗色覆盖（未声明字段逐项继承亮色）；用户目录同名皮肤完全遮蔽共享目录。清除皮肤或资产失效时无损还原用户原有的纯色配色、字体与行内预编辑设置。
 - **APNG 动图引擎**：在 `WeaselUI` 内以纯 C++ 与系统 WIC 实现帧重建与合成（支持 `SOURCE`/`OVER` 混合及 `NONE`/`BACKGROUND`/`PREVIOUS` 处置模式），单候选窗单定时器驱动，隐藏、切换或销毁时立即释放资源，并将常驻动图内存严格限制在 32 MiB 以内。
 - **完整搜狗 `.ssf` 导入**：支持普通 ZIP、Skin v1 与 CNG AES-256-CBC 加密 Skin v3 三种 `.ssf` 容器，以及 UTF-16LE / UTF-8 / CP936 编码的 `skin.ini` 语义解析（横/竖排方案选择、BGR 配色映射、BMP 色键透明、多立绘对齐与预览图自动排除），导入后生成可直接编辑的紫毫皮肤。
-- **WebView2 外观与皮肤面板**：位于设置面板（`HareDeployer.exe /settings`）的「外观」页，与纯色配色方案、DirectWrite 字体及布局设置统一整合，提供缩略图墙、拖放或文件选择导入（图片 / APNG / `.ssf`）、九宫格原图切边检视、拉伸/平铺与皮肤布局覆盖微调、多立绘槽位与变帧时长 APNG 逐帧预览，以及保注释写回 `weasel.custom.yaml` 并校验部署。
+- **原生外观与皮肤管理**：位于设置面板（`HareDeployer.exe /settings`）的「外观」页，与纯色配色方案、DirectWrite 字体及布局设置统一整合，提供缩略图墙、资源管理器拖放或文件选择导入（图片 / APNG / `.ssf`）、九宫格原图切边检视、拉伸/平铺与皮肤布局覆盖微调、多立绘槽位与变帧时长 APNG 逐帧预览，以及保注释写回 `weasel.custom.yaml` 并校验部署。
 - **真实管线预览**：编辑器的实时预览由与候选窗共享同一套绘制流程的 Direct2D 离屏管线生成，保证调整出的切边、立绘与动图帧效果与实际输入窗口逐像素一致。
 
 ## 与官方小狼毫的关系
@@ -84,8 +84,9 @@ S3 后端已在 Cloudflare R2 上验证；当前签名 region 固定为 R2 使�
 ## 构建
 
 ```powershell
-pwsh tools\install-deps.ps1                   # 预编译 librime、Boost 源码、WebView2 SDK、共享数据
+pwsh tools\install-deps.ps1                   # 预编译 librime、Boost 源码、共享数据
 cmd  /c tools\build-boost.bat                 # 编译 Boost 静态库
+cmd  /c tools\build-slint.bat                 # 编译并缓存 Slint 1.19.1 C++ SDK
 cmd  /c tools\build-hare.bat                  # 构建双架构产品二进制（output\）
 cmd  /c tools\build-hare.bat installer        # 构建双架构产品并打包 NSIS 安装程序
 cmd  /c tools\build-hare.bat installer-only   # 校验已有产物并直接打包 NSIS 安装程序（零 C++ 编译）
@@ -94,9 +95,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full       
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full -Stress    # 另含 10,000 帧持续渲染压测
 ```
 
-需要 Visual Studio 的 C++ 桌面开发工作负载，含 ATL 与 MFC。**不要直接调用 `build.bat`**——它依赖包装脚本准备的环境。版本号以根目录 [VERSION](VERSION) 为唯一来源，由 `tools\hare-version.bat` 统一解析。详情与环境说明见 [docs/BUILD.md](docs/BUILD.md)。
+需要 Visual Studio 的 C++ 桌面开发工作负载，含 ATL 与 MFC，以及用于一次性构建 Slint SDK 的 Rust MSVC 工具链。**不要直接调用 `build.bat`**——它依赖包装脚本准备的环境。版本号以根目录 [VERSION](VERSION) 为唯一来源，由 `tools\hare-version.bat` 统一解析。详情与环境说明见 [docs/BUILD.md](docs/BUILD.md)。
 
-设置面板用 WebView2：SDK 只取头文件与静态加载器，产物旁边不多一个 DLL；运行时 Windows 11 自带，Windows 10 上缺失时面板会明说并退出。
+设置面板使用原生 Slint 1.19.1 C++ 运行时（软件渲染后端 + Fluent 风格 + UI Automation 无障碍），不依赖系统浏览器运行时。`HareDeployer.exe` 通过 `/DELAYLOAD:slint_cpp.dll` 按需加载随包分发的 `slint_cpp.dll` 与 `VCRUNTIME140.dll`，非 `/settings` 命令行子命令（如 `/dict`）不加载界面运行时。
 
 ## 文档
 

@@ -3,6 +3,8 @@
 
 #include "SkinPanel.h"
 
+#include "ConfigurationPanel.h"
+
 #include "../RimeWithWeasel/SkinConfig.h"
 #include <WeaselUI.h>
 
@@ -1408,106 +1410,6 @@ std::wstring EncodeSkinMessage(const std::wstring& verb,
   return out;
 }
 
-std::string EncodeBase64Url(const uint8_t* data, size_t size) {
-  static constexpr char kAlphabet[] =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  if (!data || size == 0)
-    return {};
-  std::string out;
-  out.reserve(((size + 2u) / 3u) * 4u);
-  size_t i = 0;
-  while (i + 3u <= size) {
-    const uint32_t triple = (static_cast<uint32_t>(data[i]) << 16) |
-                            (static_cast<uint32_t>(data[i + 1]) << 8) |
-                            static_cast<uint32_t>(data[i + 2]);
-    out.push_back(kAlphabet[(triple >> 18) & 0x3Fu]);
-    out.push_back(kAlphabet[(triple >> 12) & 0x3Fu]);
-    out.push_back(kAlphabet[(triple >> 6) & 0x3Fu]);
-    out.push_back(kAlphabet[triple & 0x3Fu]);
-    i += 3u;
-  }
-  const size_t rem = size - i;
-  if (rem == 1u) {
-    const uint32_t v = static_cast<uint32_t>(data[i]) << 16;
-    out.push_back(kAlphabet[(v >> 18) & 0x3Fu]);
-    out.push_back(kAlphabet[(v >> 12) & 0x3Fu]);
-  } else if (rem == 2u) {
-    const uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
-                       (static_cast<uint32_t>(data[i + 1]) << 8);
-    out.push_back(kAlphabet[(v >> 18) & 0x3Fu]);
-    out.push_back(kAlphabet[(v >> 12) & 0x3Fu]);
-    out.push_back(kAlphabet[(v >> 6) & 0x3Fu]);
-  }
-  return out;
-}
-
-bool DecodeBase64Url(const std::string& encoded, std::vector<uint8_t>* out) {
-  if (!out)
-    return false;
-  out->clear();
-  if (encoded.empty())
-    return true;
-  if ((encoded.size() % 4u) == 1u)
-    return false;
-
-  auto val = [](char c) -> int {
-    if (c >= 'A' && c <= 'Z')
-      return c - 'A';
-    if (c >= 'a' && c <= 'z')
-      return c - 'a' + 26;
-    if (c >= '0' && c <= '9')
-      return c - '0' + 52;
-    if (c == '-')
-      return 62;
-    if (c == '_')
-      return 63;
-    return -1;
-  };
-
-  out->reserve((encoded.size() * 3u) / 4u);
-  size_t i = 0;
-  while (i + 4u <= encoded.size()) {
-    const int a = val(encoded[i]);
-    const int b = val(encoded[i + 1]);
-    const int c = val(encoded[i + 2]);
-    const int d = val(encoded[i + 3]);
-    if (a < 0 || b < 0 || c < 0 || d < 0) {
-      out->clear();
-      return false;
-    }
-    const uint32_t t = (static_cast<uint32_t>(a) << 18) |
-                       (static_cast<uint32_t>(b) << 12) |
-                       (static_cast<uint32_t>(c) << 6) |
-                       static_cast<uint32_t>(d);
-    out->push_back(static_cast<uint8_t>((t >> 16) & 0xFFu));
-    out->push_back(static_cast<uint8_t>((t >> 8) & 0xFFu));
-    out->push_back(static_cast<uint8_t>(t & 0xFFu));
-    i += 4u;
-  }
-
-  const size_t rem = encoded.size() - i;
-  if (rem == 2u) {
-    const int a = val(encoded[i]);
-    const int b = val(encoded[i + 1]);
-    if (a < 0 || b < 0 || (b & 0x0F) != 0) {
-      out->clear();
-      return false;
-    }
-    out->push_back(static_cast<uint8_t>((a << 2) | (b >> 4)));
-  } else if (rem == 3u) {
-    const int a = val(encoded[i]);
-    const int b = val(encoded[i + 1]);
-    const int c = val(encoded[i + 2]);
-    if (a < 0 || b < 0 || c < 0 || (c & 0x03) != 0) {
-      out->clear();
-      return false;
-    }
-    out->push_back(static_cast<uint8_t>((a << 2) | (b >> 4)));
-    out->push_back(static_cast<uint8_t>(((b & 0x0F) << 4) | (c >> 2)));
-  }
-  return true;
-}
-
 bool AssembleSettingsPageHtml(const std::string& shell_html,
                               const std::string& skin_css,
                               const std::string& skin_html,
@@ -1638,108 +1540,6 @@ bool BuildPreviewFrameMessages(uint64_t request_id,
     out_messages->push_back(EncodeSkinMessage(L"skin.frame_part", part));
   }
   return true;
-}
-
-const wchar_t* MapSkinImportErrorCode(const std::string& ec) {
-  if (ec == "invalid_archive" || ec == "corrupt_central_directory" ||
-      ec == "missing_skin_ini" || ec == "invalid_skin_ini_encoding" ||
-      ec == "extract_failed" || ec == "size_mismatch" ||
-      ec == "encrypted_entry" || ec == "inconsistent_enclosing_dir") {
-    return L"skin_import_invalid_archive";
-  }
-  if (ec == "unsafe_entry_path" || ec == "path_collision" ||
-      ec == "symlink_entry" || ec == "embedded_nul" || ec == "unsafe_file" ||
-      ec == "not_regular_file" || ec == "invalid_filename_encoding") {
-    return L"skin_import_unsafe_path";
-  }
-  if (ec == "archive_size_invalid" || ec == "entry_count_invalid" ||
-      ec == "entry_name_too_long" || ec == "entry_name_truncated" ||
-      ec == "entry_too_large" || ec == "archive_expansion_too_large" ||
-      ec == "aggregate_expansion_exceeded" || ec == "skin_ini_too_large" ||
-      ec == "too_many_images" || ec == "image_dimensions_exceeded" ||
-      ec == "size_out_of_range") {
-    return L"skin_import_limit_exceeded";
-  }
-  if (ec == "no_images") {
-    return L"skin_import_no_images";
-  }
-  if (ec == "unsupported_compression" || ec == "unsupported_image_format" ||
-      ec == "animated_image_not_supported" || ec == "invalid_image" ||
-      ec == "invalid_image_input") {
-    return L"skin_import_unsupported_format";
-  }
-  return L"skin_import_invalid_archive";
-}
-
-const wchar_t* MapSkinDeployStatusCode(weasel::SkinDeployStatus status,
-                                       bool is_clear,
-                                       const wchar_t** out_level) {
-  auto set_level = [&](const wchar_t* lvl) {
-    if (out_level)
-      *out_level = lvl;
-  };
-  switch (status) {
-    case weasel::SkinDeployStatus::kOk:
-      set_level(L"ok");
-      return is_clear ? L"skin_cleared" : L"skin_applied";
-    case weasel::SkinDeployStatus::kSavedPendingReload:
-      set_level(L"warn");
-      return L"skin_saved_pending_reload";
-    case weasel::SkinDeployStatus::kBusy:
-      set_level(L"error");
-      return L"skin_busy";
-    case weasel::SkinDeployStatus::kConflict:
-      set_level(L"error");
-      return L"skin_conflict";
-    case weasel::SkinDeployStatus::kInvalidInput:
-      set_level(L"error");
-      return L"skin_invalid_draft";
-    case weasel::SkinDeployStatus::kUnsupportedYaml:
-      set_level(L"error");
-      return L"skin_yaml_unsupported";
-    case weasel::SkinDeployStatus::kRecoveryRequired:
-      set_level(L"error");
-      return L"skin_rollback_required";
-    case weasel::SkinDeployStatus::kDeployFailedRolledBack:
-    default:
-      set_level(L"error");
-      return L"skin_deploy_failed";
-  }
-}
-
-weasel::Context MakeCanonicalSkinPreviewContext() {
-  weasel::Context ctx;
-  ctx.preedit = weasel::Text(L"\u7D2B\u6BEBpi fu\u2038");  // 紫毫pi fu‸
-  weasel::TextAttribute attr(2, 7, weasel::HIGHLIGHTED);
-  attr.range.cursor = 7;
-  ctx.preedit.attributes.push_back(attr);
-  ctx.cinfo.currentPage = 0;
-  ctx.cinfo.totalPages = 2;
-  ctx.cinfo.is_last_page = false;
-  ctx.cinfo.highlighted = 0;
-  ctx.cinfo.labels = {weasel::Text(L"1"), weasel::Text(L"2"),
-                      weasel::Text(L"3"), weasel::Text(L"4"),
-                      weasel::Text(L"5")};
-  ctx.cinfo.candies = {
-      weasel::Text(L"\u7D2B\u6BEB"),  // 紫毫
-      weasel::Text(L"\u8BCD\u5E93"),  // 词库
-      weasel::Text(L"\u76AE\u80A4"),  // 皮肤
-      weasel::Text(L"\u6708\u5154"),  // 月兔
-      weasel::Text(L"\u6E05\u98CE"),  // 清风
-  };
-  ctx.cinfo.comments = {weasel::Text(L"zi hao"), weasel::Text(L"ci ku"),
-                        weasel::Text(L"pi fu"), weasel::Text(L"yue tu"),
-                        weasel::Text(L"qing feng")};
-  return ctx;
-}
-
-weasel::Status MakeCanonicalSkinPreviewStatus() {
-  weasel::Status st;
-  st.composing = true;
-  st.ascii_mode = false;
-  st.schema_name = L"\u6719\u6708\u62FC\u97F3";  // 朙月拼音
-  st.schema_id = L"luna_pinyin";
-  return st;
 }
 
 namespace {

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -137,6 +138,7 @@ struct GeneralApplyRequest {
   weasel::FileHashSnapshot expected_snapshot;
   std::string expected_sha256;
   GeneralOverrideMap overrides;  // descriptor ID -> normalized value
+  std::set<std::string> removals;  // descriptor IDs to remove from patch:
 };
 
 struct GeneralApplyResult {

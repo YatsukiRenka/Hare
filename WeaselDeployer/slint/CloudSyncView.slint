@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import { HareCard, HareCheckBox, HarePathWell, HareRadioOption, HareSecondaryButton } from "Components.slint";
+
+export component CloudSyncView inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+
+    // 0=none, 1=localdir, 2=s3, 3=webdav, 4=worker
+    in-out property <int> backend-index: 0;
+    in-out property <string> local-dir: "";
+    in-out property <string> endpoint: "";
+    in-out property <string> bucket: "";
+    in-out property <string> prefix: "hare/";
+    in-out property <string> access-key: "";
+    in-out property <string> secret-key: "";
+    in-out property <string> dav-url: "";
+    in-out property <string> dav-username: "";
+    in-out property <string> dav-password: "";
+    in-out property <string> worker-url: "";
+    in-out property <string> worker-token: "";
+
+    in property <bool> has-access-key: false;
+    in property <bool> has-secret-key: false;
+    in property <bool> has-dav-password: false;
+    in property <bool> has-worker-token: false;
+    in property <bool> has-data-key: false;
+
+    in-out property <string> interval-text: "60";
+    in-out property <bool> sync-on-startup: true;
+    in property <bool> interval-error: false;
+
+    in-out property <string> password: "";
+    in-out property <string> password-confirm: "";
+    in property <bool> password-error: false;
+    in property <string> password-error-text: "";
+
+    in property <string> installation-id: "";
+    in property <string> sync-dir: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    callback focus-handled(string, bool);
+    callback backend-changed(int);
+    callback browse-local-dir();
+    callback draft-edited();
+    callback copy-path(string);
+
+    private property <bool> controls-enabled: !busy && interactive;
+
+    spacing: 16px;
+    alignment: start;
+
+    // Card 1: Storage backend
+    HareCard {
+        VerticalLayout {
+            padding: compact ? 16px : 20px;
+            spacing: 12px;
+
+            Text {
+                text: L10n.cloud-backend-title;
+                color: Theme.fg-primary;
+                font-size: Theme.type-section-title;
+                font-weight: 600;
+            }
+
+            if !compact: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                HareRadioOption { label: L10n.backend-none; selected: backend-index == 0; enabled: controls-enabled; focus-id: backend-index == 0 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 0; backend-changed(0); draft-edited(); } }
+                HareRadioOption { label: L10n.backend-local; selected: backend-index == 1; enabled: controls-enabled; focus-id: backend-index == 1 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 1; backend-changed(1); draft-edited(); } }
+                HareRadioOption { label: L10n.backend-s3; selected: backend-index == 2; enabled: controls-enabled; focus-id: backend-index == 2 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 2; backend-changed(2); draft-edited(); } }
+                HareRadioOption { label: L10n.backend-webdav; selected: backend-index == 3; enabled: controls-enabled; focus-id: backend-index == 3 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 3; backend-changed(3); draft-edited(); } }
+                HareRadioOption { label: L10n.backend-worker; selected: backend-index == 4; enabled: controls-enabled; focus-id: backend-index == 4 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 4; backend-changed(4); draft-edited(); } }
+            }
+
+            if compact: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    HareRadioOption { label: L10n.backend-none; selected: backend-index == 0; enabled: controls-enabled; focus-id: backend-index == 0 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 0; backend-changed(0); draft-edited(); } }
+                    HareRadioOption { label: L10n.backend-local; selected: backend-index == 1; enabled: controls-enabled; focus-id: backend-index == 1 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 1; backend-changed(1); draft-edited(); } }
+                    HareRadioOption { label: L10n.backend-s3; selected: backend-index == 2; enabled: controls-enabled; focus-id: backend-index == 2 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 2; backend-changed(2); draft-edited(); } }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    HareRadioOption { label: L10n.backend-webdav; selected: backend-index == 3; enabled: controls-enabled; focus-id: backend-index == 3 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 3; backend-changed(3); draft-edited(); } }
+                    HareRadioOption { label: L10n.backend-worker; selected: backend-index == 4; enabled: controls-enabled; focus-id: backend-index == 4 ? root.focus-target : ""; focus-target: (root.focus-target == "cloud-backend" || root.focus-target == "cloud-sync") ? root.focus-target : ""; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } clicked => { backend-index = 4; backend-changed(4); draft-edited(); } }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+            if backend-index == 0: Text {
+                text: L10n.cloud-none-hint;
+                color: Theme.fg-secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            // localdir
+            if backend-index == 1: VerticalLayout {
+                spacing: 8px;
+
+                Text { text: L10n.lbl-local-dir; color: Theme.fg-secondary; font-size: 12px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        height: Theme.control-h;
+                        enabled: controls-enabled;
+                        text <=> local-dir;
+                        placeholder-text: L10n.ph-local-dir;
+                        accessible-label: L10n.lbl-local-dir;
+                        edited => { root.draft-edited(); }
+                    }
+                    HareSecondaryButton {
+                        text: L10n.btn-browse;
+                        enabled: controls-enabled;
+                        clicked => { root.browse-local-dir(); }
+                    }
+                }
+                Text { text: L10n.hint-local-dir; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+            }
+
+            // s3
+            if backend-index == 2: VerticalLayout {
+                spacing: 12px;
+
+                if !compact: HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 8;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-endpoint; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit {
+                            height: Theme.control-h;
+                            enabled: controls-enabled;
+                            text <=> endpoint;
+                            placeholder-text: L10n.ph-endpoint;
+                            accessible-label: L10n.lbl-endpoint;
+                            edited => { root.draft-edited(); }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 4;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-bucket; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit {
+                            height: Theme.control-h;
+                            enabled: controls-enabled;
+                            text <=> bucket;
+                            accessible-label: L10n.lbl-bucket;
+                            edited => { root.draft-edited(); }
+                        }
+                    }
+                }
+
+                if compact: VerticalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-endpoint; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> endpoint; placeholder-text: L10n.ph-endpoint; accessible-label: L10n.lbl-endpoint; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-bucket; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> bucket; accessible-label: L10n.lbl-bucket; edited => { root.draft-edited(); } }
+                    }
+                }
+
+                if !compact: HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 4;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-prefix; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> prefix; placeholder-text: L10n.ph-prefix; accessible-label: L10n.lbl-prefix; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 4;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-access-key; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> access-key; placeholder-text: has-access-key ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-access-key; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 4;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-secret-key; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> secret-key; placeholder-text: has-secret-key ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-secret-key; edited => { root.draft-edited(); } }
+                    }
+                }
+
+                if compact: VerticalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-prefix; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> prefix; placeholder-text: L10n.ph-prefix; accessible-label: L10n.lbl-prefix; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-access-key; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> access-key; placeholder-text: has-access-key ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-access-key; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-secret-key; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> secret-key; placeholder-text: has-secret-key ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-secret-key; edited => { root.draft-edited(); } }
+                    }
+                }
+
+                Text { text: L10n.hint-saved-secret; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+            }
+
+            // webdav
+            if backend-index == 3: VerticalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: L10n.lbl-dav-url; color: Theme.fg-secondary; font-size: 12px; }
+                    LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> dav-url; placeholder-text: L10n.ph-dav-url; accessible-label: L10n.lbl-dav-url; edited => { root.draft-edited(); } }
+                }
+
+                if !compact: HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 6;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-dav-user; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> dav-username; accessible-label: L10n.lbl-dav-user; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 6;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-dav-password; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> dav-password; placeholder-text: has-dav-password ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-dav-password; edited => { root.draft-edited(); } }
+                    }
+                }
+
+                if compact: VerticalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-dav-user; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> dav-username; accessible-label: L10n.lbl-dav-user; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-dav-password; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> dav-password; placeholder-text: has-dav-password ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-dav-password; edited => { root.draft-edited(); } }
+                    }
+                }
+
+                Text { text: L10n.hint-webdav; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+            }
+
+            // worker
+            if backend-index == 4: VerticalLayout {
+                spacing: 12px;
+
+                if !compact: HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 7;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-worker-url; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> worker-url; placeholder-text: L10n.ph-worker-url; accessible-label: L10n.lbl-worker-url; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 5;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-worker-token; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> worker-token; placeholder-text: has-worker-token ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-worker-token; edited => { root.draft-edited(); } }
+                    }
+                }
+
+                if compact: VerticalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-worker-url; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; text <=> worker-url; placeholder-text: L10n.ph-worker-url; accessible-label: L10n.lbl-worker-url; edited => { root.draft-edited(); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: L10n.lbl-worker-token; color: Theme.fg-secondary; font-size: 12px; }
+                        LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> worker-token; placeholder-text: has-worker-token ? L10n.ph-secret-saved : ""; accessible-label: L10n.lbl-worker-token; edited => { root.draft-edited(); } }
+                    }
+                }
+
+                Text { text: L10n.hint-worker; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+            }
+        }
+    }
+
+    // Card 2: Sync Schedule
+    HareCard {
+        VerticalLayout {
+            padding: compact ? 16px : 20px;
+            spacing: 12px;
+
+            Text {
+                text: L10n.cloud-schedule-title;
+                color: Theme.fg-primary;
+                font-size: Theme.type-section-title;
+                font-weight: 600;
+            }
+
+            if !compact: HorizontalLayout {
+                spacing: 20px;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: L10n.lbl-interval; color: Theme.fg-secondary; font-size: 12px; }
+                    LineEdit {
+                        width: 140px;
+                        height: Theme.control-h;
+                        enabled: controls-enabled;
+                        text <=> interval-text;
+                        accessible-label: L10n.lbl-interval;
+                        edited => { root.draft-edited(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: end;
+                    padding-bottom: 4px;
+                    HareCheckBox {
+                        enabled: controls-enabled;
+                        checked <=> sync-on-startup;
+                        text: L10n.lbl-sync-startup;
+                        toggled => { root.draft-edited(); }
+                    }
+                }
+            }
+
+            if compact: VerticalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: L10n.lbl-interval; color: Theme.fg-secondary; font-size: 12px; }
+                    LineEdit {
+                        width: 140px;
+                        height: Theme.control-h;
+                        enabled: controls-enabled;
+                        text <=> interval-text;
+                        accessible-label: L10n.lbl-interval;
+                        edited => { root.draft-edited(); }
+                    }
+                }
+                HareCheckBox {
+                    enabled: controls-enabled;
+                    checked <=> sync-on-startup;
+                    text: L10n.lbl-sync-startup;
+                    toggled => { root.draft-edited(); }
+                }
+            }
+
+            if interval-error: Text {
+                text: L10n.prefix-error + " " + L10n.err-interval;
+                color: Theme.status-error;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            Text { text: L10n.hint-schedule; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+        }
+    }
+
+    // Card 3: Master Password
+    HareCard {
+        VerticalLayout {
+            padding: compact ? 16px : 20px;
+            spacing: 12px;
+
+            Text {
+                text: L10n.cloud-key-title;
+                color: Theme.fg-primary;
+                font-size: Theme.type-section-title;
+                font-weight: 600;
+            }
+
+            if !compact: HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 6;
+                    spacing: 4px;
+                    Text { text: L10n.lbl-password; color: Theme.fg-secondary; font-size: 12px; }
+                    LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> password; accessible-label: L10n.lbl-password; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 6;
+                    spacing: 4px;
+                    Text { text: L10n.lbl-password-confirm; color: Theme.fg-secondary; font-size: 12px; }
+                    LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> password-confirm; accessible-label: L10n.lbl-password-confirm; }
+                }
+            }
+
+            if compact: VerticalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: L10n.lbl-password; color: Theme.fg-secondary; font-size: 12px; }
+                    LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> password; accessible-label: L10n.lbl-password; }
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: L10n.lbl-password-confirm; color: Theme.fg-secondary; font-size: 12px; }
+                    LineEdit { height: Theme.control-h; enabled: controls-enabled; input-type: InputType.password; text <=> password-confirm; accessible-label: L10n.lbl-password-confirm; }
+                }
+            }
+
+            if password-error && password-error-text != "": Text {
+                text: L10n.prefix-error + " " + password-error-text;
+                color: Theme.status-error;
+                font-size: 12px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: (has-data-key ? "● " : "! ") + (has-data-key ? L10n.key-state-ready : L10n.key-state-missing);
+                color: has-data-key ? Theme.status-ok : Theme.status-warn;
+                font-size: 12px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // Card 4: This Device
+    HareCard {
+        VerticalLayout {
+            padding: compact ? 16px : 20px;
+            spacing: 12px;
+
+            Text {
+                text: L10n.cloud-device-title;
+                color: Theme.fg-primary;
+                font-size: Theme.type-section-title;
+                font-weight: 600;
+            }
+
+            if !compact: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { width: 112px; text: L10n.lbl-install-id; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                    HarePathWell { horizontal-stretch: 1; path-text: installation-id; empty-text: L10n.install-id-empty; enabled: root.interactive; copy-clicked(v) => { root.copy-path(v); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { width: 112px; text: L10n.lbl-sync-dir; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                    HarePathWell { horizontal-stretch: 1; path-text: sync-dir; enabled: root.interactive; copy-clicked(v) => { root.copy-path(v); } }
+                }
+            }
+
+            if compact: VerticalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: L10n.lbl-install-id; color: Theme.fg-secondary; font-size: 12px; }
+                    HarePathWell { path-text: installation-id; empty-text: L10n.install-id-empty; enabled: root.interactive; copy-clicked(v) => { root.copy-path(v); } }
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: L10n.lbl-sync-dir; color: Theme.fg-secondary; font-size: 12px; }
+                    HarePathWell { path-text: sync-dir; enabled: root.interactive; copy-clicked(v) => { root.copy-path(v); } }
+                }
+            }
+        }
+    }
+}

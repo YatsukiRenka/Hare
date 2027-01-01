@@ -3,13 +3,16 @@
 # Copyright (C) 2026 Yatsuki Renka
 # Post-build / post-install live smoke verification gate for Hare:
 #   Gate A: Real HareDeployer.exe /settings launch (direct & SW_HIDE), visible
-#           WebView2 window responsiveness, foreground/top-Z check on direct
-#           launch, and clean WM_CLOSE exit code 0.
+#           native Slint window readiness/responsiveness, foreground/top-Z check
+#           on direct launch, single-instance reactivation, and clean WM_CLOSE
+#           exit code 0.
 #   Gate B: Compiled PE menu resource parity across all 3 languages (TSF vs Server)
 #           with explicit LANGID verification and zero removed command IDs.
-#   Gate C (-Mode Installed): Disk SHA-256 parity, VERSION-derived DisplayVersion,
-#           full-session in-memory host mapping (K32GetMappedFileNameW + PE header)
-#           with UNCHECKED reporting, and PendingFileRenameOperations.
+#   Gate C (-Mode Installed): Disk SHA-256 parity (including Slint runtime & CRT
+#           matching installer architecture policy), PE machine consistency,
+#           VERSION-derived DisplayVersion, full-session in-memory host mapping
+#           (K32GetMappedFileNameW + PE header) with UNCHECKED reporting, and
+#           PendingFileRenameOperations.
 
 param(
   [ValidateSet('Build', 'Installed')]
@@ -78,11 +81,67 @@ function Resolve-GateCExitDecision {
   }
 }
 
+function Resolve-GateCTsfFilePairs {
+  param(
+    [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'AMD64', 'x86')][string]$OsArch,
+    [Parameter(Mandatory = $true)][string]$WinDir,
+    [Parameter(Mandatory = $true)][string]$RepoRoot,
+    [bool]$HasSysArm32 = $false
+  )
+  $pairs = New-Object System.Collections.Generic.List[object]
+  switch ($OsArch) {
+    'ARM64' {
+      $pairs.Add([PSCustomObject]@{ Role = 'ARM64X'; Name = 'System32\hare.dll'; Installed = [IO.Path]::Combine($WinDir, 'System32\hare.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\hareARM64X.dll') })
+      $pairs.Add([PSCustomObject]@{ Role = 'x64'; Name = 'System32\harex64.dll'; Installed = [IO.Path]::Combine($WinDir, 'System32\harex64.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\harex64.dll') })
+      $pairs.Add([PSCustomObject]@{ Role = 'ARM64'; Name = 'System32\hareARM64.dll'; Installed = [IO.Path]::Combine($WinDir, 'System32\hareARM64.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\hareARM64.dll') })
+      $pairs.Add([PSCustomObject]@{ Role = 'x86'; Name = 'SysWOW64\hare.dll'; Installed = [IO.Path]::Combine($WinDir, 'SysWOW64\hare.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\hare.dll') })
+      if ($HasSysArm32) {
+        $pairs.Add([PSCustomObject]@{ Role = 'ARM32'; Name = 'SysArm32\hare.dll'; Installed = [IO.Path]::Combine($WinDir, 'SysArm32\hare.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\hareARM.dll') })
+      }
+    }
+    'AMD64' {
+      $pairs.Add([PSCustomObject]@{ Role = 'x64'; Name = 'System32\hare.dll'; Installed = [IO.Path]::Combine($WinDir, 'System32\hare.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\harex64.dll') })
+      $pairs.Add([PSCustomObject]@{ Role = 'x86'; Name = 'SysWOW64\hare.dll'; Installed = [IO.Path]::Combine($WinDir, 'SysWOW64\hare.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\hare.dll') })
+    }
+    'x86' {
+      $pairs.Add([PSCustomObject]@{ Role = 'x86'; Name = 'System32\hare.dll'; Installed = [IO.Path]::Combine($WinDir, 'System32\hare.dll'); Built = [IO.Path]::Combine($RepoRoot, 'output\hare.dll') })
+    }
+  }
+  return $pairs.ToArray()
+}
+
+function Select-GateBInstalledTsfPairs {
+  param(
+    [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'AMD64', 'x86')][string]$OsArch,
+    [Parameter(Mandatory = $true)][string]$WinDir,
+    [Parameter(Mandatory = $true)][string]$RepoRoot,
+    [bool]$HasSysArm32 = $false
+  )
+  $allPairs = Resolve-GateCTsfFilePairs -OsArch $OsArch -WinDir $WinDir -RepoRoot $RepoRoot -HasSysArm32 $HasSysArm32
+  # hareARM64X.dll is a /noentry forwarding wrapper with no compiled menu resources.
+  return @($allPairs | Where-Object { $_.Role -ne 'ARM64X' })
+}
+
+function Resolve-HareInstallRegistryPaths {
+  param(
+    [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'AMD64', 'x86')][string]$OsArch
+  )
+  $prefix = if ($OsArch -eq 'x86') { 'HKLM:\SOFTWARE' } else { 'HKLM:\SOFTWARE\WOW6432Node' }
+  return [PSCustomObject]@{
+    HareKey      = "$prefix\Rime\Hare"
+    UninstallKey = "$prefix\Microsoft\Windows\CurrentVersion\Uninstall\Hare"
+  }
+}
+
 function Evaluate-GateCProcessScan {
   param(
     [Parameter(Mandatory = $true)]$ScanResult,
-    [Parameter(Mandatory = $true)]$DiskPeX64,
-    [Parameter(Mandatory = $true)]$DiskPeX86
+    $DiskPeX64 = $null,
+    [Parameter(Mandatory = $true)]$DiskPeX86,
+    [ValidateSet('ARM64', 'AMD64', 'x86')][string]$OsArch = 'AMD64',
+    $DiskPeArm64 = $null,
+    $DiskPeArm64X = $null,
+    $DiskPeArm32 = $null
   )
 
   $staleModules = New-Object System.Collections.Generic.List[object]
@@ -105,20 +164,41 @@ function Evaluate-GateCProcessScan {
 
   foreach ($m in @($ScanResult.Modules)) {
     $mappedFileName = [System.IO.Path]::GetFileName([string]$m.MappedPath)
-    $isOldName = ($mappedFileName -match '^hare(x64)?\.dll\.old\.\d+$')
+    $isOldName = ($mappedFileName -match '(?i)^hare(?:x64|ARM64|ARM64X|ARM)?\.dll\.old\.\d+$')
     if (-not $isOldName -and -not [bool]$m.PeHeaderValid) {
       # Unreadable PE header must stay UNCHECKED, never reported as false STALE.
       continue
     }
-    $expectedPe = if ($m.Magic -eq 0x10B) {
-      $DiskPeX86
-    } elseif ($m.Magic -eq 0x20B) {
-      $DiskPeX64
+    $modMachine = if ($null -ne $m.PSObject.Properties['Machine']) { [uint16]$m.Machine } else { [uint16]0 }
+    $expectedPe = $null
+    if ($OsArch -eq 'ARM64') {
+      if ($mappedFileName -imatch '^harex64\.dll$') {
+        $expectedPe = $DiskPeX64
+      } elseif ($mappedFileName -imatch '^hareARM64\.dll$') {
+        $expectedPe = $DiskPeArm64
+      } elseif ($mappedFileName -imatch '^hareARM64X\.dll$') {
+        $expectedPe = $DiskPeArm64X
+      } elseif ($mappedFileName -imatch '^hare\.dll$') {
+        if ($m.Magic -eq 0x10B) {
+          $expectedPe = if ($modMachine -eq [uint16]0x01C4) { $DiskPeArm32 } else { $DiskPeX86 }
+        } elseif ($m.Magic -eq 0x20B) {
+          $expectedPe = $DiskPeArm64X
+        }
+      }
     } else {
-      $null
+      $expectedPe = if ($m.Magic -eq 0x10B) {
+        $DiskPeX86
+      } elseif ($m.Magic -eq 0x20B) {
+        $DiskPeX64
+      } else {
+        $null
+      }
     }
+    $expMachine = if ($null -ne $expectedPe -and $null -ne $expectedPe.PSObject.Properties['Machine']) { [uint16]$expectedPe.Machine } else { [uint16]0 }
+    $machineMismatch = ($modMachine -ne 0) -and ($expMachine -ne 0) -and ($modMachine -ne $expMachine)
     $isStale = $isOldName -or
                ($null -eq $expectedPe) -or
+               $machineMismatch -or
                ($m.Magic -ne $expectedPe.Magic) -or
                ($m.TimeDateStamp -ne $expectedPe.TimeDateStamp) -or
                ($m.SizeOfImage -ne $expectedPe.SizeOfImage)
@@ -142,10 +222,44 @@ function Evaluate-GateCProcessScan {
   }
 }
 
+function Resolve-ExpectedInstalledDeployerArch {
+  param(
+    [Parameter(Mandatory = $true)][bool]$IsNativeAmd64,
+    [Parameter(Mandatory = $true)][bool]$IsNativeArm64,
+    [Parameter(Mandatory = $true)][bool]$AtLeastWin11
+  )
+  if ($IsNativeAmd64 -or ($AtLeastWin11 -and $IsNativeArm64)) {
+    return 'x64'
+  }
+  return 'Win32'
+}
+
+function Evaluate-GateCSlintRuntime {
+  param(
+    [Parameter(Mandatory = $true)][string]$ExpectedArch,
+    [Parameter(Mandatory = $true)][object[]]$FileChecks
+  )
+  $expectedMachine = if ($ExpectedArch -eq 'x64') { [uint16]0x8664 } else { [uint16]0x014C }
+  $errors = New-Object System.Collections.Generic.List[string]
+  foreach ($fc in $FileChecks) {
+    if ($fc.InstalledHash -ne $fc.BuiltHash) {
+      $errors.Add("SHA-256 mismatch for $($fc.Name): installed=$($fc.InstalledHash) built=$($fc.BuiltHash)")
+    }
+    if ([uint16]$fc.InstalledMachine -ne $expectedMachine) {
+      $errors.Add(("PE machine mismatch for installed {0}: got 0x{1:X4}, expected 0x{2:X4} ({3})" -f $fc.Name, [uint16]$fc.InstalledMachine, $expectedMachine, $ExpectedArch))
+    }
+  }
+  return [PSCustomObject]@{
+    Ok              = ($errors.Count -eq 0)
+    ExpectedMachine = $expectedMachine
+    Errors          = $errors.ToArray()
+  }
+}
+
 function Select-HarePendingRenameEntries {
   param([string[]]$Entries = @())
   $matched = @($Entries | Where-Object {
-    $_ -and ($_ -match '(?i)(?:^|[\\/])hare(?:x64)?\.dll(?:\.old\.\d+)?$')
+    $_ -and ($_ -match '(?i)(?:^|[\\/])hare(?:x64|ARM64|ARM64X|ARM)?\.dll(?:\.old\.\d+)?$')
   })
   return [string[]]$matched
 }
@@ -169,6 +283,13 @@ namespace HarePostInstall {
   public sealed class WindowProbeResult {
     public IntPtr Hwnd { get; set; }
     public bool Visible { get; set; }
+    public bool Iconic { get; set; }
+    public bool HasWindowProp { get; set; }
+    public bool HasReadyProp { get; set; }
+    public bool HasDropTargetProp { get; set; }
+    public bool HasOleDropTargetInterface { get; set; }
+    public int ClientWidth { get; set; }
+    public int ClientHeight { get; set; }
     public string Title { get; set; }
     public bool Responsive { get; set; }
     public bool IsForeground { get; set; }
@@ -180,6 +301,7 @@ namespace HarePostInstall {
     public int Pid { get; set; }
     public string ProcessName { get; set; }
     public string MappedPath { get; set; }
+    public ushort Machine { get; set; }
     public uint TimeDateStamp { get; set; }
     public uint SizeOfImage { get; set; }
     public ushort Magic { get; set; }
@@ -201,6 +323,7 @@ namespace HarePostInstall {
   }
 
   public sealed class PeHeaderInfo {
+    public ushort Machine { get; set; }
     public uint TimeDateStamp { get; set; }
     public uint SizeOfImage { get; set; }
     public ushort Magic { get; set; }
@@ -212,6 +335,7 @@ namespace HarePostInstall {
 
     private const uint SEE_MASK_NOCLOSEPROCESS = 0x00000040;
     private const int SW_HIDE = 0;
+    private const int SW_MINIMIZE = 6;
     private const uint WM_NULL = 0x0000;
     private const uint WM_CLOSE = 0x0010;
     private const uint SMTO_ABORTIFHUNG = 0x0002;
@@ -292,6 +416,12 @@ namespace HarePostInstall {
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool CloseHandle(IntPtr hObject);
 
+    [DllImport("kernel32.dll")]
+    public static extern ushort GetUserDefaultUILanguage();
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryExW(string lpLibFileName, IntPtr hFile, uint dwFlags);
 
@@ -354,6 +484,12 @@ namespace HarePostInstall {
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetPropW(IntPtr hWnd, string lpString);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
@@ -427,20 +563,22 @@ namespace HarePostInstall {
       return sei.hProcess;
     }
 
-    public static WindowProbeResult ProbeSettingsWindow(uint targetPid) {
+    public static WindowProbeResult ProbeSlintSettingsWindow(uint targetPid) {
       WindowProbeResult found = null;
       IntPtr fg = GetForegroundWindow();
       EnumWindows((hwnd, lParam) => {
         uint wndPid;
         GetWindowThreadProcessId(hwnd, out wndPid);
         if (wndPid != targetPid) return true;
-        StringBuilder cls = new StringBuilder(256);
-        GetClassNameW(hwnd, cls, cls.Capacity);
-        if (cls.ToString() != "HareCloudSyncSettings") return true;
+        bool hasWin = GetPropW(hwnd, "Hare.Settings.Slint.Window.v1") != IntPtr.Zero;
+        if (!hasWin) return true;
 
         StringBuilder title = new StringBuilder(512);
         GetWindowTextW(hwnd, title, title.Capacity);
         bool visible = IsWindowVisible(hwnd);
+        bool iconic = IsIconic(hwnd);
+        RECT crc;
+        GetClientRect(hwnd, out crc);
         IntPtr msgResult;
         bool responsive = SendMessageTimeoutW(hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 2000, out msgResult) != IntPtr.Zero;
         bool isFg = (fg == hwnd);
@@ -461,6 +599,13 @@ namespace HarePostInstall {
         found = new WindowProbeResult {
           Hwnd = hwnd,
           Visible = visible,
+          Iconic = iconic,
+          HasWindowProp = hasWin,
+          HasReadyProp = GetPropW(hwnd, "Hare.Settings.Slint.Ready.v1") != IntPtr.Zero,
+          HasDropTargetProp = GetPropW(hwnd, "Hare.Settings.Slint.DropTarget.v1") != IntPtr.Zero,
+          HasOleDropTargetInterface = GetPropW(hwnd, "OleDropTargetInterface") != IntPtr.Zero,
+          ClientWidth = crc.Right - crc.Left,
+          ClientHeight = crc.Bottom - crc.Top,
           Title = title.ToString(),
           Responsive = responsive,
           IsForeground = isFg,
@@ -474,6 +619,21 @@ namespace HarePostInstall {
 
     public static bool PostClose(IntPtr hwnd) {
       return PostMessageW(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public static bool MinimizeWindow(IntPtr hwnd) {
+      return ShowWindow(hwnd, SW_MINIMIZE);
+    }
+
+    public static int CountSlintSettingsWindows() {
+      int count = 0;
+      EnumWindows((hwnd, lParam) => {
+        if (GetPropW(hwnd, "Hare.Settings.Slint.Window.v1") != IntPtr.Zero) {
+          count++;
+        }
+        return true;
+      }, IntPtr.Zero);
+      return count;
     }
 
     public static List<ushort> GetMenuResourceLanguages(string pePath, int menuId) {
@@ -573,10 +733,11 @@ namespace HarePostInstall {
       if (data[lfanew] != (byte)'P' || data[lfanew + 1] != (byte)'E' || data[lfanew + 2] != 0 || data[lfanew + 3] != 0) {
         throw new InvalidOperationException("Invalid PE signature: " + filePath);
       }
+      ushort machine = BitConverter.ToUInt16(data, lfanew + 4);
       uint timestamp = BitConverter.ToUInt32(data, lfanew + 8);
       ushort magic = BitConverter.ToUInt16(data, lfanew + 24);
       uint sizeOfImage = BitConverter.ToUInt32(data, lfanew + 24 + 56);
-      return new PeHeaderInfo { TimeDateStamp = timestamp, SizeOfImage = sizeOfImage, Magic = magic };
+      return new PeHeaderInfo { Machine = machine, TimeDateStamp = timestamp, SizeOfImage = sizeOfImage, Magic = magic };
     }
 
     public static ProcessScanResult FindMappedHareModules(int pid, string processName) {
@@ -621,12 +782,16 @@ namespace HarePostInstall {
           bool isHareTsfDll = !string.IsNullOrEmpty(fileName) && (
               fileName.Equals("hare.dll", StringComparison.OrdinalIgnoreCase) ||
               fileName.Equals("harex64.dll", StringComparison.OrdinalIgnoreCase) ||
+              fileName.Equals("hareARM64.dll", StringComparison.OrdinalIgnoreCase) ||
+              fileName.Equals("hareARM64X.dll", StringComparison.OrdinalIgnoreCase) ||
+              fileName.Equals("hareARM.dll", StringComparison.OrdinalIgnoreCase) ||
               System.Text.RegularExpressions.Regex.IsMatch(
-                  fileName, @"^hare(x64)?\.dll\.old\.\d+$",
+                  fileName, @"^hare(?:x64|ARM64|ARM64X|ARM)?\.dll\.old\.\d+$",
                   System.Text.RegularExpressions.RegexOptions.IgnoreCase));
           if (isHareTsfDll) {
             byte[] header = new byte[4096];
             IntPtr read;
+            ushort machine = 0;
             uint ts = 0;
             uint soi = 0;
             ushort magic = 0;
@@ -638,6 +803,7 @@ namespace HarePostInstall {
               if (lfanew > 0 && lfanew + 24 + 60 <= read.ToInt64() &&
                   header[lfanew] == (byte)'P' && header[lfanew + 1] == (byte)'E' &&
                   header[lfanew + 2] == 0 && header[lfanew + 3] == 0) {
+                machine = BitConverter.ToUInt16(header, lfanew + 4);
                 ts = BitConverter.ToUInt32(header, lfanew + 8);
                 magic = BitConverter.ToUInt16(header, lfanew + 24);
                 soi = BitConverter.ToUInt32(header, lfanew + 24 + 56);
@@ -653,6 +819,7 @@ namespace HarePostInstall {
               Pid = pid,
               ProcessName = processName,
               MappedPath = mapped,
+              Machine = machine,
               TimeDateStamp = ts,
               SizeOfImage = soi,
               Magic = magic,
@@ -685,6 +852,28 @@ function Assert-NoStaleDeployer {
   }
 }
 
+function Resolve-ExpectedSettingsTitle {
+  param(
+    [string]$LanguageOverride = $null,
+    [Nullable[uint16]]$LangId = $null
+  )
+  $langVal = $LanguageOverride
+  if (-not $PSBoundParameters.ContainsKey('LanguageOverride')) {
+    $regVal = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Rime\Hare' -Name 'Language' -ErrorAction SilentlyContinue).Language
+    if ($null -ne $regVal) {
+      $langVal = [string]$regVal
+    }
+  }
+  if ($langVal -ceq 'chs') { return '紫毫设置' }
+  if ($langVal -ceq 'cht') { return '紫毫設定' }
+  if ($langVal -ceq 'eng') { return 'Hare Settings' }
+
+  $id = if ($null -ne $LangId) { [uint16]$LangId } else { [HarePostInstall.Native]::GetUserDefaultUILanguage() }
+  if ($id -in @([uint16]0x0804, [uint16]0x1004)) { return '紫毫设置' }
+  if ($id -in @([uint16]0x0404, [uint16]0x0C04, [uint16]0x1404)) { return '紫毫設定' }
+  return 'Hare Settings'
+}
+
 function Invoke-SettingsLaunchCheck {
   param(
     [Parameter(Mandatory = $true)][string]$ExePath,
@@ -696,7 +885,7 @@ function Invoke-SettingsLaunchCheck {
     throw "Missing HareDeployer binary: $ExePath"
   }
   $workDir = Split-Path -Parent $ExePath
-  $validTitles = @('紫毫设置', '紫毫設定', 'Hare Settings')
+  $expectedTitle = Resolve-ExpectedSettingsTitle
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $hProc = [IntPtr]::Zero
   $directProc = $null
@@ -725,10 +914,13 @@ function Invoke-SettingsLaunchCheck {
       if ([HarePostInstall.Native]::WaitProcessExit($hProc, 0, [ref]$prematureCode)) {
         throw ("Gate A FAIL [$Label $LaunchKind #$Iteration]: exited prematurely with code 0x{0:X8} (pid={1})" -f $prematureCode, $targetPid)
       }
-      $candidate = [HarePostInstall.Native]::ProbeSettingsWindow($targetPid)
+      $candidate = [HarePostInstall.Native]::ProbeSlintSettingsWindow($targetPid)
       $fgOk = ($LaunchKind -ne 'Direct') -or ($null -ne $candidate -and ($candidate.IsForeground -or $candidate.IsTopNonTopmostVisible))
-      if ($null -ne $candidate -and $candidate.Visible -and $candidate.Responsive -and $fgOk -and
-          ($validTitles -contains $candidate.Title) -and -not [string]::IsNullOrEmpty($candidate.WebViewChildClass)) {
+      if ($null -ne $candidate -and $candidate.Visible -and -not $candidate.Iconic -and $candidate.Responsive -and $fgOk -and
+          $candidate.HasWindowProp -and $candidate.HasReadyProp -and
+          $candidate.HasDropTargetProp -and $candidate.HasOleDropTargetInterface -and
+          $candidate.ClientWidth -gt 0 -and $candidate.ClientHeight -gt 0 -and
+          ($candidate.Title -ceq $expectedTitle) -and [string]::IsNullOrEmpty($candidate.WebViewChildClass)) {
         $probe = $candidate
         break
       }
@@ -736,13 +928,72 @@ function Invoke-SettingsLaunchCheck {
     }
 
     if ($null -eq $probe) {
-      $last = [HarePostInstall.Native]::ProbeSettingsWindow($targetPid)
+      $last = [HarePostInstall.Native]::ProbeSlintSettingsWindow($targetPid)
       $detail = if ($null -eq $last) {
-        'no HareCloudSyncSettings window created'
+        'no Hare.Settings.Slint.Window.v1 window created'
       } else {
-        "visible=$($last.Visible) title='$($last.Title)' responsive=$($last.Responsive) fg=$($last.IsForeground) topZ=$($last.IsTopNonTopmostVisible) webview='$($last.WebViewChildClass)'"
+        "visible=$($last.Visible) iconic=$($last.Iconic) title='$($last.Title)' expected='$expectedTitle' ready=$($last.HasReadyProp) drop=$($last.HasDropTargetProp)/$($last.HasOleDropTargetInterface) client=$($last.ClientWidth)x$($last.ClientHeight) responsive=$($last.Responsive) fg=$($last.IsForeground) topZ=$($last.IsTopNonTopmostVisible) webview='$($last.WebViewChildClass)'"
       }
       throw "Gate A FAIL [$Label $LaunchKind #$Iteration]: timed out after ${LaunchTimeoutSec}s ($detail)"
+    }
+
+    [void][HarePostInstall.Native]::MinimizeWindow($probe.Hwnd)
+    $minDeadline = [DateTime]::UtcNow.AddSeconds(3)
+    $minimized = $false
+    while ([DateTime]::UtcNow -lt $minDeadline) {
+      $mp = [HarePostInstall.Native]::ProbeSlintSettingsWindow($targetPid)
+      if ($null -ne $mp -and $mp.Iconic) {
+        $minimized = $true
+        break
+      }
+      Start-Sleep -Milliseconds 50
+    }
+    if (-not $minimized) {
+      throw "Gate A FAIL [$Label $LaunchKind #$Iteration]: window did not minimize before single-instance reactivation check"
+    }
+
+    $secondProc = $null
+    try {
+      $psi2 = New-Object System.Diagnostics.ProcessStartInfo
+      $psi2.FileName = $ExePath
+      $psi2.Arguments = '/settings'
+      $psi2.WorkingDirectory = $workDir
+      $psi2.UseShellExecute = $false
+      $secondProc = [System.Diagnostics.Process]::Start($psi2)
+      if (-not $secondProc.WaitForExit($LaunchTimeoutSec * 1000)) {
+        throw "Gate A FAIL [$Label $LaunchKind #$Iteration]: second /settings instance did not exit within ${LaunchTimeoutSec}s"
+      }
+      if ($secondProc.ExitCode -ne 0) {
+        throw ("Gate A FAIL [$Label $LaunchKind #$Iteration]: second /settings instance exited with code 0x{0:X8}" -f $secondProc.ExitCode)
+      }
+    } finally {
+      if ($null -ne $secondProc) {
+        if (-not $secondProc.HasExited) {
+          try { $secondProc.Kill() } catch {}
+          [void]$secondProc.WaitForExit(3000)
+        }
+        $secondProc.Dispose()
+      }
+    }
+
+    $restoreDeadline = [DateTime]::UtcNow.AddSeconds(5)
+    $restoredOk = $false
+    $lastWinCount = -1
+    $lastRestored = $null
+    while ([DateTime]::UtcNow -lt $restoreDeadline) {
+      $lastRestored = [HarePostInstall.Native]::ProbeSlintSettingsWindow($targetPid)
+      $lastWinCount = [HarePostInstall.Native]::CountSlintSettingsWindows()
+      if ($null -ne $lastRestored -and $lastRestored.Visible -and -not $lastRestored.Iconic -and $lastRestored.Responsive -and $lastWinCount -eq 1) {
+        $restoredOk = $true
+        break
+      }
+      Start-Sleep -Milliseconds 50
+    }
+    if (-not $restoredOk) {
+      $rVis = if ($null -ne $lastRestored) { $lastRestored.Visible } else { $false }
+      $rIconic = if ($null -ne $lastRestored) { $lastRestored.Iconic } else { $true }
+      $rResp = if ($null -ne $lastRestored) { $lastRestored.Responsive } else { $false }
+      throw "Gate A FAIL [$Label $LaunchKind #$Iteration]: single-instance reactivation failed (visible=$rVis iconic=$rIconic responsive=$rResp slintWindowCount=$lastWinCount)"
     }
 
     if (-not [HarePostInstall.Native]::PostClose($probe.Hwnd)) {
@@ -758,7 +1009,7 @@ function Invoke-SettingsLaunchCheck {
     }
 
     $sw.Stop()
-    Write-Host ("  [PASS] Gate A {0} {1} #{2}: pid={3} title='{4}' fg={5} topZ={6} webview={7} exit=0x00000000 ({8:N2}s)" -f $Label, $LaunchKind, $Iteration, $targetPid, $probe.Title, $probe.IsForeground, $probe.IsTopNonTopmostVisible, $probe.WebViewChildClass, $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+    Write-Host ("  [PASS] Gate A {0} {1} #{2}: pid={3} title='{4}' client={5}x{6} fg={7} topZ={8} ready=True drop=True/True reactivation=PASS webview=none exit=0x00000000 ({9:N2}s)" -f $Label, $LaunchKind, $Iteration, $targetPid, $probe.Title, $probe.ClientWidth, $probe.ClientHeight, $probe.IsForeground, $probe.IsTopNonTopmostVisible, $sw.Elapsed.TotalSeconds) -ForegroundColor Green
   } finally {
     if ($hProc -ne [IntPtr]::Zero) {
       [uint32]$checkCode = 0
@@ -896,9 +1147,16 @@ Write-Host "=== Hare Post-Install / Post-Build Verification (Mode=$Mode, Arch=$A
 $gateFailures = New-Object System.Collections.Generic.List[string]
 $staleHosts = @()
 
+$nativeArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+$isAmd64 = ($nativeArch -eq [System.Runtime.InteropServices.Architecture]::X64)
+$isArm64 = ($nativeArch -eq [System.Runtime.InteropServices.Architecture]::Arm64)
+$osArchName = if ($isArm64) { 'ARM64' } elseif ($isAmd64) { 'AMD64' } else { 'x86' }
+$hasSysArm32 = Test-Path -LiteralPath (Join-Path $env:WINDIR 'SysArm32\hare.dll')
+$regPaths = Resolve-HareInstallRegistryPaths -OsArch $osArchName
+
 $weaselRoot = $null
 if ($Mode -eq 'Installed') {
-  $regHare = 'HKLM:\SOFTWARE\WOW6432Node\Rime\Hare'
+  $regHare = $regPaths.HareKey
   if (-not (Test-Path -LiteralPath $regHare)) {
     throw "Missing Hare registry key: $regHare"
   }
@@ -939,12 +1197,10 @@ try {
 # --- Gate B: Compiled PE Menu Resource Parity ---
 Write-Host "`n--- Gate B: Compiled PE Menu Resource Parity ---" -ForegroundColor Cyan
 if ($Mode -eq 'Installed') {
-  foreach ($pair in @(
-    @{ Label = 'Installed-x64'; Tsf = "$env:WINDIR\System32\hare.dll"; Srv = (Join-Path $weaselRoot 'HareServer.exe') },
-    @{ Label = 'Installed-Win32'; Tsf = "$env:WINDIR\SysWOW64\hare.dll"; Srv = (Join-Path $weaselRoot 'HareServer.exe') }
-  )) {
+  $tsfPairsForMenu = Select-GateBInstalledTsfPairs -OsArch $osArchName -WinDir $env:WINDIR -RepoRoot $repoRoot -HasSysArm32 $hasSysArm32
+  foreach ($tp in $tsfPairsForMenu) {
     try {
-      Assert-MenuParity -Label $pair.Label -TsfDllPath $pair.Tsf -ServerExePath $pair.Srv
+      Assert-MenuParity -Label ("Installed-" + $tp.Role) -TsfDllPath $tp.Installed -ServerExePath (Join-Path $weaselRoot 'HareServer.exe')
     } catch {
       $msg = $_.Exception.Message
       $gateFailures.Add($msg)
@@ -976,7 +1232,7 @@ if ($Mode -eq 'Installed') {
 if ($Mode -eq 'Installed') {
   Write-Host "`n--- Gate C: Installed Disk & Host Mapping Check ---" -ForegroundColor Cyan
   $expectedDisplayVersion = Get-ExpectedDisplayVersion -VersionFilePath (Join-Path $repoRoot 'VERSION')
-  $uninstKey = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Hare'
+  $uninstKey = $regPaths.UninstallKey
   $displayVersion = (Get-ItemProperty -LiteralPath $uninstKey -Name 'DisplayVersion').DisplayVersion
   if ($displayVersion -ne $expectedDisplayVersion) {
     $msg = "Gate C FAIL: expected DisplayVersion=$expectedDisplayVersion, got '$displayVersion'"
@@ -986,11 +1242,14 @@ if ($Mode -eq 'Installed') {
     Write-Host "  [PASS] DisplayVersion=$displayVersion" -ForegroundColor Green
   }
 
-  $hashPairs = @(
-    @{ Name = 'System32\hare.dll'; Installed = "$env:WINDIR\System32\hare.dll"; Built = (Join-Path $repoRoot 'output\harex64.dll') },
-    @{ Name = 'SysWOW64\hare.dll'; Installed = "$env:WINDIR\SysWOW64\hare.dll"; Built = (Join-Path $repoRoot 'output\hare.dll') },
-    @{ Name = 'HareServer.exe'; Installed = (Join-Path $weaselRoot 'HareServer.exe'); Built = (Join-Path $repoRoot 'output\HareServer.exe') },
-    @{ Name = 'HareDeployer.exe'; Installed = (Join-Path $weaselRoot 'HareDeployer.exe'); Built = (Join-Path $repoRoot 'output\HareDeployer.exe') }
+  $atLeastWin11 = ([Environment]::OSVersion.Version.Build -ge 22000)
+  $expectedDeployerArch = Resolve-ExpectedInstalledDeployerArch -IsNativeAmd64 $isAmd64 -IsNativeArm64 $isArm64 -AtLeastWin11 $atLeastWin11
+  $builtDeployerDir = if ($expectedDeployerArch -eq 'x64') { Join-Path $repoRoot 'output' } else { Join-Path $repoRoot 'output\Win32' }
+  Write-Host "[INFO] Expected installed Deployer architecture: $expectedDeployerArch (OS=$osArchName, built dir: $builtDeployerDir)"
+
+  $tsfHashPairs = Resolve-GateCTsfFilePairs -OsArch $osArchName -WinDir $env:WINDIR -RepoRoot $repoRoot -HasSysArm32 $hasSysArm32
+  $hashPairs = @($tsfHashPairs) + @(
+    [PSCustomObject]@{ Role = 'Server'; Name = 'HareServer.exe'; Installed = (Join-Path $weaselRoot 'HareServer.exe'); Built = (Join-Path $builtDeployerDir 'HareServer.exe') }
   )
   foreach ($hp in $hashPairs) {
     $hInst = (Get-FileHash -Algorithm SHA256 -LiteralPath $hp.Installed).Hash
@@ -1004,8 +1263,38 @@ if ($Mode -eq 'Installed') {
     }
   }
 
-  $diskPeX64 = [HarePostInstall.Native]::ReadDiskPeHeader("$env:WINDIR\System32\hare.dll")
-  $diskPeX86 = [HarePostInstall.Native]::ReadDiskPeHeader("$env:WINDIR\SysWOW64\hare.dll")
+  $runtimeChecks = @()
+  foreach ($rtName in @('HareDeployer.exe', 'slint_cpp.dll', 'VCRUNTIME140.dll')) {
+    $instPath = Join-Path $weaselRoot $rtName
+    $builtPath = Join-Path $builtDeployerDir $rtName
+    $instPe = [HarePostInstall.Native]::ReadDiskPeHeader($instPath)
+    $runtimeChecks += [PSCustomObject]@{
+      Name             = $rtName
+      InstalledHash    = (Get-FileHash -Algorithm SHA256 -LiteralPath $instPath).Hash
+      BuiltHash        = (Get-FileHash -Algorithm SHA256 -LiteralPath $builtPath).Hash
+      InstalledMachine = $instPe.Machine
+    }
+  }
+  $rtEval = Evaluate-GateCSlintRuntime -ExpectedArch $expectedDeployerArch -FileChecks $runtimeChecks
+  if (-not $rtEval.Ok) {
+    foreach ($err in $rtEval.Errors) {
+      $msg = "Gate C FAIL: $err"
+      $gateFailures.Add($msg)
+      Write-Host "  [FAIL] $msg" -ForegroundColor Red
+    }
+  } else {
+    Write-Host ("  [PASS] Slint runtime & CRT parity + PE machine (0x{0:X4}): HareDeployer.exe, slint_cpp.dll, VCRUNTIME140.dll" -f $rtEval.ExpectedMachine) -ForegroundColor Green
+  }
+
+  $diskPeByRole = @{}
+  foreach ($tp in $tsfHashPairs) {
+    $diskPeByRole[$tp.Role] = [HarePostInstall.Native]::ReadDiskPeHeader($tp.Installed)
+  }
+  $diskPeX64 = $diskPeByRole['x64']
+  $diskPeX86 = $diskPeByRole['x86']
+  $diskPeArm64 = $diskPeByRole['ARM64']
+  $diskPeArm64X = $diskPeByRole['ARM64X']
+  $diskPeArm32 = $diskPeByRole['ARM32']
   $currentSessionId = (Get-Process -Id $PID).SessionId
   $sessionProcs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $currentSessionId -and $_.Id -ne 0 -and $_.Id -ne 4 } | Sort-Object ProcessName, Id)
   $checkedCount = 0
@@ -1014,7 +1303,7 @@ if ($Mode -eq 'Installed') {
 
   foreach ($proc in $sessionProcs) {
     $scan = [HarePostInstall.Native]::FindMappedHareModules($proc.Id, $proc.ProcessName)
-    $eval = Evaluate-GateCProcessScan -ScanResult $scan -DiskPeX64 $diskPeX64 -DiskPeX86 $diskPeX86
+    $eval = Evaluate-GateCProcessScan -ScanResult $scan -DiskPeX64 $diskPeX64 -DiskPeX86 $diskPeX86 -OsArch $osArchName -DiskPeArm64 $diskPeArm64 -DiskPeArm64X $diskPeArm64X -DiskPeArm32 $diskPeArm32
     if ($eval.IsChecked) {
       $checkedCount++
     } else {

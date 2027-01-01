@@ -1,0 +1,669 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { ComboBox, LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    FocusableLineEdit,
+    HareActionBanner,
+    HareBadge,
+    HareBanner,
+    HareCard,
+    HareCheckBox,
+    HareChip,
+    HareDangerButton,
+    HarePrimaryButton,
+    HareSecondaryButton,
+    HareToggleSwitch,
+    SyncedComboBox,
+} from "Components.slint";
+
+export struct PluginSwitchRow {
+    item-id: string,
+    name: string,
+    state-summary: string,
+    badge-text: string,
+    writable: bool,
+    options: [string],
+    selected-index: int,
+}
+
+export struct PluginLuaRow {
+    item-id: string,
+    kind-tag: string, // "P" | "F" | "T"
+    module-name: string,
+    ownership-badge: string,
+    paired: bool,
+    prescription: string,
+    enabled: bool,
+    writable: bool,
+    expanded: bool,
+}
+
+component SymbolsMainSection inherits VerticalLayout {
+    in property <bool> symbols-editable: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <bool> symbols-enabled: false;
+    in-out property <int> symbols-key-index: 2;
+    in property <string> symbols-key-conflict: "";
+    in property <string> symbols-ownership-badge: "";
+    in property <string> target-filename: "";
+    in property <string> symbols-diagnostic: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback symbols-enabled-toggled(bool);
+    callback symbols-key-selected(string);
+    callback focus-handled(string, bool);
+
+    spacing: 12px;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text { text: L10n.symbols-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+        HareBadge { text: L10n.badge-builtin-managed; tone: "accent"; }
+        if root.symbols-ownership-badge != "": HareBadge {
+            text: root.symbols-ownership-badge;
+            tone: root.symbols-enabled ? "ok" : "neutral";
+        }
+    }
+
+    HareCheckBox {
+        enabled: root.symbols-editable && !root.busy && root.interactive;
+        checked: root.symbols-enabled;
+        text: L10n.symbols-enable-label;
+        focus-id: "plugins-symbols-enabled";
+        focus-target: root.focus-target;
+        focus-gen: root.focus-gen;
+        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+        toggled => { root.symbols-enabled-toggled(!root.symbols-enabled); }
+    }
+    Text { text: L10n.symbols-enable-desc; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        Text { text: L10n.lbl-symbols-key; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+        ComboBox {
+            width: 96px;
+            height: Theme.control-h;
+            enabled: root.symbols-editable && !root.busy && root.interactive;
+            model: ["F6", "F7", "F8", "F9"];
+            current-index <=> root.symbols-key-index;
+            accessible-label: L10n.lbl-symbols-key;
+            selected(val) => { root.symbols-key-selected(val); }
+        }
+    }
+
+    if root.symbols-key-conflict != "": Text {
+        text: L10n.prefix-warn + " " + root.symbols-key-conflict;
+        color: Theme.status-warn;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    if root.target-filename != "": HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Text {
+            text: L10n.lbl-target-file;
+            color: Theme.fg-secondary;
+            font-family: Theme.font-sans;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.target-filename;
+            color: Theme.fg-secondary;
+            font-family: Theme.font-mono;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if root.symbols-diagnostic != "": Text {
+        text: L10n.prefix-error + " " + root.symbols-diagnostic;
+        color: Theme.status-error;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+component SymbolsPreviewCard inherits Rectangle {
+    in property <string> symbols-key-label: "F8";
+
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: Theme.bg-rail;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        alignment: start;
+
+        Text { text: L10n.symbols-preview-title; color: Theme.fg-secondary; font-size: 12px; font-weight: 600; }
+        Text { text: L10n.symbols-preview-line1; color: Theme.fg-primary; font-size: 13px; }
+        Text { text: L10n.symbols-preview-line2; color: Theme.fg-primary; font-size: 13px; }
+        Rectangle { height: 1px; background: Theme.border-subtle; }
+        Text {
+            text: "[" + root.symbols-key-label + "]  →  ① ② ③ ④ ⑤ → ⇒ ⇢";
+            color: Theme.accent-primary;
+            font-family: Theme.font-mono;
+            font-size: 12px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text { text: L10n.symbols-preview-hint; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+    }
+}
+
+export component PluginsView inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+
+    in property <bool> switch-guard-open: false;
+    in property <string> pending-schema-name: "";
+    in property <bool> recovery-locked: false;
+    in property <string> recovery-backup-path: "";
+    in property <bool> conflict-reload-required: false;
+    in property <bool> drift-locked: false;
+    in property <bool> reload-pending: false;
+    in property <bool> reload-failed: false;
+
+    // Symbol Candidates (hare.symbols)
+    in property <bool> symbols-editable: false;
+    in property <bool> symbols-conflict-locked: false;
+    in property <string> symbols-conflict-owner: "";
+    in property <bool> symbols-enabled: false;
+    in-out property <int> symbols-key-index: 2; // 0=F6, 1=F7, 2=F8, 3=F9
+    in property <string> symbols-key-label: "F8";
+    in property <string> symbols-key-conflict: "";
+    in property <string> symbols-ownership-badge: "";
+    in property <string> target-filename: "";
+    in property <string> symbols-diagnostic: "";
+
+    // Filter & Search
+    in-out property <string> search-query: "";
+    in property <int> filter-kind: 0; // 0=all, 1=switch, 2=P, 3=F, 4=T
+    in property <int> count-all: 0;
+    in property <int> count-switch: 0;
+    in property <int> count-p: 0;
+    in property <int> count-f: 0;
+    in property <int> count-t: 0;
+
+    // Switches & Lua
+    in property <bool> plugins-editable: false;
+    in property <bool> plugins-conflict-locked: false;
+    in property <string> plugins-conflict-owner: "";
+    in property <bool> paired-warning: false;
+    in property <int> sync-generation: 0;
+    in property <[PluginSwitchRow]> switches: [];
+    in property <[PluginLuaRow]> lua-components: [];
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    in property <int> focus-switch-index: -1;
+
+    callback focus-handled(string, bool);
+    callback switch-guard-stay();
+    callback switch-guard-discard();
+    callback reload-disk();
+    callback copy-path(string);
+
+    callback symbols-enabled-toggled(bool);
+    callback symbols-key-selected(string);
+    callback discard-other-edit-symbols();
+    callback discard-other-edit-plugins();
+    callback save-other-draft();
+
+    callback search-edited(string);
+    callback filter-changed(int);
+    callback switch-value-selected(string, int);
+    callback lua-toggled(string, bool);
+    callback lua-expand-toggled(string);
+
+    spacing: 16px;
+    alignment: start;
+
+    // Band 2 conditional guards
+    if root.switch-guard-open: HareActionBanner {
+        message: L10n.plugins-switch-guard-msg + " — " + root.pending-schema-name;
+        enabled: root.interactive;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            HarePrimaryButton {
+                text: L10n.btn-stay-schema;
+                compact: root.compact;
+                enabled: root.interactive;
+                clicked => { root.switch-guard-stay(); }
+            }
+            HareDangerButton {
+                text: L10n.btn-discard-switch;
+                compact: root.compact;
+                enabled: !root.busy && root.interactive;
+                clicked => { root.switch-guard-discard(); }
+            }
+        }
+    }
+
+    if root.recovery-locked: HareActionBanner {
+        severity: "recovery";
+        message: L10n.recovery-banner-msg;
+        detail: root.recovery-backup-path;
+        show-copy: root.recovery-backup-path != "";
+        copy-value: root.recovery-backup-path;
+        enabled: root.interactive;
+        copy-clicked(v) => { root.copy-path(v); }
+
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: !root.busy && root.interactive;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if !root.recovery-locked && root.conflict-reload-required: HareActionBanner {
+        message: L10n.conflict-reload-banner-msg;
+        enabled: root.interactive;
+
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: !root.busy && root.interactive;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if root.drift-locked: HareBanner { severity: "error"; message: L10n.drift-banner-msg; }
+    if root.reload-pending: HareBanner { severity: "warn"; message: L10n.dict-reload-pending; }
+    if root.reload-failed: HareBanner { severity: "error"; message: L10n.dict-reload-failed; }
+
+    // Card 1: Symbol Candidates (hare.symbols) 7 + 5 split
+    HareCard {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            if root.symbols-conflict-locked && root.symbols-conflict-owner == "plugins": HareActionBanner {
+                message: L10n.conflict-sym-by-plug;
+                enabled: root.interactive;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    HareSecondaryButton { text: L10n.btn-goto-plugins; compact: true; enabled: root.interactive; clicked => { root.filter-changed(0); } }
+                    HarePrimaryButton { text: L10n.btn-save-other-draft; compact: true; enabled: !root.busy && root.interactive; clicked => { root.save-other-draft(); } }
+                    HareSecondaryButton { text: L10n.btn-discard-other-edit; compact: true; enabled: !root.busy && root.interactive; clicked => { root.discard-other-edit-symbols(); } }
+                }
+            }
+
+            if root.symbols-conflict-locked && root.symbols-conflict-owner != "plugins": HareBanner {
+                severity: "warn";
+                message: L10n.conflict-banner-msg;
+                detail: root.symbols-conflict-owner;
+            }
+
+            if !compact: HorizontalLayout {
+                spacing: 16px;
+
+                SymbolsMainSection {
+                    horizontal-stretch: 7;
+                    symbols-editable: root.symbols-editable;
+                    busy: root.busy;
+                    interactive: root.interactive;
+                    symbols-enabled: root.symbols-enabled;
+                    symbols-key-index <=> root.symbols-key-index;
+                    symbols-key-conflict: root.symbols-key-conflict;
+                    symbols-ownership-badge: root.symbols-ownership-badge;
+                    target-filename: root.target-filename;
+                    symbols-diagnostic: root.symbols-diagnostic;
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    symbols-enabled-toggled(en) => { root.symbols-enabled-toggled(en); }
+                    symbols-key-selected(k) => { root.symbols-key-selected(k); }
+                }
+
+                SymbolsPreviewCard {
+                    horizontal-stretch: 5;
+                    symbols-key-label: root.symbols-key-label;
+                }
+            }
+
+            if compact: VerticalLayout {
+                spacing: 12px;
+
+                SymbolsMainSection {
+                    symbols-editable: root.symbols-editable;
+                    busy: root.busy;
+                    interactive: root.interactive;
+                    symbols-enabled: root.symbols-enabled;
+                    symbols-key-index <=> root.symbols-key-index;
+                    symbols-key-conflict: root.symbols-key-conflict;
+                    symbols-ownership-badge: root.symbols-ownership-badge;
+                    target-filename: root.target-filename;
+                    symbols-diagnostic: root.symbols-diagnostic;
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    symbols-enabled-toggled(en) => { root.symbols-enabled-toggled(en); }
+                    symbols-key-selected(k) => { root.symbols-key-selected(k); }
+                }
+
+                SymbolsPreviewCard {
+                    symbols-key-label: root.symbols-key-label;
+                }
+            }
+        }
+    }
+
+    // Search & Category Filter Bar
+    if !compact: HorizontalLayout {
+        spacing: 12px;
+        alignment: space-between;
+
+        FocusableLineEdit {
+            horizontal-stretch: 7;
+            height: Theme.control-h;
+            enabled: root.interactive;
+            text <=> root.search-query;
+            placeholder-text: L10n.plugins-filter-ph;
+            accessible-label: L10n.plugins-filter-ph;
+            focus-id: "plugins-search";
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            edited => { root.search-edited(root.search-query); }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 5;
+            spacing: 4px;
+            alignment: end;
+            HareChip { label: L10n.filter-all + " (" + root.count-all + ")"; selected: root.filter-kind == 0; enabled: root.interactive; clicked => { root.filter-changed(0); } }
+            HareChip { label: L10n.filter-switch + " (" + root.count-switch + ")"; selected: root.filter-kind == 1; enabled: root.interactive; clicked => { root.filter-changed(1); } }
+            HareChip { label: "P (" + root.count-p + ")"; selected: root.filter-kind == 2; enabled: root.interactive; clicked => { root.filter-changed(2); } }
+            HareChip { label: "F (" + root.count-f + ")"; selected: root.filter-kind == 3; enabled: root.interactive; clicked => { root.filter-changed(3); } }
+            HareChip { label: "T (" + root.count-t + ")"; selected: root.filter-kind == 4; enabled: root.interactive; clicked => { root.filter-changed(4); } }
+        }
+    }
+
+    if compact: VerticalLayout {
+        spacing: 8px;
+        FocusableLineEdit {
+            height: Theme.control-h;
+            enabled: root.interactive;
+            text <=> root.search-query;
+            placeholder-text: L10n.plugins-filter-ph;
+            accessible-label: L10n.plugins-filter-ph;
+            focus-id: "plugins-search";
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            edited => { root.search-edited(root.search-query); }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            HareChip { label: L10n.filter-all + " (" + root.count-all + ")"; selected: root.filter-kind == 0; enabled: root.interactive; clicked => { root.filter-changed(0); } }
+            HareChip { label: L10n.filter-switch + " (" + root.count-switch + ")"; selected: root.filter-kind == 1; enabled: root.interactive; clicked => { root.filter-changed(1); } }
+            HareChip { label: "P (" + root.count-p + ")"; selected: root.filter-kind == 2; enabled: root.interactive; clicked => { root.filter-changed(2); } }
+            HareChip { label: "F (" + root.count-f + ")"; selected: root.filter-kind == 3; enabled: root.interactive; clicked => { root.filter-changed(3); } }
+            HareChip { label: "T (" + root.count-t + ")"; selected: root.filter-kind == 4; enabled: root.interactive; clicked => { root.filter-changed(4); } }
+        }
+    }
+
+    // Cross-draft conflict banner for Switches & Lua when Symbols or another workspace holds target
+    if root.plugins-conflict-locked && root.plugins-conflict-owner == "symbols": HareActionBanner {
+        message: L10n.conflict-plug-by-sym;
+        enabled: root.interactive;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            HarePrimaryButton { text: L10n.btn-save-other-draft; compact: true; enabled: !root.busy && root.interactive; clicked => { root.save-other-draft(); } }
+            HareSecondaryButton { text: L10n.btn-discard-other-edit; compact: true; enabled: !root.busy && root.interactive; clicked => { root.discard-other-edit-plugins(); } }
+        }
+    }
+
+    if root.plugins-conflict-locked && root.plugins-conflict-owner != "symbols": HareBanner {
+        severity: "warn";
+        message: L10n.conflict-banner-msg;
+        detail: root.plugins-conflict-owner;
+    }
+
+    // Card 2: Schema Switches
+    HareCard {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: L10n.plugins-switches-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                HareBadge { text: root.switches.length + L10n.dict-count-suffix; }
+            }
+            Text { text: L10n.plugins-switches-hint; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+
+            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+            if root.switches.length == 0: Text {
+                text: L10n.plugins-switches-empty;
+                color: Theme.fg-secondary;
+                font-size: 12px;
+            }
+
+            if root.switches.length > 0: switches-list := ListView {
+                height: min(192px, max(48px, root.switches.length * 48px));
+                property <int> _focus-gen: root.focus-gen;
+                property <int> _focus-switch-index: root.focus-switch-index;
+
+                init => {
+                    if (root.focus-switch-index >= 0) {
+                        self.content-y = min(0px, -root.focus-switch-index * 48px);
+                    }
+                }
+                changed _focus-gen => {
+                    if (root.focus-switch-index >= 0) {
+                        self.content-y = min(0px, -root.focus-switch-index * 48px);
+                    }
+                }
+                changed _focus-switch-index => {
+                    if (root.focus-switch-index >= 0) {
+                        self.content-y = min(0px, -root.focus-switch-index * 48px);
+                    }
+                }
+
+                for sw[idx] in root.switches: Rectangle {
+                    height: 48px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text { text: sw.name; color: Theme.fg-primary; font-size: Theme.type-body-strong; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                                if sw.badge-text != "": HareBadge { text: sw.badge-text; }
+                            }
+                            if sw.state-summary != "": Text { text: sw.state-summary; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            SyncedComboBox {
+                                width: compact ? 132px : 168px;
+                                height: Theme.control-h;
+                                enabled: root.plugins-editable && sw.writable && !root.busy && root.interactive;
+                                model: sw.options;
+                                authoritative-index: sw.selected-index;
+                                sync-generation: root.sync-generation;
+                                accessible-label: L10n.a11y-switch-select + " " + sw.name;
+                                focus-id: sw.item-id;
+                                focus-target: root.focus-target;
+                                focus-gen: root.focus-gen;
+                                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                                selected(_) => { root.switch-value-selected(sw.item-id, self.current-index); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Card 3: Lua Components
+    HareCard {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: L10n.plugins-lua-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                HareBadge { text: root.lua-components.length + L10n.dict-count-suffix; }
+            }
+            Text { text: L10n.plugins-lua-hint; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+
+            if root.paired-warning: HareBanner {
+                severity: "warn";
+                message: L10n.plugins-paired-warn;
+            }
+
+            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+            if root.lua-components.length == 0: Text {
+                text: L10n.plugins-lua-empty;
+                color: Theme.fg-secondary;
+                font-size: 12px;
+            }
+
+            if root.lua-components.length > 0: VerticalLayout {
+                spacing: 4px;
+                for lc[idx] in root.lua-components: Rectangle {
+                    height: max(52px, lua-row-content.preferred-height);
+                    clip: true;
+                    border-radius: Theme.radius-sm;
+
+                    lua-row-content := VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            // Left group: [P/F/T] + module name + ownership/paired badges stay tightly grouped.
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    HareBadge { text: lc.kind-tag; tone: "accent"; }
+                                }
+                                Text {
+                                    text: lc.module-name;
+                                    color: Theme.fg-primary;
+                                    font-size: Theme.type-body-strong;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    min-width: 0px;
+                                    horizontal-stretch: 0;
+                                }
+                                if lc.ownership-badge != "": VerticalLayout {
+                                    alignment: center;
+                                    HareBadge { text: lc.ownership-badge; }
+                                }
+                                if lc.paired: VerticalLayout {
+                                    alignment: center;
+                                    HareBadge { text: L10n.badge-paired; tone: "accent"; }
+                                }
+                                Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                            }
+
+                            // Right group: expand expression button + switch.
+                            HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                alignment: end;
+                                VerticalLayout {
+                                    alignment: center;
+                                    HareSecondaryButton {
+                                        text: lc.expanded ? L10n.btn-collapse-expr : L10n.btn-expand-expr;
+                                        compact: true;
+                                        enabled: root.interactive;
+                                        focus-id: !(root.plugins-editable && lc.writable) ? lc.item-id : "";
+                                        focus-target: root.focus-target;
+                                        focus-gen: root.focus-gen;
+                                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                                        clicked => { root.lua-expand-toggled(lc.item-id); }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HareToggleSwitch {
+                                        checked: lc.enabled;
+                                        enabled: root.plugins-editable && lc.writable && !root.busy && root.interactive;
+                                        accessible-name: L10n.a11y-toggle-lua + " " + lc.module-name;
+                                        focus-id: (root.plugins-editable && lc.writable) ? lc.item-id : "";
+                                        focus-target: root.focus-target;
+                                        focus-gen: root.focus-gen;
+                                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                                        toggled(next) => { root.lua-toggled(lc.item-id, next); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if lc.expanded: Rectangle {
+                            clip: true;
+                            border-radius: Theme.radius-sm;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+                            background: Theme.bg-rail;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: lc.prescription;
+                                    color: Theme.fg-primary;
+                                    font-family: Theme.font-mono;
+                                    font-size: 12px;
+                                    wrap: char-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

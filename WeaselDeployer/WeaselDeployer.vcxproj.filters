@@ -69,9 +69,6 @@
     <ClInclude Include="SymbolSettings.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="SettingsResources.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="CustomYamlPatch.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -94,9 +91,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="ExternalRimeTools.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="SettingsHandoff.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="SchemasPanel.h">
@@ -124,6 +118,21 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="SettingsAppearance.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="NativeSettingsWindow.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SettingsBindings.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PreviewImageAdapter.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SettingsDropTarget.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SettingsProduction.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="SettingsRime.h">
@@ -206,9 +215,6 @@
     <ClCompile Include="SymbolSettings.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="SettingsResources.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="CustomYamlPatch.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -231,9 +237,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ExternalRimeTools.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="SettingsHandoff.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SchemasPanel.cpp">
@@ -261,6 +264,21 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SettingsAppearance.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="NativeSettingsWindow.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SettingsBindings.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="PreviewImageAdapter.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SettingsDropTarget.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SettingsProduction.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SettingsRime.cpp">
@@ -301,72 +319,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\resource\weasel.ico">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="settings.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="skin-panel.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="skin-panel.css">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="skin-panel.js">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="import-panel.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="import-panel.css">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="import-panel.js">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="plugins-panel.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="plugins-panel.css">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="plugins-panel.js">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="plugin-catalog.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="plugin-catalog.css">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="plugin-catalog.js">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="schemas-panel.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="schemas-panel.css">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="schemas-panel.js">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="appearance-panel.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="appearance-panel.css">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="appearance-panel.js">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="general-panel.html">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="general-panel.css">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="general-panel.js">
       <Filter>Resource Files</Filter>
     </None>
   </ItemGroup>

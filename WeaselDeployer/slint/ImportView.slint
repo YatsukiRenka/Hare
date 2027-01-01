@@ -1,0 +1,877 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    HareActionBanner,
+    HareBadge,
+    HareCard,
+    HareCheckBox,
+    HarePathWell,
+    HareProgressBar,
+    HareRadioOption,
+    HareSecondaryButton,
+} from "Components.slint";
+
+export struct ImportCategoryRow {
+    id: int,  // 0=config, 1=dicts, 2=opencc, 3=skins, 4=snapshots, 5=lua, 6=gram
+    label: string,
+    selected: bool,
+    count-text: string,
+    size-text: string,
+}
+
+export struct ImportDetailItem {
+    category: string,
+    path: string,
+    size-text: string,
+    action-label: string,
+    action-tone: string,  // "neutral", "accent", "ok", "warn", "error"
+}
+
+component ImportStatTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> tone: "neutral";
+
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: Theme.bg-rail;
+    min-height: 56px;
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 4px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: Theme.fg-secondary;
+            font-size: 12px;
+            overflow: elide;
+        }
+        Text {
+            text: root.value;
+            color: root.tone == "error" ? Theme.status-error :
+                   root.tone == "warn" ? Theme.status-warn :
+                   root.tone == "ok" ? Theme.status-ok : Theme.fg-primary;
+            font-size: 16px;
+            font-weight: 600;
+            overflow: elide;
+        }
+    }
+}
+
+component ImportFactCell inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> mono: false;
+
+    min-width: 0px;
+    spacing: 2px;
+    Text {
+        min-width: 0px;
+        text: root.label;
+        color: Theme.fg-secondary;
+        font-size: 12px;
+    }
+    Text {
+        min-width: 0px;
+        text: root.value;
+        color: Theme.fg-primary;
+        font-family: root.mono ? Theme.font-mono : Theme.font-sans;
+        font-size: 12px;
+        wrap: root.mono ? char-wrap : word-wrap;
+    }
+}
+
+component ImportStagePill inherits Rectangle {
+    in property <int> idx;
+    in property <string> label;
+    in property <int> current-stage;
+
+    private property <bool> is-done: root.idx < root.current-stage;
+    private property <bool> is-cur: root.idx == root.current-stage;
+
+    height: 24px;
+    clip: true;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: root.is-cur ? Theme.accent-primary : (root.is-done ? Theme.status-ok : Theme.border-subtle);
+    background: root.is-cur ? Theme.bg-selected : (root.is-done ? Theme.status-ok-bg : Theme.bg-rail);
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        alignment: center;
+        Text {
+            text: root.idx + ". " + root.label;
+            color: root.is-cur ? Theme.fg-on-selected : (root.is-done ? Theme.status-ok : Theme.fg-secondary);
+            font-size: 12px;
+            font-weight: root.is-cur ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ImportView inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+
+    // 0=Idle, 1=Empty/LevelDB, 2=PlanReview, 3=Progress, 4=Result
+    in property <int> stage: 0;
+
+    in property <string> target-dir: "";
+    in property <string> weasel-source-dir: "";
+    in property <bool> weasel-source-available: false;
+    in property <int> source-kind: 0;  // 0=weasel, 1=custom
+    in property <string> custom-source-dir: "";
+
+    in property <bool> drift-locked: false;
+    in property <bool> shared-dir-blocked: false;
+    in property <bool> unresolved-journal-blocked: false;
+    in property <string> unresolved-journal-dir: "";
+    in property <string> error-message: "";
+
+    in property <bool> leveldb-only: false;
+    in property <string> stat-selected: "0";
+    in property <string> stat-conflicts: "0";
+    in property <string> stat-excluded: "0";
+    in property <string> stat-space: "0 B";
+    in property <int> conflict-policy: 0;  // 0=keep, 1=replace
+    in property <bool> details-expanded: false;
+    in property <[ImportCategoryRow]> categories: [];
+    in property <[ImportDetailItem]> detail-rows: [];
+
+    in property <string> fact-source: "";
+    in property <string> fact-target: "";
+    in property <string> fact-add-merge: "0";
+    in property <string> fact-replace: "0";
+    in property <string> fact-space: "";
+    in property <string> fact-backup: "";
+    in property <bool> requires-lua-trust: false;
+    in property <bool> trust-lua-confirmed: false;
+    in property <bool> space-sufficient: true;
+    in property <string> dirty-draft-workspaces: "";
+
+    in property <int> progress-stage-index: 1;
+    in property <string> progress-phase-label: "";
+    in property <string> progress-count-text: "";
+    in property <float> progress-ratio: 0.0;
+    in property <bool> progress-cancellable: true;
+
+    in property <string> result-badge-text: "";
+    in property <string> result-badge-tone: "neutral";
+    in property <string> result-summary: "";
+    in property <string> res-published: "0";
+    in property <string> res-backed-up: "0";
+    in property <string> res-skipped: "0";
+    in property <string> res-dict-ok: "0";
+    in property <string> res-dict-fail: "0";
+    in property <string> res-dict-unattempted: "0";
+    in property <string> res-backup-dir: "";
+    in property <string> res-journal-path: "";
+    in property <bool> res-recovery-required: false;
+    in property <bool> res-reload-pending: false;
+    in property <string> res-affected-text: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    callback focus-handled(string, bool);
+    callback source-kind-selected(int);
+    callback pick-folder-clicked();
+    callback category-toggled(int, bool);
+    callback conflict-policy-selected(int);
+    callback toggle-details();
+    callback lua-trust-toggled(bool);
+    callback goto-dirty-draft();
+    callback copy-path(string);
+
+    spacing: 12px;
+
+    // Band 2 conditional blockers
+    if root.drift-locked: HareActionBanner {
+        severity: "error";
+        message: L10n.drift-banner-msg;
+        enabled: root.interactive;
+    }
+
+    if root.unresolved-journal-blocked: HareActionBanner {
+        severity: "recovery";
+        message: L10n.imp-journal-blocked;
+        enabled: root.interactive;
+        if root.unresolved-journal-dir != "": HarePathWell {
+            path-text: root.unresolved-journal-dir;
+            enabled: root.interactive;
+            copy-clicked(v) => { root.copy-path(v); }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            Text { text: L10n.imp-rec-step1; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+            Text { text: L10n.imp-rec-step2; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+            Text { text: L10n.imp-rec-step3; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+        }
+    }
+
+    if root.shared-dir-blocked: HareActionBanner {
+        severity: "error";
+        message: L10n.imp-shared-blocked;
+        enabled: root.interactive;
+    }
+
+    if root.stage != 3 && root.dirty-draft-workspaces != "": HareActionBanner {
+        severity: "warn";
+        message: L10n.imp-dirty-conflict-prefix + root.dirty-draft-workspaces;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: end;
+            HareSecondaryButton {
+                text: L10n.imp-btn-goto-draft;
+                compact: true;
+                enabled: root.interactive;
+                clicked => { root.goto-dirty-draft(); }
+            }
+        }
+    }
+
+    if root.error-message != "": HareActionBanner {
+        severity: "error";
+        message: root.error-message;
+        enabled: root.interactive;
+    }
+
+    // Persistent Top Directory Overview (6+6 / stacked at 680px)
+    if !root.compact: HorizontalLayout {
+        spacing: 12px;
+
+        HareCard {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                alignment: start;
+                Text { text: L10n.imp-card-target; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                HarePathWell {
+                    path-text: root.target-dir;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+            }
+        }
+
+        HareCard {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                alignment: start;
+                Text { text: L10n.imp-card-source; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                HareRadioOption {
+                    label: L10n.imp-src-weasel;
+                    selected: root.source-kind == 0;
+                    enabled: !root.busy && root.interactive;
+                    focus-id: "import-source";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    clicked => { root.source-kind-selected(0); }
+                }
+                if root.source-kind == 0: HarePathWell {
+                    path-text: root.weasel-source-available ? root.weasel-source-dir : "";
+                    empty-text: L10n.imp-src-missing;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+                HareRadioOption {
+                    label: L10n.imp-src-custom;
+                    selected: root.source-kind == 1;
+                    enabled: !root.busy && root.interactive;
+                    clicked => { root.source-kind-selected(1); }
+                }
+                if root.source-kind == 1: HarePathWell {
+                    path-text: root.custom-source-dir;
+                    empty-text: L10n.imp-src-missing;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    HareSecondaryButton {
+                        text: L10n.imp-btn-pick-folder;
+                        compact: true;
+                        enabled: !root.busy && root.interactive;
+                        focus-id: "import-pick";
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        clicked => { root.pick-folder-clicked(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.compact: VerticalLayout {
+        spacing: 12px;
+        HareCard {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: L10n.imp-card-target; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                HarePathWell {
+                    path-text: root.target-dir;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+            }
+        }
+        HareCard {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: L10n.imp-card-source; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                HareRadioOption {
+                    label: L10n.imp-src-weasel;
+                    selected: root.source-kind == 0;
+                    enabled: !root.busy && root.interactive;
+                    focus-id: "import-source";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    clicked => { root.source-kind-selected(0); }
+                }
+                if root.source-kind == 0: HarePathWell {
+                    path-text: root.weasel-source-available ? root.weasel-source-dir : "";
+                    empty-text: L10n.imp-src-missing;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+                HareRadioOption {
+                    label: L10n.imp-src-custom;
+                    selected: root.source-kind == 1;
+                    enabled: !root.busy && root.interactive;
+                    clicked => { root.source-kind-selected(1); }
+                }
+                if root.source-kind == 1: HarePathWell {
+                    path-text: root.custom-source-dir;
+                    empty-text: L10n.imp-src-missing;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    HareSecondaryButton {
+                        text: L10n.imp-btn-pick-folder;
+                        compact: true;
+                        enabled: !root.busy && root.interactive;
+                        focus-id: "import-pick";
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        clicked => { root.pick-folder-clicked(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Stage 0: Idle
+    if root.stage == 0: HareCard {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            Text { text: L10n.imp-idle-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+            Text { text: L10n.imp-idle-body; color: Theme.fg-secondary; font-size: 13px; wrap: word-wrap; }
+        }
+    }
+
+    // Stage 1: Empty / LevelDB-only
+    if root.stage == 1: HareCard {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text {
+                text: root.leveldb-only ? L10n.imp-leveldb-heading : L10n.imp-empty-title;
+                color: Theme.fg-primary;
+                font-size: Theme.type-section-title;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if !root.leveldb-only: Text {
+                text: L10n.imp-empty-body;
+                color: Theme.fg-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if root.leveldb-only: VerticalLayout {
+                spacing: 8px;
+                HareActionBanner {
+                    severity: "warn";
+                    message: L10n.imp-leveldb-title;
+                    enabled: root.interactive;
+                    Text { text: L10n.imp-leveldb-step1; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L10n.imp-leveldb-step2; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L10n.imp-leveldb-step3; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+
+    // Stage 2: Plan Review
+    if root.stage == 2: VerticalLayout {
+        spacing: 12px;
+
+        // 4-stat summary strip (4x1 / 2x2 at 680px)
+        HareCard {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                if !root.compact: HorizontalLayout {
+                    spacing: 8px;
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-selected; value: root.stat-selected; }
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-conflicts; value: root.stat-conflicts; tone: root.stat-conflicts == "0" ? "neutral" : "warn"; }
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-excluded; value: root.stat-excluded; }
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-space; value: root.stat-space; tone: root.space-sufficient ? "neutral" : "error"; }
+                }
+
+                if root.compact: VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-selected; value: root.stat-selected; }
+                        ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-conflicts; value: root.stat-conflicts; tone: root.stat-conflicts == "0" ? "neutral" : "warn"; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-excluded; value: root.stat-excluded; }
+                        ImportStatTile { horizontal-stretch: 1; label: L10n.imp-stat-space; value: root.stat-space; tone: root.space-sufficient ? "neutral" : "error"; }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    HareSecondaryButton {
+                        text: root.details-expanded ? L10n.imp-btn-collapse-details : L10n.imp-btn-expand-details;
+                        compact: true;
+                        enabled: root.interactive;
+                        clicked => { root.toggle-details(); }
+                    }
+                }
+            }
+        }
+
+        // Options 7/12 Categories + 5/12 Conflict Policy
+        if !root.compact: HorizontalLayout {
+            spacing: 12px;
+
+            HareCard {
+                horizontal-stretch: 7;
+                min-width: 0px;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 4px;
+                    Text { text: L10n.imp-card-categories; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                    Rectangle { height: 4px; }
+                    for cat in root.categories: HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        HareCheckBox {
+                            horizontal-stretch: 1;
+                            text: cat.label;
+                            checked: cat.selected;
+                            enabled: !root.busy && root.interactive;
+                            toggled => { root.category-toggled(cat.id, !cat.selected); }
+                        }
+                        Text {
+                            width: 64px;
+                            text: cat.count-text;
+                            color: Theme.fg-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 72px;
+                            text: cat.size-text;
+                            color: Theme.fg-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            HareCard {
+                horizontal-stretch: 5;
+                min-width: 0px;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    Text { text: L10n.imp-card-conflict; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                    HareRadioOption {
+                        label: L10n.imp-pol-keep;
+                        selected: root.conflict-policy == 0;
+                        enabled: !root.busy && root.interactive;
+                        clicked => { root.conflict-policy-selected(0); }
+                    }
+                    HareRadioOption {
+                        label: L10n.imp-pol-replace;
+                        selected: root.conflict-policy == 1;
+                        enabled: !root.busy && root.interactive;
+                        clicked => { root.conflict-policy-selected(1); }
+                    }
+                    Rectangle { height: 4px; }
+                    Text { text: L10n.imp-pol-note1; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L10n.imp-pol-note2; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L10n.imp-pol-note3; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+        }
+
+        if root.compact: VerticalLayout {
+            spacing: 12px;
+            HareCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 4px;
+                    Text { text: L10n.imp-card-categories; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                    for cat in root.categories: HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        HareCheckBox {
+                            horizontal-stretch: 1;
+                            text: cat.label;
+                            checked: cat.selected;
+                            enabled: !root.busy && root.interactive;
+                            toggled => { root.category-toggled(cat.id, !cat.selected); }
+                        }
+                        Text {
+                            width: 56px;
+                            text: cat.count-text;
+                            color: Theme.fg-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 68px;
+                            text: cat.size-text;
+                            color: Theme.fg-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            HareCard {
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    Text { text: L10n.imp-card-conflict; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                    HareRadioOption {
+                        label: L10n.imp-pol-keep;
+                        selected: root.conflict-policy == 0;
+                        enabled: !root.busy && root.interactive;
+                        clicked => { root.conflict-policy-selected(0); }
+                    }
+                    HareRadioOption {
+                        label: L10n.imp-pol-replace;
+                        selected: root.conflict-policy == 1;
+                        enabled: !root.busy && root.interactive;
+                        clicked => { root.conflict-policy-selected(1); }
+                    }
+                    Text { text: L10n.imp-pol-note1; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L10n.imp-pol-note2; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L10n.imp-pol-note3; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+        }
+
+        // Collapsible virtualized 4-column file details table
+        if root.details-expanded && root.detail-rows.length > 0: HareCard {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+
+                HorizontalLayout {
+                    height: 28px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Text { width: 96px; text: L10n.imp-col-cat; color: Theme.fg-secondary; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: L10n.imp-col-path; color: Theme.fg-secondary; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                    Text { width: 84px; text: L10n.imp-col-size; color: Theme.fg-secondary; font-size: 12px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                    Text { width: 108px; text: L10n.imp-col-action; color: Theme.fg-secondary; font-size: 12px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                Rectangle {
+                    height: min(256px, max(96px, root.detail-rows.length * 32px));
+                    clip: true;
+
+                    ListView {
+                        for d in root.detail-rows: HorizontalLayout {
+                            height: 32px;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Text {
+                                width: 96px;
+                                text: d.category;
+                                color: Theme.fg-secondary;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: d.path;
+                                color: Theme.fg-primary;
+                                font-family: Theme.font-mono;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: 84px;
+                                text: d.size-text;
+                                color: Theme.fg-secondary;
+                                font-family: Theme.font-mono;
+                                font-size: 12px;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                width: 108px;
+                                alignment: end;
+                                VerticalLayout {
+                                    alignment: center;
+                                    HareBadge { text: d.action-label; tone: d.action-tone; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Final confirmation card
+        HareCard {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text { text: L10n.imp-confirm-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+
+                // Fact grid: balanced 3-row layout on desktop (prevents mid-token wraps),
+                // full-width path rows + 2-col short facts on compact 680px.
+                if !root.compact: VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        ImportFactCell { horizontal-stretch: 1; label: L10n.imp-fact-source; value: root.fact-source; mono: true; }
+                        ImportFactCell { horizontal-stretch: 1; label: L10n.imp-fact-target; value: root.fact-target; mono: true; }
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        ImportFactCell { horizontal-stretch: 1; label: L10n.imp-fact-add; value: root.fact-add-merge; }
+                        ImportFactCell { horizontal-stretch: 1; label: L10n.imp-fact-replace; value: root.fact-replace; }
+                        ImportFactCell { horizontal-stretch: 2; label: L10n.imp-fact-space; value: root.fact-space; mono: true; }
+                    }
+                    ImportFactCell { label: L10n.imp-fact-backup; value: root.fact-backup; mono: true; }
+                }
+
+                if root.compact: VerticalLayout {
+                    spacing: 8px;
+                    ImportFactCell { label: L10n.imp-fact-source; value: root.fact-source; mono: true; }
+                    ImportFactCell { label: L10n.imp-fact-target; value: root.fact-target; mono: true; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        ImportFactCell { horizontal-stretch: 1; label: L10n.imp-fact-add; value: root.fact-add-merge; }
+                        ImportFactCell { horizontal-stretch: 1; label: L10n.imp-fact-replace; value: root.fact-replace; }
+                    }
+                    ImportFactCell { label: L10n.imp-fact-space; value: root.fact-space; mono: true; }
+                    ImportFactCell { label: L10n.imp-fact-backup; value: root.fact-backup; mono: true; }
+                }
+
+                HareActionBanner {
+                    severity: "info";
+                    message: L10n.imp-cloud-isolation;
+                    enabled: root.interactive;
+                }
+
+                if !root.space-sufficient: HareActionBanner {
+                    severity: "error";
+                    message: L10n.imp-space-error;
+                    enabled: root.interactive;
+                }
+
+                if root.requires-lua-trust: HareCheckBox {
+                    text: L10n.imp-lua-trust-check;
+                    checked: root.trust-lua-confirmed;
+                    enabled: !root.busy && root.interactive;
+                    toggled => { root.lua-trust-toggled(!root.trust-lua-confirmed); }
+                }
+            }
+        }
+    }
+
+    // Stage 3: Progress (7-stage stepper + brand-purple HareProgressBar)
+    if root.stage == 3: HareCard {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: L10n.imp-prog-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                HareBadge { text: L10n.imp-prog-stage-prefix + root.progress-stage-index + " / 7"; tone: "accent"; }
+            }
+
+            if !root.compact: HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                ImportStagePill { idx: 1; label: L10n.imp-st-1; current-stage: root.progress-stage-index; }
+                ImportStagePill { idx: 2; label: L10n.imp-st-2; current-stage: root.progress-stage-index; }
+                ImportStagePill { idx: 3; label: L10n.imp-st-3; current-stage: root.progress-stage-index; }
+                ImportStagePill { idx: 4; label: L10n.imp-st-4; current-stage: root.progress-stage-index; }
+                ImportStagePill { idx: 5; label: L10n.imp-st-5; current-stage: root.progress-stage-index; }
+                ImportStagePill { idx: 6; label: L10n.imp-st-6; current-stage: root.progress-stage-index; }
+                ImportStagePill { idx: 7; label: L10n.imp-st-7; current-stage: root.progress-stage-index; }
+            }
+
+            if root.compact: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    ImportStagePill { idx: 1; label: L10n.imp-st-1; current-stage: root.progress-stage-index; }
+                    ImportStagePill { idx: 2; label: L10n.imp-st-2; current-stage: root.progress-stage-index; }
+                    ImportStagePill { idx: 3; label: L10n.imp-st-3; current-stage: root.progress-stage-index; }
+                    ImportStagePill { idx: 4; label: L10n.imp-st-4; current-stage: root.progress-stage-index; }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    ImportStagePill { idx: 5; label: L10n.imp-st-5; current-stage: root.progress-stage-index; }
+                    ImportStagePill { idx: 6; label: L10n.imp-st-6; current-stage: root.progress-stage-index; }
+                    ImportStagePill { idx: 7; label: L10n.imp-st-7; current-stage: root.progress-stage-index; }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: root.progress-phase-label; color: Theme.fg-primary; font-size: 13px; }
+                Text { text: root.progress-count-text; color: Theme.fg-secondary; font-family: Theme.font-mono; font-size: 12px; }
+            }
+
+            HareProgressBar {
+                progress: root.progress-ratio;
+                indeterminate: root.progress-count-text == "";
+                accessible-name: root.progress-phase-label;
+            }
+
+            HareActionBanner {
+                severity: root.progress-cancellable ? "info" : "warn";
+                message: root.progress-cancellable ? L10n.imp-prog-cancellable : L10n.imp-prog-protected;
+                enabled: root.interactive;
+            }
+        }
+    }
+
+    // Stage 4: Result & Recovery
+    if root.stage == 4: HareCard {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: L10n.imp-res-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                HareBadge { text: root.result-badge-text; tone: root.result-badge-tone; }
+            }
+
+            if root.result-summary != "": Text {
+                text: root.result-summary;
+                color: Theme.fg-primary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            // 2x3 result counts grid
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-res-published; value: root.res-published; }
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-res-backed-up; value: root.res-backed-up; }
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-res-skipped; value: root.res-skipped; }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-res-dict-ok; value: root.res-dict-ok; tone: root.res-dict-ok == "0" ? "neutral" : "ok"; }
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-res-dict-fail; value: root.res-dict-fail; tone: root.res-dict-fail == "0" ? "neutral" : "error"; }
+                    ImportStatTile { horizontal-stretch: 1; label: L10n.imp-res-dict-unattempted; value: root.res-dict-unattempted; tone: root.res-dict-unattempted == "0" ? "neutral" : "warn"; }
+                }
+            }
+
+            if root.res-reload-pending: HareActionBanner {
+                severity: "warn";
+                message: L10n.dict-reload-pending;
+                enabled: root.interactive;
+            }
+
+            if root.res-backup-dir != "": VerticalLayout {
+                spacing: 4px;
+                Text { text: L10n.imp-lbl-backup-path; color: Theme.fg-secondary; font-size: 12px; }
+                HarePathWell {
+                    path-text: root.res-backup-dir;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+            }
+
+            if root.res-journal-path != "": VerticalLayout {
+                spacing: 4px;
+                Text { text: L10n.imp-lbl-journal-path; color: Theme.fg-secondary; font-size: 12px; }
+                HarePathWell {
+                    path-text: root.res-journal-path;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+            }
+
+            if root.res-recovery-required: HareActionBanner {
+                severity: "recovery";
+                message: L10n.imp-journal-blocked;
+                enabled: root.interactive;
+                Text { text: L10n.imp-rec-step1; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+                Text { text: L10n.imp-rec-step2; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+                Text { text: L10n.imp-rec-step3; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+            }
+
+            if root.res-affected-text != "": HarePathWell {
+                path-text: root.res-affected-text;
+                enabled: root.interactive;
+                copy-clicked(v) => { root.copy-path(v); }
+            }
+        }
+    }
+}

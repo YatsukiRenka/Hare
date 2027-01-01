@@ -8,15 +8,12 @@
 #include "WeaselDeployer.h"
 #include "Configurator.h"
 #include "CloudSync.h"
-#include "SettingsHandoff.h"
-#include "SettingsPanel.h"
+#include "NativeSettingsWindow.h"
 #include <ShellScalingApi.h>
 
 CAppModule _Module;
 
-static int Run(int argc,
-               wchar_t* argv[],
-               hare::SettingsExitAction* out_exit_action);
+static int Run(int argc, wchar_t* argv[]);
 
 static bool IsOption(const std::wstring& value, const wchar_t* option) {
   return _wcsicmp(value.c_str(), option) == 0;
@@ -102,7 +99,6 @@ int wmain(int argc, wchar_t* argv[]) {
   ATLASSERT(SUCCEEDED(hRes));
 
   int ret = 0;
-  hare::SettingsExitAction exit_action = hare::SettingsExitAction::kNone;
   bool owns_mutex = false;
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"HareDeployerExclusiveMutex");
   if (!hMutex) {
@@ -110,18 +106,13 @@ int wmain(int argc, wchar_t* argv[]) {
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
     ret = 1;
     if (argc == 2 && IsOption(argv[1], L"/settings")) {
-      HWND existing = ::FindWindowW(L"HareCloudSyncSettings", nullptr);
-      if (existing && ::IsWindow(existing)) {
-        if (::IsIconic(existing)) {
-          ::ShowWindow(existing, SW_RESTORE);
-        }
-        ::SetForegroundWindow(existing);
+      if (hare::TryActivateExistingNativeSettingsWindow()) {
         ret = 0;
       }
     }
   } else {
     owns_mutex = true;
-    ret = Run(argc, argv, &exit_action);
+    ret = Run(argc, argv);
   }
 
   if (hMutex) {
@@ -132,36 +123,13 @@ int wmain(int argc, wchar_t* argv[]) {
     hMutex = nullptr;
   }
 
-  // Post-shutdown handoff executes strictly after releasing
-  // HareDeployerExclusiveMutex so the child `/dict` instance can acquire it.
-  if (ret == 0 &&
-      exit_action == hare::SettingsExitAction::kOpenDictionaryManager) {
-    const hare::SettingsHandoffResult handoff =
-        hare::ExecuteSettingsExitHandoff(exit_action);
-    if (!handoff.ok) {
-      const LANGID ui_lang = get_language_id();
-      const wchar_t* msg =
-          (ui_lang == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
-              ? L"\u65E0\u6CD5\u542F\u52A8\u7528\u6237\u8BCD\u5178\u7BA1\u7406\uFF08HareDeployer.exe /dict\uFF09\u3002"
-          : (ui_lang == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
-              ? L"\u7121\u6CD5\u555F\u52D5\u7528\u6236\u8A5E\u5178\u7BA1\u7406\uFF08HareDeployer.exe /dict\uFF09\u3002"
-              : L"Failed to launch User Dictionary Manager (HareDeployer.exe /dict).";
-      MessageBoxW(NULL, msg, L"Hare Deployer", MB_ICONERROR | MB_OK);
-      ret = 1;
-    }
-  }
-
   _Module.Term();
   ::CoUninitialize();
 
   return ret;
 }
 
-static int Run(int argc,
-               wchar_t* argv[],
-               hare::SettingsExitAction* out_exit_action) {
-  if (out_exit_action)
-    *out_exit_action = hare::SettingsExitAction::kNone;
+static int Run(int argc, wchar_t* argv[]) {
   std::vector<std::wstring> args;
   for (int i = 1; i < argc; ++i) {
     args.emplace_back(argv[i]);
@@ -179,7 +147,7 @@ static int Run(int argc,
   // default Cloud Sync view starts immediately and Rime stays owned by the
   // settings worker.
   if (args.size() == 1 && IsOption(args.front(), L"/settings")) {
-    return hare::ShowSettingsPanel(out_exit_action);
+    return hare::ShowNativeSettingsPanel();
   }
 
   const hare::UserDirectoryResolution user_dir =

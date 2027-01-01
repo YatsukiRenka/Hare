@@ -292,10 +292,14 @@ for %%f in (
   "output\HareServer.exe"
   "output\HareSetup.exe"
   "output\rime.dll"
+  "output\slint_cpp.dll"
+  "output\VCRUNTIME140.dll"
   "output\WinSparkle.dll"
   "output\Win32\HareDeployer.exe"
   "output\Win32\HareServer.exe"
   "output\Win32\rime.dll"
+  "output\Win32\slint_cpp.dll"
+  "output\Win32\VCRUNTIME140.dll"
   "output\Win32\WinSparkle.dll"
   "output\data\lua\hare\symbols.lua"
   "output\data\lua\hare\symbols_data.lua"
@@ -306,6 +310,8 @@ for %%f in (
   )
 )
 powershell.exe -NoProfile -Command "$dataDir = 'output\data'; $def = Join-Path $dataDir 'default.yaml'; if (-not (Test-Path -LiteralPath $def)) { Write-Error ('Missing ' + $def); exit 1 }; $inList = $false; $schemas = @(); foreach ($line in [IO.File]::ReadAllLines($def, [Text.Encoding]::UTF8)) { if ($line -match '^\s*(#.*)?$') { continue }; if (-not $inList) { if ($line -match '^schema_list\s*:\s*(#.*)?$') { $inList = $true }; continue }; if ($line -match '^\S') { break }; if ($line -match '^\s*-\s*schema\s*:\s*([^\s#]+)') { $id = $Matches[1].Trim([char]39, [char]34); if ($id -ne '') { $schemas += $id } } }; if ($schemas.Count -lt 1) { Write-Error ('No schema_list entries found in ' + $def); exit 1 }; $missing = @(); foreach ($s in $schemas) { $f = $s + '.schema.yaml'; if (-not (Test-Path -LiteralPath (Join-Path $dataDir $f))) { $missing += $f } }; if ($missing.Count -gt 0) { Write-Error ('Missing default schema file(s) in ' + $dataDir + ': ' + ($missing -join ', ')); exit 1 }"
+if errorlevel 1 goto error
+powershell.exe -NoProfile -Command "$checks = @(@{ Arch = 'x64'; Dir = 'output'; Machine = 0x8664 }, @{ Arch = 'Win32'; Dir = 'output\Win32'; Machine = 0x014C }); $sha = [Security.Cryptography.SHA256]::Create(); try { foreach ($c in $checks) { $mp = 'deps\slint\1.19.1\' + $c.Arch + '\manifest.json'; if (-not (Test-Path -LiteralPath $mp)) { Write-Error ('Missing Slint manifest: ' + $mp); exit 1 }; $m = Get-Content -LiteralPath $mp -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($f in @(@{ Name = 'slint_cpp.dll'; Rel = $c.Arch + '/bin/slint_cpp.dll' }, @{ Name = 'VCRUNTIME140.dll'; Rel = $c.Arch + '/redist/VCRUNTIME140.dll' })) { $p = Join-Path $c.Dir $f.Name; if (-not (Test-Path -LiteralPath $p)) { Write-Error ('Missing runtime payload: ' + $p); exit 1 }; $b = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $p).Path); $pe = [BitConverter]::ToInt32($b, 0x3C); $mach = [BitConverter]::ToUInt16($b, $pe + 4); if ($mach -ne $c.Machine) { Write-Error ('PE machine mismatch for ' + $p + ' (got 0x' + $mach.ToString('X4') + ', expected 0x' + $c.Machine.ToString('X4') + ')'); exit 1 }; $me = $m.files | Where-Object { $_.relative_path -eq $f.Rel } | Select-Object -First 1; if ($null -eq $me) { Write-Error ('Missing manifest entry ' + $f.Rel + ' in ' + $mp); exit 1 }; $h = ([BitConverter]::ToString($sha.ComputeHash($b)) -replace '-', '').ToLowerInvariant(); if ($h -ne ([string]$me.sha256).ToLowerInvariant()) { Write-Error ('SHA-256 mismatch for ' + $p + ' vs ' + $mp); exit 1 } } } } finally { $sha.Dispose() }"
 if errorlevel 1 goto error
 if %build_installer_only% == 0 goto skip_provenance_check
 if "%HARE_ALLOW_VERSION_MISMATCH%"=="1" goto skip_provenance_check

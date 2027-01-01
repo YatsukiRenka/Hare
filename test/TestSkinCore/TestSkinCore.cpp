@@ -3334,7 +3334,7 @@ void TestP15WorkerExceptionAndPostUiFailureReleasesBusy() {
 
   // Case 2: post_ui_task returns false (PostMessageW failure) -> native busy_
   // MUST be released immediately AND draining pending fallbacks delivers a
-  // failure skin.result message so the WebView2 page unlocks its buttons!
+  // failure skin.result message so the host unlocks its buttons!
   {
     std::vector<std::pair<std::wstring, hare::SkinFields>> sent;
     bool busy = false;

@@ -1,0 +1,1206 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    FocusableLineEdit,
+    HareActionBanner,
+    HareBadge,
+    HareBanner,
+    HareCard,
+    HareCheckBox,
+    HarePathWell,
+    HarePrimaryButton,
+    HareSecondaryButton,
+} from "Components.slint";
+
+export struct EnabledSchemaRow {
+    schema-id: string,
+    name: string,
+    order: int,
+    can-move-up: bool,
+    can-move-down: bool,
+}
+
+export struct AvailableSchemaRow {
+    schema-id: string,
+    name: string,
+    selected: bool,
+    version: string,
+    author: string,
+    description: string,
+}
+
+export struct HotkeyChipData {
+    text: string,
+}
+
+export struct PageSizeOverrideRow {
+    schema-id: string,
+    name: string,
+    effective-size: int,
+    synced: bool,
+}
+
+export struct ExternalToolRow {
+    token: string,
+    name: string,
+    exe-path: string,
+    target-dir: string,
+    relation: string, // "same" | "different" | "unknown"
+    requires-confirm: bool,
+}
+
+component EnabledSchemaListRow inherits Rectangle {
+    in property <EnabledSchemaRow> item;
+    in property <bool> enabled: true;
+    in property <bool> is-first: false;
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback move-up();
+    callback move-down();
+    callback remove-clicked();
+    callback focus-handled(string, bool);
+
+    height: 48px;
+    border-radius: Theme.radius-sm;
+    background: row-touch.has-hover ? Theme.bg-hover : transparent;
+    border-width: row-focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent-primary;
+
+    accessible-role: list-item;
+    accessible-label: item.order + ". " + item.name + " (" + item.schema-id + ")";
+
+    init => {
+        if (root.is-first && root.focus-target == "sc-enabled-list") {
+            row-focus.focus();
+            root.focus-handled("sc-enabled-list", row-focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.is-first && root.focus-target == "sc-enabled-list") {
+            row-focus.focus();
+            root.focus-handled("sc-enabled-list", row-focus.has-focus);
+        }
+    }
+
+    row-focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.modifiers.alt && event.text == Key.UpArrow && root.item.can-move-up) {
+                root.move-up();
+                return accept;
+            }
+            if (event.modifiers.alt && event.text == Key.DownArrow && root.item.can-move-down) {
+                root.move-down();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    row-touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { row-focus.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+
+        Text {
+            width: 24px;
+            text: root.item.order + ".";
+            color: Theme.fg-secondary;
+            font-size: 12px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+
+            Text {
+                text: root.item.name;
+                color: Theme.fg-primary;
+                font-size: Theme.type-body-strong;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.schema-id;
+                color: Theme.fg-secondary;
+                font-family: Theme.font-mono;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+                HareSecondaryButton {
+                    text: "↑";
+                    accessible-name: L10n.a11y-move-up + " " + root.item.name;
+                    compact: true;
+                    min-btn-width: 28px;
+                    enabled: root.enabled && root.item.can-move-up;
+                    clicked => { root.move-up(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                HareSecondaryButton {
+                    text: "↓";
+                    accessible-name: L10n.a11y-move-down + " " + root.item.name;
+                    compact: true;
+                    min-btn-width: 28px;
+                    enabled: root.enabled && root.item.can-move-down;
+                    clicked => { root.move-down(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                HareSecondaryButton {
+                    text: L10n.btn-remove;
+                    accessible-name: L10n.btn-remove + " " + root.item.name;
+                    compact: true;
+                    min-btn-width: 48px;
+                    enabled: root.enabled;
+                    clicked => { root.remove-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+component HotkeyChipPill inherits Rectangle {
+    in property <string> hotkey-text;
+    in property <bool> enabled: true;
+    callback remove-clicked();
+
+    height: 28px;
+    horizontal-stretch: 0;
+    clip: true;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    background: Theme.bg-rail;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 4px;
+        alignment: start;
+
+        Text {
+            text: root.hotkey-text;
+            color: Theme.fg-primary;
+            font-family: Theme.font-mono;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: Theme.radius-sm;
+                border-width: rm-focus.has-focus ? 2px : 0px;
+                border-color: Theme.accent-primary;
+                background: rm-touch.has-hover && root.enabled ? Theme.bg-selected : transparent;
+
+                accessible-role: button;
+                accessible-label: L10n.a11y-remove-hotkey + " " + root.hotkey-text;
+                accessible-enabled: root.enabled;
+
+                rm-focus := FocusScope {
+                    enabled: root.enabled;
+                    key-pressed(event) => {
+                        if (event.text == " " || event.text == "\n") {
+                            root.remove-clicked();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                rm-touch := TouchArea {
+                    enabled: root.enabled;
+                    mouse-cursor: root.enabled ? pointer : default;
+                    clicked => { root.remove-clicked(); }
+                }
+                Text {
+                    text: "×";
+                    color: root.enabled ? Theme.fg-secondary : Theme.fg-disabled;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+component EmptyListFocusAnchor inherits FocusScope {
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback focus-handled(string, bool);
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            self.focus();
+            root.focus-handled(root.focus-id, self.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            self.focus();
+            root.focus-handled(root.focus-id, self.has-focus);
+        }
+    }
+}
+
+component EnabledSchemasCard inherits HareCard {
+    in property <bool> compact: false;
+    in property <bool> editable: true;
+    in property <bool> fix-order: false;
+    in property <[EnabledSchemaRow]> enabled-schemas: [];
+    in property <int> enabled-count: 0;
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback schema-move(string, int);
+    callback schema-toggle(string, bool);
+    callback focus-handled(string, bool);
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: L10n.schemas-enabled-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+            HareBadge { text: root.enabled-count + L10n.dict-count-suffix; }
+        }
+
+        if root.fix-order: HareBanner {
+            message: L10n.schemas-fix-order-hint;
+        }
+
+        if root.enabled-count == 0: Rectangle {
+            height: 44px;
+            EmptyListFocusAnchor {
+                focus-id: "sc-enabled-list";
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            }
+            HareBanner {
+                severity: "error";
+                message: L10n.schemas-empty-enabled;
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-subtle; }
+
+        if root.enabled-count > 0: ListView {
+            height: root.compact ? 192px : 240px;
+            for item[idx] in root.enabled-schemas: EnabledSchemaListRow {
+                item: item;
+                enabled: root.editable;
+                is-first: idx == 0;
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                move-up => { root.schema-move(item.schema-id, -1); }
+                move-down => { root.schema-move(item.schema-id, 1); }
+                remove-clicked => { root.schema-toggle(item.schema-id, false); }
+            }
+        }
+    }
+}
+
+component AvailableSchemasCard inherits HareCard {
+    in property <bool> compact: false;
+    in property <bool> interactive: true;
+    in property <bool> editable: true;
+    in property <[AvailableSchemaRow]> available-schemas: [];
+    in property <int> available-count: 0;
+    in-out property <string> search-query: "";
+    in property <string> detail-schema-id: "";
+    callback search-edited(string);
+    callback detail-clicked(string);
+    callback schema-toggle(string, bool);
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: L10n.schemas-available-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+            HareBadge { text: root.available-count + L10n.dict-count-suffix; }
+        }
+
+        LineEdit {
+            height: Theme.control-h;
+            enabled: root.interactive;
+            text <=> root.search-query;
+            placeholder-text: L10n.schemas-search-ph;
+            accessible-label: L10n.schemas-search-ph;
+            edited => { root.search-edited(root.search-query); }
+        }
+
+        if root.available-count == 0: Rectangle {
+            height: root.compact ? 144px : 196px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            background: Theme.bg-rail;
+            Text { text: L10n.schemas-no-match; color: Theme.fg-secondary; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+
+        if root.available-count > 0: ListView {
+            height: root.compact ? 192px : 196px;
+            for item[idx] in root.available-schemas: Rectangle {
+                height: 48px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        Text { text: item.name; color: Theme.fg-primary; font-size: Theme.type-body-strong; font-weight: 600; overflow: elide; }
+                        Text { text: item.schema-id; color: Theme.fg-secondary; font-family: Theme.font-mono; font-size: 12px; overflow: elide; }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        VerticalLayout {
+                            alignment: center;
+                            HareSecondaryButton {
+                                text: L10n.btn-detail;
+                                accessible-name: L10n.btn-detail + " " + item.name;
+                                compact: true;
+                                min-btn-width: 48px;
+                                enabled: root.interactive;
+                                clicked => { root.detail-clicked(root.detail-schema-id == item.schema-id ? "" : item.schema-id); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            if item.selected: HareBadge { text: L10n.badge-enabled; tone: "ok"; }
+                            if !item.selected: HareSecondaryButton {
+                                text: L10n.btn-enable;
+                                accessible-name: L10n.btn-enable + " " + item.name;
+                                compact: true;
+                                min-btn-width: 48px;
+                                enabled: root.editable;
+                                clicked => { root.schema-toggle(item.schema-id, true); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component HotkeysCard inherits HareCard {
+    in property <bool> compact: false;
+    in property <bool> wide: false;
+    in property <bool> editable: true;
+    in property <[HotkeyChipData]> hotkeys: [];
+    in-out property <string> hotkey-input: "";
+    in property <string> hotkey-error: "";
+    in-out property <bool> capturing-hotkey: false;
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback hotkey-add(string);
+    callback hotkey-remove(int);
+    callback hotkey-reset-defaults();
+    callback hotkey-captured(bool, bool, bool, string);
+    callback focus-handled(string, bool);
+
+    private property <bool> three-per-row: root.wide || root.compact;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: L10n.schemas-hotkeys-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+            HareSecondaryButton { text: L10n.btn-reset-defaults; compact: true; enabled: root.editable; clicked => { root.hotkey-reset-defaults(); } }
+        }
+
+        // Wrapped hotkey chips supporting 1..8 entries cleanly without overflow.
+        if root.hotkeys.length > 0 && !root.three-per-row: VerticalLayout {
+            spacing: 8px;
+            for row in [0, 1, 2, 3]: HorizontalLayout {
+                visible: row * 2 < root.hotkeys.length;
+                height: row * 2 < root.hotkeys.length ? 28px : 0px;
+                spacing: 8px;
+                alignment: start;
+                if row * 2 < root.hotkeys.length: HotkeyChipPill {
+                    hotkey-text: root.hotkeys[row * 2].text;
+                    enabled: root.editable;
+                    remove-clicked => { root.hotkey-remove(row * 2); }
+                }
+                if row * 2 + 1 < root.hotkeys.length: HotkeyChipPill {
+                    hotkey-text: root.hotkeys[row * 2 + 1].text;
+                    enabled: root.editable;
+                    remove-clicked => { root.hotkey-remove(row * 2 + 1); }
+                }
+            }
+        }
+
+        if root.hotkeys.length > 0 && root.three-per-row: VerticalLayout {
+            spacing: 8px;
+            for row in [0, 1, 2]: HorizontalLayout {
+                visible: row * 3 < root.hotkeys.length;
+                height: row * 3 < root.hotkeys.length ? 28px : 0px;
+                spacing: 8px;
+                alignment: start;
+                if row * 3 < root.hotkeys.length: HotkeyChipPill {
+                    hotkey-text: root.hotkeys[row * 3].text;
+                    enabled: root.editable;
+                    remove-clicked => { root.hotkey-remove(row * 3); }
+                }
+                if row * 3 + 1 < root.hotkeys.length: HotkeyChipPill {
+                    hotkey-text: root.hotkeys[row * 3 + 1].text;
+                    enabled: root.editable;
+                    remove-clicked => { root.hotkey-remove(row * 3 + 1); }
+                }
+                if row * 3 + 2 < root.hotkeys.length: HotkeyChipPill {
+                    hotkey-text: root.hotkeys[row * 3 + 2].text;
+                    enabled: root.editable;
+                    remove-clicked => { root.hotkey-remove(row * 3 + 2); }
+                }
+            }
+        }
+
+        // Add / Capture bar
+        HorizontalLayout {
+            spacing: 8px;
+            FocusableLineEdit {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                height: Theme.control-h;
+                font-size: 12px;
+                enabled: root.editable && !root.capturing-hotkey;
+                text <=> root.hotkey-input;
+                placeholder-text: L10n.ph-hotkey;
+                accessible-label: L10n.ph-hotkey;
+                focus-id: "sc-hk-input";
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            }
+            HareSecondaryButton {
+                text: root.capturing-hotkey ? L10n.btn-capture-stop : L10n.btn-capture-key;
+                compact: root.compact;
+                enabled: root.editable;
+                clicked => {
+                    root.capturing-hotkey = !root.capturing-hotkey;
+                }
+            }
+            HareSecondaryButton {
+                text: L10n.btn-add;
+                compact: root.compact;
+                enabled: root.editable && root.hotkey-input != "";
+                clicked => { root.hotkey-add(root.hotkey-input); }
+            }
+        }
+
+        if root.capturing-hotkey: Rectangle {
+            height: 32px;
+            border-radius: Theme.radius-sm;
+            border-width: 2px;
+            border-color: Theme.accent-primary;
+            background: Theme.bg-selected;
+
+            cap-scope := FocusScope {
+                enabled: root.editable;
+                init => { self.focus(); }
+                changed has-focus => {
+                    if (!self.has-focus) {
+                        root.capturing-hotkey = false;
+                    }
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.Escape || event.text == Key.Tab) {
+                        root.capturing-hotkey = false;
+                        return accept;
+                    }
+                    if (event.text != "" && event.text != Key.Control && event.text != Key.Alt && event.text != Key.Shift) {
+                        root.hotkey-captured(event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.text);
+                        root.capturing-hotkey = false;
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Text {
+                    text: L10n.schemas-capture-prompt;
+                    color: Theme.fg-on-selected;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Quick presets (label placed above buttons to prevent overflow in narrow 7/12 cards)
+        VerticalLayout {
+            spacing: 8px;
+            Text { text: L10n.lbl-presets; color: Theme.fg-secondary; font-size: 12px; }
+
+            if !root.three-per-row: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    HareSecondaryButton { text: "Control+grave"; compact: true; enabled: root.editable; clicked => { root.hotkey-add("Control+grave"); } }
+                    HareSecondaryButton { text: "Control+Shift+grave"; compact: true; enabled: root.editable; clicked => { root.hotkey-add("Control+Shift+grave"); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    HareSecondaryButton { text: "F4"; compact: true; min-btn-width: 40px; enabled: root.editable; clicked => { root.hotkey-add("F4"); } }
+                }
+            }
+
+            if root.three-per-row: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                HareSecondaryButton { text: "Control+grave"; compact: true; enabled: root.editable; clicked => { root.hotkey-add("Control+grave"); } }
+                HareSecondaryButton { text: "Control+Shift+grave"; compact: true; enabled: root.editable; clicked => { root.hotkey-add("Control+Shift+grave"); } }
+                HareSecondaryButton { text: "F4"; compact: true; min-btn-width: 40px; enabled: root.editable; clicked => { root.hotkey-add("F4"); } }
+            }
+        }
+
+        if root.hotkey-error != "": Text {
+            text: L10n.prefix-error + " " + root.hotkey-error;
+            color: Theme.status-error;
+            font-size: 12px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component PageSizeCard inherits HareCard {
+    in property <bool> editable: true;
+    in property <int> page-size: 5;
+    in property <[PageSizeOverrideRow]> page-size-overrides: [];
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback page-size-changed(int);
+    callback sync-override-toggled(string, bool);
+    callback focus-handled(string, bool);
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        Text { text: L10n.schemas-page-size-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+        Text { text: L10n.schemas-page-size-desc; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            HareSecondaryButton {
+                text: "−";
+                accessible-name: L10n.a11y-decrease;
+                min-btn-width: 32px;
+                enabled: root.editable && root.page-size > 1;
+                focus-id: root.page-size >= 10 ? "sc-page-size" : "";
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                clicked => { root.page-size-changed(root.page-size - 1); }
+            }
+            Rectangle {
+                width: 56px;
+                height: Theme.control-h;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                background: Theme.bg-surface;
+
+                accessible-role: text;
+                accessible-label: L10n.schemas-page-size-title + " " + root.page-size + " " + L10n.schemas-page-size-unit;
+
+                Text {
+                    text: root.page-size;
+                    color: Theme.fg-primary;
+                    font-family: Theme.font-mono;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            HareSecondaryButton {
+                text: "+";
+                accessible-name: L10n.a11y-increase;
+                min-btn-width: 32px;
+                enabled: root.editable && root.page-size < 10;
+                focus-id: root.page-size < 10 ? "sc-page-size" : "";
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                clicked => { root.page-size-changed(root.page-size + 1); }
+            }
+            Text { text: L10n.schemas-page-size-unit; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+        }
+
+        Text { text: L10n.schemas-page-size-note; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+
+        if root.page-size-overrides.length > 0: Rectangle {
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.status-warn;
+            background: Theme.status-warn-bg;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text { text: L10n.schemas-override-box-title; color: Theme.status-warn; font-size: 12px; font-weight: 600; wrap: word-wrap; }
+                Text { text: L10n.schemas-override-box-hint; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+                for ov[idx] in root.page-size-overrides: HareCheckBox {
+                    enabled: root.editable;
+                    checked: ov.synced;
+                    text: ov.name + " (" + ov.schema-id + ": " + ov.effective-size + ")";
+                    toggled => { root.sync-override-toggled(ov.schema-id, !ov.synced); }
+                }
+            }
+        }
+    }
+}
+
+component DictEntryCard inherits HareCard {
+    in property <bool> interactive: true;
+    callback open-dict-management();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        alignment: start;
+
+        Text { text: L10n.schemas-dict-card-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+        Text { text: L10n.schemas-dict-card-body; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-open-dict;
+                enabled: root.interactive;
+                clicked => { root.open-dict-management(); }
+            }
+        }
+    }
+}
+
+component ExternalToolsCard inherits HareCard {
+    in property <bool> compact: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <string> hare-user-dir: "";
+    in property <[ExternalToolRow]> tools: [];
+    in property <bool> tool-confirm-visible: false;
+    in property <string> tool-confirm-name: "";
+    in property <string> tool-confirm-exe: "";
+    in property <string> tool-confirm-target: "";
+    callback refresh-tools();
+    callback open-directory(string);
+    callback launch-tool(string);
+    callback tool-confirm-cancel();
+    callback tool-confirm-execute();
+    callback copy-path(string);
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: L10n.schemas-tools-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+            HareSecondaryButton { text: L10n.btn-refresh-tools; compact: true; enabled: !root.busy && root.interactive; clicked => { root.refresh-tools(); } }
+        }
+
+        Text { text: L10n.lbl-hare-user-dir; color: Theme.fg-secondary; font-size: 12px; }
+        HarePathWell { path-text: root.hare-user-dir; enabled: root.interactive; copy-clicked(v) => { root.copy-path(v); } }
+
+        if !root.compact: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            HareSecondaryButton { text: L10n.btn-open-user-dir; compact: true; enabled: root.interactive; clicked => { root.open-directory("user"); } }
+            HareSecondaryButton { text: L10n.btn-open-program-dir; compact: true; enabled: root.interactive; clicked => { root.open-directory("program"); } }
+            HareSecondaryButton { text: L10n.btn-open-log-dir; compact: true; enabled: root.interactive; clicked => { root.open-directory("log"); } }
+        }
+
+        if root.compact: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                HareSecondaryButton { text: L10n.btn-open-user-dir; compact: true; enabled: root.interactive; clicked => { root.open-directory("user"); } }
+                HareSecondaryButton { text: L10n.btn-open-program-dir; compact: true; enabled: root.interactive; clicked => { root.open-directory("program"); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                HareSecondaryButton { text: L10n.btn-open-log-dir; compact: true; enabled: root.interactive; clicked => { root.open-directory("log"); } }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-subtle; }
+
+        if root.tools.length == 0: Text {
+            text: L10n.schemas-tools-empty;
+            color: Theme.fg-secondary;
+            font-size: 12px;
+        }
+
+        for tool[idx] in root.tools: HorizontalLayout {
+            spacing: 8px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text { text: tool.name; color: Theme.fg-primary; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                    HareBadge {
+                        text: tool.relation == "same" ? L10n.badge-dir-same :
+                              tool.relation == "different" ? L10n.badge-dir-diff : L10n.badge-dir-unknown;
+                        tone: tool.relation == "same" ? "ok" :
+                              tool.relation == "different" ? "warn" : "neutral";
+                    }
+                }
+                Text {
+                    text: tool.exe-path;
+                    color: Theme.fg-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                HareSecondaryButton {
+                    text: L10n.btn-launch;
+                    accessible-name: L10n.btn-launch + " " + tool.name;
+                    compact: true;
+                    enabled: !root.busy && root.interactive;
+                    clicked => { root.launch-tool(tool.token); }
+                }
+            }
+        }
+
+        if root.tool-confirm-visible: HareActionBanner {
+            message: L10n.schemas-tool-confirm-title + " — " + root.tool-confirm-name;
+            detail: L10n.lbl-tool-exe + root.tool-confirm-exe + "\n" + L10n.lbl-tool-target + root.tool-confirm-target + "\n" + L10n.schemas-tool-confirm-warn;
+            enabled: root.interactive;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                HareSecondaryButton { text: L10n.cancel-label; compact: true; enabled: root.interactive; clicked => { root.tool-confirm-cancel(); } }
+                HarePrimaryButton { text: L10n.btn-confirm-launch; compact: true; enabled: root.interactive; clicked => { root.tool-confirm-execute(); } }
+            }
+        }
+    }
+}
+
+export component SchemasView inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> wide: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <bool> dirty: false;
+    in property <bool> fix-order: false;
+    in property <bool> redeploy-guard-open: false;
+    in property <bool> recovery-locked: false;
+    in property <string> recovery-backup-path: "";
+    in property <bool> drift-locked: false;
+    in property <bool> conflict-locked: false;
+    in property <string> conflict-owner: "";
+    in property <bool> conflict-reload-required: false;
+    in property <bool> reload-pending: false;
+    in property <bool> reload-failed: false;
+
+    in property <[EnabledSchemaRow]> enabled-schemas: [];
+    in property <int> enabled-count: 0;
+    in property <[AvailableSchemaRow]> available-schemas: [];
+    in property <int> available-count: 0;
+    in-out property <string> search-query: "";
+    in property <string> detail-schema-id: "";
+    in property <string> detail-schema-name: "";
+    in property <string> detail-schema-version: "";
+    in property <string> detail-schema-author: "";
+    in property <string> detail-schema-desc: "";
+
+    in property <[HotkeyChipData]> hotkeys: [];
+    in-out property <string> hotkey-input: "";
+    in property <string> hotkey-error: "";
+    in-out property <bool> capturing-hotkey: false;
+
+    in property <int> page-size: 5;
+    in property <[PageSizeOverrideRow]> page-size-overrides: [];
+
+    in property <string> hare-user-dir: "";
+    in property <[ExternalToolRow]> tools: [];
+    in property <bool> tool-confirm-visible: false;
+    in property <string> tool-confirm-name: "";
+    in property <string> tool-confirm-exe: "";
+    in property <string> tool-confirm-target: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    callback focus-handled(string, bool);
+    callback redeploy-save-deploy();
+    callback redeploy-saved-only();
+    callback redeploy-cancel();
+    callback reload-disk();
+
+    callback schema-toggle(string, bool);
+    callback schema-move(string, int);
+    callback search-edited(string);
+    callback detail-clicked(string);
+
+    callback hotkey-add(string);
+    callback hotkey-remove(int);
+    callback hotkey-reset-defaults();
+    callback hotkey-captured(bool, bool, bool, string);
+
+    callback page-size-changed(int);
+    callback sync-override-toggled(string, bool);
+
+    callback open-dict-management();
+    callback refresh-tools();
+    callback open-directory(string);
+    callback launch-tool(string);
+    callback tool-confirm-cancel();
+    callback tool-confirm-execute();
+    callback copy-path(string);
+
+    private property <bool> editable: !busy && interactive && !recovery-locked && !drift-locked && !conflict-locked && !conflict-reload-required;
+
+    spacing: 16px;
+    alignment: start;
+
+    // Band 2 conditional guards inside workspace
+    if root.redeploy-guard-open: HareActionBanner {
+        message: L10n.schemas-redeploy-guard-msg;
+        enabled: root.interactive;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            HarePrimaryButton {
+                text: L10n.btn-redeploy-save-deploy;
+                compact: root.compact;
+                enabled: !root.busy && root.interactive;
+                clicked => { root.redeploy-save-deploy(); }
+            }
+            HareSecondaryButton {
+                text: L10n.btn-redeploy-saved-only;
+                compact: root.compact;
+                enabled: !root.busy && root.interactive;
+                clicked => { root.redeploy-saved-only(); }
+            }
+            HareSecondaryButton {
+                text: L10n.cancel-label;
+                compact: root.compact;
+                enabled: root.interactive;
+                clicked => { root.redeploy-cancel(); }
+            }
+        }
+    }
+
+    if root.recovery-locked: HareActionBanner {
+        severity: "recovery";
+        message: L10n.recovery-banner-msg;
+        detail: root.recovery-backup-path;
+        show-copy: root.recovery-backup-path != "";
+        copy-value: root.recovery-backup-path;
+        enabled: root.interactive;
+        copy-clicked(v) => { root.copy-path(v); }
+
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: !root.busy && root.interactive;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if !root.recovery-locked && root.conflict-reload-required: HareActionBanner {
+        message: L10n.conflict-reload-banner-msg;
+        enabled: root.interactive;
+
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: !root.busy && root.interactive;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if root.drift-locked: HareBanner {
+        severity: "error";
+        message: L10n.drift-banner-msg;
+    }
+
+    if !root.recovery-locked && root.conflict-locked: HareBanner {
+        severity: "warn";
+        message: L10n.conflict-banner-msg;
+        detail: root.conflict-owner;
+    }
+
+    if root.reload-pending: HareBanner {
+        severity: "warn";
+        message: L10n.dict-reload-pending;
+    }
+
+    if root.reload-failed: HareBanner {
+        severity: "error";
+        message: L10n.dict-reload-failed;
+    }
+
+    // Row 1: Enabled (6) + Available (6)
+    if !compact: HorizontalLayout {
+        spacing: 16px;
+
+        EnabledSchemasCard {
+            width: (root.width - 16px) / 2;
+            editable: root.editable;
+            fix-order: root.fix-order;
+            enabled-schemas: root.enabled-schemas;
+            enabled-count: root.enabled-count;
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            schema-move(id, d) => { root.schema-move(id, d); }
+            schema-toggle(id, en) => { root.schema-toggle(id, en); }
+        }
+
+        AvailableSchemasCard {
+            width: (root.width - 16px) / 2;
+            interactive: root.interactive;
+            editable: root.editable;
+            available-schemas: root.available-schemas;
+            available-count: root.available-count;
+            search-query <=> root.search-query;
+            detail-schema-id: root.detail-schema-id;
+            search-edited(q) => { root.search-edited(q); }
+            detail-clicked(id) => { root.detail-clicked(id); }
+            schema-toggle(id, en) => { root.schema-toggle(id, en); }
+        }
+    }
+
+    if compact: VerticalLayout {
+        spacing: 16px;
+
+        EnabledSchemasCard {
+            compact: true;
+            editable: root.editable;
+            fix-order: root.fix-order;
+            enabled-schemas: root.enabled-schemas;
+            enabled-count: root.enabled-count;
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            schema-move(id, d) => { root.schema-move(id, d); }
+            schema-toggle(id, en) => { root.schema-toggle(id, en); }
+        }
+
+        AvailableSchemasCard {
+            compact: true;
+            interactive: root.interactive;
+            editable: root.editable;
+            available-schemas: root.available-schemas;
+            available-count: root.available-count;
+            search-query <=> root.search-query;
+            detail-schema-id: root.detail-schema-id;
+            search-edited(q) => { root.search-edited(q); }
+            detail-clicked(id) => { root.detail-clicked(id); }
+            schema-toggle(id, en) => { root.schema-toggle(id, en); }
+        }
+    }
+
+    // Read-only schema detail drawer
+    if root.detail-schema-id != "": HareCard {
+        background: Theme.bg-rail;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: root.detail-schema-name; color: Theme.fg-primary; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                HareSecondaryButton { text: L10n.btn-collapse; compact: true; enabled: root.interactive; clicked => { root.detail-clicked(""); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Text { text: root.detail-schema-id; color: Theme.fg-secondary; font-family: Theme.font-mono; font-size: 12px; vertical-alignment: center; }
+                Text { text: L10n.lbl-version + root.detail-schema-version; color: Theme.fg-secondary; font-family: Theme.font-sans; font-size: 12px; vertical-alignment: center; }
+                Text { text: L10n.lbl-author + root.detail-schema-author; color: Theme.fg-secondary; font-family: Theme.font-sans; font-size: 12px; vertical-alignment: center; }
+            }
+            if root.detail-schema-desc != "": Text { text: root.detail-schema-desc; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+        }
+    }
+
+    // Row 2: Global Hotkeys (7) + Page Size (5)
+    if !compact: HorizontalLayout {
+        spacing: 16px;
+
+        HotkeysCard {
+            width: (root.width - 16px) * 7 / 12;
+            wide: root.wide;
+            editable: root.editable;
+            hotkeys: root.hotkeys;
+            hotkey-input <=> root.hotkey-input;
+            hotkey-error: root.hotkey-error;
+            capturing-hotkey <=> root.capturing-hotkey;
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            hotkey-add(hk) => { root.hotkey-add(hk); }
+            hotkey-remove(idx) => { root.hotkey-remove(idx); }
+            hotkey-reset-defaults => { root.hotkey-reset-defaults(); }
+            hotkey-captured(c, a, s, t) => { root.hotkey-captured(c, a, s, t); }
+        }
+
+        PageSizeCard {
+            width: (root.width - 16px) * 5 / 12;
+            editable: root.editable;
+            page-size: root.page-size;
+            page-size-overrides: root.page-size-overrides;
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            page-size-changed(v) => { root.page-size-changed(v); }
+            sync-override-toggled(id, en) => { root.sync-override-toggled(id, en); }
+        }
+    }
+
+    if compact: VerticalLayout {
+        spacing: 16px;
+
+        HotkeysCard {
+            compact: true;
+            editable: root.editable;
+            hotkeys: root.hotkeys;
+            hotkey-input <=> root.hotkey-input;
+            hotkey-error: root.hotkey-error;
+            capturing-hotkey <=> root.capturing-hotkey;
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            hotkey-add(hk) => { root.hotkey-add(hk); }
+            hotkey-remove(idx) => { root.hotkey-remove(idx); }
+            hotkey-reset-defaults => { root.hotkey-reset-defaults(); }
+            hotkey-captured(c, a, s, t) => { root.hotkey-captured(c, a, s, t); }
+        }
+
+        PageSizeCard {
+            editable: root.editable;
+            page-size: root.page-size;
+            page-size-overrides: root.page-size-overrides;
+            focus-target: root.focus-target;
+            focus-gen: root.focus-gen;
+            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+            page-size-changed(v) => { root.page-size-changed(v); }
+            sync-override-toggled(id, en) => { root.sync-override-toggled(id, en); }
+        }
+    }
+
+    // Row 3: User Dictionary Entry (5) + External Tools & Directories (7)
+    if !compact: HorizontalLayout {
+        spacing: 16px;
+
+        DictEntryCard {
+            width: (root.width - 16px) * 5 / 12;
+            interactive: root.interactive;
+            open-dict-management => { root.open-dict-management(); }
+        }
+
+        ExternalToolsCard {
+            width: (root.width - 16px) * 7 / 12;
+            busy: root.busy;
+            interactive: root.interactive;
+            hare-user-dir: root.hare-user-dir;
+            tools: root.tools;
+            tool-confirm-visible: root.tool-confirm-visible;
+            tool-confirm-name: root.tool-confirm-name;
+            tool-confirm-exe: root.tool-confirm-exe;
+            tool-confirm-target: root.tool-confirm-target;
+            refresh-tools => { root.refresh-tools(); }
+            open-directory(k) => { root.open-directory(k); }
+            launch-tool(tok) => { root.launch-tool(tok); }
+            tool-confirm-cancel => { root.tool-confirm-cancel(); }
+            tool-confirm-execute => { root.tool-confirm-execute(); }
+            copy-path(v) => { root.copy-path(v); }
+        }
+    }
+
+    if compact: VerticalLayout {
+        spacing: 16px;
+
+        DictEntryCard {
+            interactive: root.interactive;
+            open-dict-management => { root.open-dict-management(); }
+        }
+
+        ExternalToolsCard {
+            compact: true;
+            busy: root.busy;
+            interactive: root.interactive;
+            hare-user-dir: root.hare-user-dir;
+            tools: root.tools;
+            tool-confirm-visible: root.tool-confirm-visible;
+            tool-confirm-name: root.tool-confirm-name;
+            tool-confirm-exe: root.tool-confirm-exe;
+            tool-confirm-target: root.tool-confirm-target;
+            refresh-tools => { root.refresh-tools(); }
+            open-directory(k) => { root.open-directory(k); }
+            launch-tool(tok) => { root.launch-tool(tok); }
+            tool-confirm-cancel => { root.tool-confirm-cancel(); }
+            tool-confirm-execute => { root.tool-confirm-execute(); }
+            copy-path(v) => { root.copy-path(v); }
+        }
+    }
+}

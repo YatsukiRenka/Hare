@@ -16,10 +16,14 @@
 #include "SwitcherSettings.h"
 #include "SymbolSettings.h"
 
+#include "UserDataImport.h"
+#include "UserDictionaryService.h"
+
 #include <WeaselIPCData.h>
 
 #include <atomic>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -59,6 +63,35 @@ struct SettingsSyncResult {
 
 struct SymbolReadRequest {
   std::string schema_id;
+};
+
+enum class DictionaryOperationKind {
+  kRefresh,
+  kBackup,
+  kRestore,
+  kExport,
+  kImport,
+};
+
+struct DictionaryRequest {
+  DictionaryOperationKind operation = DictionaryOperationKind::kRefresh;
+  std::string dict_name;
+  std::filesystem::path file_path;
+};
+
+struct DictionaryResult {
+  bool ok = false;
+  DictionaryOperationKind operation = DictionaryOperationKind::kRefresh;
+  std::string status_code;
+  std::vector<std::string> dictionaries;
+  bool has_dictionaries = false;
+  std::optional<int> record_count;
+  std::filesystem::path snapshot_path;
+  std::filesystem::path sync_dir;
+  std::string diagnostic;
+  bool reload_pending = false;
+  bool reload_failed = false;
+  bool list_refresh_failed = false;
 };
 
 struct SettingsRimeOps {
@@ -105,6 +138,8 @@ struct SettingsRimeOps {
       validate_text;
   std::function<AdvancedTextApplyResult(const AdvancedTextApplyRequest& req)>
       apply_text;
+  std::function<DictionaryResult(const DictionaryRequest& req)>
+      run_dictionary_operation;
   std::function<void()> finalize_rime;
 };
 
@@ -116,7 +151,7 @@ struct SettingsRimeDiagnostics {
   bool cross_thread_violation = false;
 };
 
-// Worker-owned lazy librime session manager for SettingsPanel.
+// Worker-owned lazy librime session manager for SettingsSession.
 //
 // All operational methods (EnsureInitialized, ReadAppearance, Sync,
 // DeploySkin, ShutdownOnWorker) must run exclusively on the SettingsWorker
@@ -163,6 +198,7 @@ class SettingsRime {
                                             std::string_view original,
                                             const ConfigTarget& target);
   AdvancedTextApplyResult ApplyText(const AdvancedTextApplyRequest& request);
+  DictionaryResult RunDictionaryOperation(const DictionaryRequest& request);
   void ShutdownOnWorker();
 
   // Thread-safe state and diagnostics inspection.

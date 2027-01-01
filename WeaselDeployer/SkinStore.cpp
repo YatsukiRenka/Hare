@@ -194,6 +194,63 @@ bool WriteAndFlushFile(const fs::path& path,
   return true;
 }
 
+bool GetFileWriteTimeSeconds(const fs::path& path, uint64_t* out_sec) {
+  if (out_sec)
+    *out_sec = 0;
+  WIN32_FILE_ATTRIBUTE_DATA data{};
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data))
+    return false;
+  ULARGE_INTEGER uli{};
+  uli.LowPart = data.ftLastWriteTime.dwLowDateTime;
+  uli.HighPart = data.ftLastWriteTime.dwHighDateTime;
+  if (out_sec)
+    *out_sec = uli.QuadPart / 10000000ULL;
+  return true;
+}
+
+void EnsureNewerIntegerSecondThanBuild(const fs::path& staged_file,
+                                       const fs::path& build_weasel_path) {
+  uint64_t build_sec = 0;
+  if (!GetFileWriteTimeSeconds(build_weasel_path, &build_sec) || build_sec == 0)
+    return;
+  uint64_t src_sec = 0;
+  if (!GetFileWriteTimeSeconds(staged_file, &src_sec) || src_sec > build_sec)
+    return;
+
+  auto touch = [&](const FILETIME& ft) {
+    HandleGuard fh;
+    fh.h = CreateFileW(staged_file.c_str(), FILE_WRITE_ATTRIBUTES,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       nullptr, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                       nullptr);
+    if (fh.h != INVALID_HANDLE_VALUE) {
+      SetFileTime(fh.h, nullptr, nullptr, &ft);
+    }
+  };
+
+  const ULONGLONG deadline = GetTickCount64() + 1250u;
+  while (GetTickCount64() < deadline) {
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER uli{};
+    uli.LowPart = ft.dwLowDateTime;
+    uli.HighPart = ft.dwHighDateTime;
+    if ((uli.QuadPart / 10000000ULL) > build_sec) {
+      touch(ft);
+      return;
+    }
+    Sleep(50);
+  }
+
+  ULARGE_INTEGER target{};
+  target.QuadPart = (build_sec + 1ULL) * 10000000ULL;
+  FILETIME ft{};
+  ft.dwLowDateTime = target.LowPart;
+  ft.dwHighDateTime = target.HighPart;
+  touch(ft);
+}
+
 void RecycleTempFileBestEffort(const fs::path& path) {
   if (path.empty())
     return;
@@ -1031,9 +1088,29 @@ SkinPublishResult PublishSkin(const fs::path& user_dir,
       return res;
     }
 
-    if (!MoveFileExW(staging_dir.c_str(), target_dir.c_str(), 0)) {
+    // Bounded retry for transient AV/indexer directory locks after creating
+    // files inside staging_dir (observed on TestSkinCore and TestStage9Core).
+    bool moved = false;
+    DWORD last_err = 0;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+      if (MoveFileExW(staging_dir.c_str(), target_dir.c_str(), 0)) {
+        moved = true;
+        break;
+      }
+      last_err = GetLastError();
+      if (last_err != ERROR_ACCESS_DENIED &&
+          last_err != ERROR_SHARING_VIOLATION) {
+        break;
+      }
+      if (attempt < 5) {
+        Sleep(25);
+      }
+    }
+    if (!moved) {
       res.status = SkinStoreStatus::kIoError;
-      res.diagnostic = "Failed to atomically publish new skin directory";
+      res.diagnostic =
+          "Failed to atomically publish new skin directory (err=" +
+          std::to_string(last_err) + ")";
       return res;
     }
   } else {
@@ -1545,6 +1622,8 @@ CustomYamlCommitResult CommitWeaselCustomYamlSkin(
     res.status = SkinStoreStatus::kIoError;
     return res;
   }
+  EnsureNewerIntegerSecondThanBuild(pending,
+                                    user_dir / L"build" / L"weasel.yaml");
 
   if (faults && faults->before_custom_yaml_replace) {
     faults->before_custom_yaml_replace();
@@ -1665,6 +1744,9 @@ CustomYamlCommitResult RollbackWeaselCustomYaml(
           "Failed to stage rollback file from backup; backup preserved";
       return res;
     }
+    EnsureNewerIntegerSecondThanBuild(
+        restore_tmp,
+        commit.target_path.parent_path() / L"build" / L"weasel.yaml");
     if (faults && faults->before_rollback_replace) {
       faults->before_rollback_replace();
     }
@@ -1702,6 +1784,9 @@ CustomYamlCommitResult RollbackWeaselCustomYaml(
     res.diagnostic = "Failed to stage empty revert file";
     return res;
   }
+  EnsureNewerIntegerSecondThanBuild(
+      restore_tmp,
+      commit.target_path.parent_path() / L"build" / L"weasel.yaml");
   if (faults && faults->before_rollback_replace) {
     faults->before_rollback_replace();
   }
@@ -1887,3 +1972,109 @@ SkinDeployResult ExecuteSkinDeployTransaction(
 }
 
 }  // namespace weasel
+
+namespace hare {
+
+const wchar_t* MapSkinImportErrorCode(const std::string& ec) {
+  if (ec == "invalid_archive" || ec == "corrupt_central_directory" ||
+      ec == "missing_skin_ini" || ec == "invalid_skin_ini_encoding" ||
+      ec == "extract_failed" || ec == "size_mismatch" ||
+      ec == "encrypted_entry" || ec == "inconsistent_enclosing_dir") {
+    return L"skin_import_invalid_archive";
+  }
+  if (ec == "unsafe_entry_path" || ec == "path_collision" ||
+      ec == "symlink_entry" || ec == "embedded_nul" || ec == "unsafe_file" ||
+      ec == "not_regular_file" || ec == "invalid_filename_encoding") {
+    return L"skin_import_unsafe_path";
+  }
+  if (ec == "archive_size_invalid" || ec == "entry_count_invalid" ||
+      ec == "entry_name_too_long" || ec == "entry_name_truncated" ||
+      ec == "entry_too_large" || ec == "archive_expansion_too_large" ||
+      ec == "aggregate_expansion_exceeded" || ec == "skin_ini_too_large" ||
+      ec == "too_many_images" || ec == "image_dimensions_exceeded" ||
+      ec == "size_out_of_range") {
+    return L"skin_import_limit_exceeded";
+  }
+  if (ec == "no_images") {
+    return L"skin_import_no_images";
+  }
+  if (ec == "unsupported_compression" || ec == "unsupported_image_format" ||
+      ec == "animated_image_not_supported" || ec == "invalid_image" ||
+      ec == "invalid_image_input") {
+    return L"skin_import_unsupported_format";
+  }
+  return L"skin_import_invalid_archive";
+}
+
+const wchar_t* MapSkinDeployStatusCode(weasel::SkinDeployStatus status,
+                                       bool is_clear,
+                                       const wchar_t** out_level) {
+  auto set_level = [&](const wchar_t* lvl) {
+    if (out_level)
+      *out_level = lvl;
+  };
+  switch (status) {
+    case weasel::SkinDeployStatus::kOk:
+      set_level(L"ok");
+      return is_clear ? L"skin_cleared" : L"skin_applied";
+    case weasel::SkinDeployStatus::kSavedPendingReload:
+      set_level(L"warn");
+      return L"skin_saved_pending_reload";
+    case weasel::SkinDeployStatus::kBusy:
+      set_level(L"error");
+      return L"skin_busy";
+    case weasel::SkinDeployStatus::kConflict:
+      set_level(L"error");
+      return L"skin_conflict";
+    case weasel::SkinDeployStatus::kInvalidInput:
+      set_level(L"error");
+      return L"skin_invalid_draft";
+    case weasel::SkinDeployStatus::kUnsupportedYaml:
+      set_level(L"error");
+      return L"skin_yaml_unsupported";
+    case weasel::SkinDeployStatus::kRecoveryRequired:
+      set_level(L"error");
+      return L"skin_rollback_required";
+    case weasel::SkinDeployStatus::kDeployFailedRolledBack:
+    default:
+      set_level(L"error");
+      return L"skin_deploy_failed";
+  }
+}
+
+weasel::Context MakeCanonicalSkinPreviewContext() {
+  weasel::Context ctx;
+  ctx.preedit = weasel::Text(L"\u7D2B\u6BEBpi fu\u2038");  // 紫毫pi fu‸
+  weasel::TextAttribute attr(2, 7, weasel::HIGHLIGHTED);
+  attr.range.cursor = 7;
+  ctx.preedit.attributes.push_back(attr);
+  ctx.cinfo.currentPage = 0;
+  ctx.cinfo.totalPages = 2;
+  ctx.cinfo.is_last_page = false;
+  ctx.cinfo.highlighted = 0;
+  ctx.cinfo.labels = {weasel::Text(L"1"), weasel::Text(L"2"),
+                      weasel::Text(L"3"), weasel::Text(L"4"),
+                      weasel::Text(L"5")};
+  ctx.cinfo.candies = {
+      weasel::Text(L"\u7D2B\u6BEB"),  // 紫毫
+      weasel::Text(L"\u8BCD\u5E93"),  // 词库
+      weasel::Text(L"\u76AE\u80A4"),  // 皮肤
+      weasel::Text(L"\u6708\u5154"),  // 月兔
+      weasel::Text(L"\u6E05\u98CE"),  // 清风
+  };
+  ctx.cinfo.comments = {weasel::Text(L"zi hao"), weasel::Text(L"ci ku"),
+                        weasel::Text(L"pi fu"), weasel::Text(L"yue tu"),
+                        weasel::Text(L"qing feng")};
+  return ctx;
+}
+
+weasel::Status MakeCanonicalSkinPreviewStatus() {
+  weasel::Status st;
+  st.composing = true;
+  st.ascii_mode = false;
+  st.schema_name = L"\u6719\u6708\u62FC\u97F3";  // 朙月拼音
+  st.schema_id = L"luna_pinyin";
+  return st;
+}
+
+}  // namespace hare

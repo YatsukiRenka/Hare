@@ -538,6 +538,31 @@ AdvancedTextApplyResult SettingsRime::ApplyText(
   return ops_.apply_text(request);
 }
 
+DictionaryResult SettingsRime::RunDictionaryOperation(
+    const DictionaryRequest& request) {
+  const RimeInitResult init = EnsureInitialized();
+  if (!init.ok) {
+    DictionaryResult res;
+    res.ok = false;
+    res.operation = request.operation;
+    res.status_code =
+        init.error_code.empty() ? "dict_rime_init_failed" : init.error_code;
+    res.diagnostic = init.error_code;
+    return res;
+  }
+
+  CallScope scope(this);
+  if (!ops_.run_dictionary_operation) {
+    DictionaryResult res;
+    res.ok = false;
+    res.operation = request.operation;
+    res.status_code = "dict_unavailable";
+    res.diagnostic = "dictionary_operation_unavailable";
+    return res;
+  }
+  return ops_.run_dictionary_operation(request);
+}
+
 void SettingsRime::ShutdownOnWorker() {
   bool should_finalize = false;
   {

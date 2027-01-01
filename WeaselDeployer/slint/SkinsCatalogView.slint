@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    HareActionBanner,
+    HareBadge,
+    HareBanner,
+    HareCard,
+    HareDangerButton,
+    HarePrimaryButton,
+    HareSecondaryButton,
+} from "Components.slint";
+
+export struct SkinCatalogCardData {
+    skin-id: string,
+    display-name: string,
+    author: string,
+    shared: bool,
+    active: bool,
+    valid: bool,
+    has-apng: bool,
+    has-thumb: bool,
+    thumb-image: image,
+    diagnostic: string,
+}
+
+component SkinCardView inherits HareCard {
+    in property <SkinCatalogCardData> item;
+    in property <image> checkerboard-image;
+    in property <bool> interactive: true;
+    in property <bool> busy: false;
+    in property <bool> deploy-locked: false;
+
+    callback edit-clicked(string);
+    callback apply-clicked(string);
+    callback delete-clicked(string);
+
+    border-color: item.active ? Theme.accent-primary : Theme.border-subtle;
+    border-width: item.active ? 2px : 1px;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        // 112px checkerboard thumbnail area + top-right badges
+        Rectangle {
+            height: 112px;
+            clip: true;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            background: Theme.bg-rail;
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.checkerboard-image;
+                horizontal-tiling: ImageTiling.repeat;
+                vertical-tiling: ImageTiling.repeat;
+            }
+
+            if item.has-thumb: Image {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+                source: item.thumb-image;
+                image-fit: ImageFit.contain;
+            }
+
+            if !item.has-thumb: Text {
+                width: parent.width - 16px;
+                x: 8px;
+                y: (parent.height - self.height) / 2;
+                text: item.valid ? item.display-name : L10n.badge-invalid;
+                color: item.valid ? Theme.fg-secondary : Theme.status-error;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                alignment: end;
+                spacing: 4px;
+
+                if item.has-apng: HareBadge {
+                    text: L10n.badge-apng;
+                    tone: "accent";
+                }
+                if item.shared: HareBadge {
+                    text: L10n.badge-builtin-ro;
+                    tone: "neutral";
+                }
+                if item.active: HareBadge {
+                    text: L10n.badge-active-skin;
+                    tone: "ok";
+                }
+                if !item.valid: HareBadge {
+                    text: L10n.badge-invalid;
+                    tone: "error";
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: item.display-name != "" ? item.display-name : item.skin-id;
+                color: Theme.fg-primary;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: item.author != "" ? item.author : item.skin-id;
+                color: Theme.fg-secondary;
+                font-family: item.author != "" ? Theme.font-sans : Theme.font-mono;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+
+            HareSecondaryButton {
+                text: item.shared ? L10n.btn-view-copy : L10n.btn-edit;
+                accessible-name: (item.shared ? L10n.btn-view-copy : L10n.btn-edit) + " " + (item.display-name != "" ? item.display-name : item.skin-id);
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.edit-clicked(item.skin-id); }
+            }
+
+            HareSecondaryButton {
+                text: item.active ? L10n.btn-applied : L10n.btn-apply;
+                accessible-name: (item.active ? L10n.btn-applied : L10n.btn-apply) + " " + (item.display-name != "" ? item.display-name : item.skin-id);
+                compact: true;
+                enabled: root.interactive && !root.busy && !root.deploy-locked && item.valid && !item.active;
+                clicked => { root.apply-clicked(item.skin-id); }
+            }
+
+            if !item.shared: HareDangerButton {
+                text: L10n.btn-delete;
+                accessible-name: L10n.btn-delete + " " + (item.display-name != "" ? item.display-name : item.skin-id);
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.delete-clicked(item.skin-id); }
+            }
+        }
+    }
+}
+
+export component SkinsCatalogView inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> wide: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+
+    in property <bool> recovery-locked: false;
+    in property <string> recovery-backup-path: "";
+    in property <bool> drift-locked: false;
+    in property <bool> conflict-locked: false;
+    in property <bool> conflict-reload-required: false;
+
+    in property <bool> drop-active: false;
+    in property <string> drop-preview-name: "";
+
+    in property <bool> has-unsaved-draft: false;
+    in property <string> unsaved-draft-name: "";
+    in property <bool> draft-guard-open: false;
+
+    in property <bool> clear-confirm-open: false;
+    in property <string> delete-confirm-id: "";
+    in property <string> delete-confirm-name: "";
+    in property <bool> delete-confirm-active: false;
+
+    in property <image> checkerboard-image;
+    in property <[SkinCatalogCardData]> cards: [];
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    callback focus-handled(string, bool);
+    callback reload-disk();
+    callback copy-path(string);
+    callback goto-style();
+    callback resume-draft();
+    callback discard-draft();
+    callback draft-guard-stay();
+    callback draft-guard-discard();
+    callback new-skin-clicked();
+    callback clear-pure-clicked();
+    callback import-file-clicked();
+    callback edit-skin(string);
+    callback apply-skin(string);
+    callback delete-skin(string);
+    callback clear-confirm-cancel();
+    callback clear-confirm-execute();
+    callback delete-confirm-cancel();
+    callback delete-confirm-execute();
+
+    private property <bool> deploy-locked: root.recovery-locked || root.drift-locked || root.conflict-locked || root.conflict-reload-required;
+    private property <int> cols: root.compact ? 2 : (root.wide ? 4 : 3);
+    private property <int> row-count: Math.ceil(root.cards.length / root.cols);
+
+    spacing: 16px;
+    alignment: start;
+
+    // Catalog toolbar
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: space-between;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: L10n.skins-title;
+                color: Theme.fg-primary;
+                font-size: Theme.type-section-title;
+                font-weight: 600;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            HareSecondaryButton {
+                text: L10n.btn-new-skin;
+                compact: root.compact;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.new-skin-clicked(); }
+            }
+            HareSecondaryButton {
+                text: L10n.btn-clear-pure;
+                compact: root.compact;
+                enabled: root.interactive && !root.busy && !root.deploy-locked;
+                clicked => { root.clear-pure-clicked(); }
+            }
+            HarePrimaryButton {
+                text: L10n.btn-import-file;
+                compact: root.compact;
+                enabled: root.interactive && !root.busy;
+                focus-id: "skin-btn-import";
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                clicked => { root.import-file-clicked(); }
+            }
+        }
+    }
+
+    if root.recovery-locked: HareActionBanner {
+        severity: "recovery";
+        message: L10n.recovery-banner-msg;
+        detail: root.recovery-backup-path;
+        show-copy: root.recovery-backup-path != "";
+        copy-value: root.recovery-backup-path;
+        enabled: root.interactive;
+        copy-clicked(v) => { root.copy-path(v); }
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if root.drift-locked: HareBanner {
+        severity: "error";
+        message: L10n.drift-banner-msg;
+        enabled: root.interactive;
+    }
+
+    if root.conflict-locked && !root.recovery-locked: HareActionBanner {
+        severity: "warn";
+        message: L10n.skins-conflict-by-ap;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-goto-style;
+                compact: true;
+                enabled: root.interactive;
+                clicked => { root.goto-style(); }
+            }
+        }
+    }
+
+    if root.conflict-reload-required && !root.recovery-locked: HareActionBanner {
+        severity: "warn";
+        message: L10n.conflict-reload-banner-msg;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if root.has-unsaved-draft && !root.draft-guard-open: HareActionBanner {
+        severity: "warn";
+        message: L10n.skin-unsaved-draft-prefix + root.unsaved-draft-name;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            HarePrimaryButton {
+                text: L10n.btn-continue-editing;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.resume-draft(); }
+            }
+            HareDangerButton {
+                text: L10n.btn-discard-draft;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.discard-draft(); }
+            }
+        }
+    }
+
+    if root.draft-guard-open: HareActionBanner {
+        severity: "warn";
+        message: L10n.skin-unsaved-draft-prefix + root.unsaved-draft-name;
+        detail: L10n.skin-draft-guard-body;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            HarePrimaryButton {
+                text: L10n.btn-back-to-draft;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.draft-guard-stay(); }
+            }
+            HareDangerButton {
+                text: L10n.btn-discard-and-continue;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.draft-guard-discard(); }
+            }
+        }
+    }
+
+    if root.clear-confirm-open: HareActionBanner {
+        severity: "warn";
+        message: L10n.skins-clear-confirm-title;
+        detail: L10n.skins-clear-confirm-body;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            HareSecondaryButton {
+                text: L10n.cancel-label;
+                compact: true;
+                enabled: root.interactive;
+                clicked => { root.clear-confirm-cancel(); }
+            }
+            HarePrimaryButton {
+                text: L10n.btn-confirm-clear;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.clear-confirm-execute(); }
+            }
+        }
+    }
+
+    if root.delete-confirm-id != "": HareActionBanner {
+        severity: "error";
+        message: L10n.skins-del-confirm-title + " " + root.delete-confirm-name;
+        detail: root.delete-confirm-active ? (L10n.skins-del-active-note + " " + L10n.skins-del-confirm-body) : L10n.skins-del-confirm-body;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            HareSecondaryButton {
+                text: L10n.cancel-label;
+                compact: true;
+                enabled: root.interactive;
+                clicked => { root.delete-confirm-cancel(); }
+            }
+            HareDangerButton {
+                text: L10n.btn-confirm-recycle;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.delete-confirm-execute(); }
+            }
+        }
+    }
+
+    // Native OLE Dropzone (72px)
+    Rectangle {
+        height: 72px;
+        clip: true;
+        border-radius: Theme.radius-md;
+        border-width: (root.drop-active || dz-focus.has-focus) ? 2px : 1px;
+        border-color: (root.drop-active || dz-focus.has-focus || dz-touch.has-hover) ? Theme.accent-primary : Theme.border-strong;
+        background: root.drop-active ? Theme.bg-selected : (dz-touch.has-hover ? Theme.bg-hover : Theme.bg-rail);
+
+        accessible-role: button;
+        accessible-label: L10n.a11y-dropzone;
+        accessible-enabled: root.interactive && !root.busy;
+
+        dz-focus := FocusScope {
+            enabled: root.interactive && !root.busy;
+            key-pressed(event) => {
+                if (event.text == " " || event.text == "\n") {
+                    root.import-file-clicked();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        dz-touch := TouchArea {
+            enabled: root.interactive && !root.busy;
+            mouse-cursor: pointer;
+            clicked => {
+                dz-focus.focus();
+                root.import-file-clicked();
+            }
+        }
+
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 4px;
+            alignment: center;
+
+            Text {
+                text: root.drop-active ? (L10n.skins-drop-active + root.drop-preview-name) : L10n.skins-drop-idle;
+                color: root.drop-active ? Theme.accent-primary : Theme.fg-primary;
+                font-size: 13px;
+                font-weight: root.drop-active ? 600 : 400;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                text: L10n.skins-drop-limits;
+                color: Theme.fg-secondary;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    // Empty state
+    if root.cards.length == 0: HareCard {
+        VerticalLayout {
+            padding: 32px;
+            spacing: 12px;
+            alignment: center;
+
+            Text {
+                text: L10n.skins-empty-title;
+                color: Theme.fg-primary;
+                font-size: 16px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: L10n.skins-empty-body;
+                color: Theme.fg-secondary;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                HarePrimaryButton {
+                    text: L10n.btn-import-file;
+                    enabled: root.interactive && !root.busy;
+                    clicked => { root.import-file-clicked(); }
+                }
+                HareSecondaryButton {
+                    text: L10n.btn-new-skin;
+                    enabled: root.interactive && !root.busy;
+                    clicked => { root.new-skin-clicked(); }
+                }
+            }
+        }
+    }
+
+    // Responsive 2 / 3 / 4 column card grid
+    if root.cards.length > 0: VerticalLayout {
+        spacing: 16px;
+
+        for r in root.row-count: HorizontalLayout {
+            spacing: 16px;
+
+            if r * root.cols + 0 < root.cards.length: SkinCardView {
+                horizontal-stretch: 1;
+                item: root.cards[r * root.cols + 0];
+                checkerboard-image: root.checkerboard-image;
+                interactive: root.interactive;
+                busy: root.busy;
+                deploy-locked: root.deploy-locked;
+                edit-clicked(id) => { root.edit-skin(id); }
+                apply-clicked(id) => { root.apply-skin(id); }
+                delete-clicked(id) => { root.delete-skin(id); }
+            }
+
+            if r * root.cols + 1 < root.cards.length: SkinCardView {
+                horizontal-stretch: 1;
+                item: root.cards[r * root.cols + 1];
+                checkerboard-image: root.checkerboard-image;
+                interactive: root.interactive;
+                busy: root.busy;
+                deploy-locked: root.deploy-locked;
+                edit-clicked(id) => { root.edit-skin(id); }
+                apply-clicked(id) => { root.apply-skin(id); }
+                delete-clicked(id) => { root.delete-skin(id); }
+            }
+            if r * root.cols + 1 >= root.cards.length: Rectangle { horizontal-stretch: 1; }
+
+            if root.cols >= 3 && r * root.cols + 2 < root.cards.length: SkinCardView {
+                horizontal-stretch: 1;
+                item: root.cards[r * root.cols + 2];
+                checkerboard-image: root.checkerboard-image;
+                interactive: root.interactive;
+                busy: root.busy;
+                deploy-locked: root.deploy-locked;
+                edit-clicked(id) => { root.edit-skin(id); }
+                apply-clicked(id) => { root.apply-skin(id); }
+                delete-clicked(id) => { root.delete-skin(id); }
+            }
+            if root.cols >= 3 && r * root.cols + 2 >= root.cards.length: Rectangle { horizontal-stretch: 1; }
+
+            if root.cols >= 4 && r * root.cols + 3 < root.cards.length: SkinCardView {
+                horizontal-stretch: 1;
+                item: root.cards[r * root.cols + 3];
+                checkerboard-image: root.checkerboard-image;
+                interactive: root.interactive;
+                busy: root.busy;
+                deploy-locked: root.deploy-locked;
+                edit-clicked(id) => { root.edit-skin(id); }
+                apply-clicked(id) => { root.apply-skin(id); }
+                delete-clicked(id) => { root.delete-skin(id); }
+            }
+            if root.cols >= 4 && r * root.cols + 3 >= root.cards.length: Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}

@@ -214,7 +214,7 @@ function Resolve-VersionAndRenderProps {
 
 function Resolve-SuitesForChangedPaths {
   param([Parameter(Mandatory = $true)][string[]]$Paths)
-  $allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'version')
+  $allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'slint', 'version')
   $picked = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
   $fallbackAll = $false
   foreach ($p in $Paths) {
@@ -224,11 +224,49 @@ function Resolve-SuitesForChangedPaths {
       [void]$picked.Add('version')
     } elseif ($p -match '^(WeaselUI/|test/TestSkin|tools/test-skins\.bat$)') {
       [void]$picked.Add('skins')
-    } elseif ($p -match '^WeaselDeployer/(Skin|Ssf|skin-panel)') {
+    } elseif ($p -match '^WeaselDeployer/(SettingsSession|SettingsProduction|NativeSettingsWindow|SettingsBindings|SettingsDropTarget|PreviewImageAdapter)\.') {
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+      [void]$picked.Add('live')
+    } elseif ($p -match '^WeaselDeployer/CloudSettingsController\.') {
+      [void]$picked.Add('cloud')
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+    } elseif ($p -match '^WeaselDeployer/DictionaryController\.') {
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+    } elseif ($p -match '^WeaselDeployer/(Schemas|Plugins|Appearance|General)SettingsController\.') {
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+    } elseif ($p -match '^WeaselDeployer/SkinsSettingsController\.') {
+      [void]$picked.Add('skins')
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+    } elseif ($p -match '^WeaselDeployer/ImportSettingsController\.') {
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+    } elseif ($p -match '^WeaselDeployer/SettingsAppearance\.') {
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('live')
+    } elseif ($p -match '^WeaselDeployer/Slint\.(props|targets)$') {
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+      [void]$picked.Add('live')
+    } elseif ($p -match '^(WeaselDeployer/slint/|test/TestSettingsSlint/|tools/test-settings-slint\.ps1$|tools/build-slint\.(bat|ps1)$)') {
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+    } elseif ($p -match '^WeaselDeployer/(Skin|Ssf)') {
       [void]$picked.Add('skins')
       [void]$picked.Add('stage9')
-    } elseif ($p -match '^WeaselDeployer/(SettingsPanel|WeaselDeployer)\.') {
+    } elseif ($p -match '^WeaselDeployer/WeaselDeployer\.') {
       [void]$picked.Add('stage9')
+      [void]$picked.Add('slint')
       [void]$picked.Add('live')
     } elseif ($p -match '^(WeaselDeployer/(Cloud|S3Backend|WebDavBackend|WorkerBackend)|test/TestCloudSyncCore/|tools/test-cloud-sync\.bat$)') {
       [void]$picked.Add('cloud')
@@ -266,7 +304,7 @@ function Get-SuitesFromGitStatus {
   if ($LASTEXITCODE -ne 0) {
     throw "git status failed with exit code $LASTEXITCODE"
   }
-  $allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'version')
+  $allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'slint', 'version')
   $paths = New-Object System.Collections.Generic.List[string]
   foreach ($line in $lines) {
     if ($line.Length -lt 4) { continue }
@@ -341,7 +379,7 @@ if ($MsBuildProcs -lt 1 -or $ClMpCount -lt 1) {
   throw '-MsBuildProcs and -ClMpCount must be >= 1.'
 }
 
-$validSuites = @('all', 'skins', 'import', 'symbols', 'stage9', 'cloud', 'version', 'product', 'live')
+$validSuites = @('all', 'skins', 'import', 'symbols', 'stage9', 'cloud', 'slint', 'version', 'product', 'live')
 $requestedSuites = New-Object System.Collections.Generic.List[string]
 foreach ($entry in $Suite) {
   foreach ($part in ($entry -split ',')) {
@@ -369,7 +407,7 @@ if ($mode -eq 'full') {
 $arches = if ($Arch -eq 'Both') { @('x64', 'Win32') } else { @($Arch) }
 $buildBatArch = if ($Arch -eq 'Both') { 'both' } else { $Arch }
 
-$allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'version')
+$allTestSuites = @('skins', 'import', 'symbols', 'stage9', 'cloud', 'slint', 'version')
 $resolvedSuites = New-Object System.Collections.Generic.List[string]
 
 function Add-UniqueSuite([string]$Name) {
@@ -411,7 +449,7 @@ try {
   Write-PowerStatusBanner
   Initialize-BaseEnvironment
 
-  $needsCppSuites = ($mode -eq 'full') -or ($resolvedSuites | Where-Object { $_ -in @('skins', 'import', 'symbols', 'stage9', 'cloud') })
+  $needsCppSuites = ($mode -eq 'full') -or ($resolvedSuites | Where-Object { $_ -in @('skins', 'import', 'symbols', 'stage9', 'cloud', 'slint') })
   $needsProductBuild = ($mode -eq 'fast') -and ($resolvedSuites.Contains('product') -or $resolvedSuites.Contains('live')) -and (-not $NoBuild)
   $needsVs = (-not $NoBuild) -and ($needsProductBuild -or $needsCppSuites) -and ($mode -ne 'installer-only')
 
@@ -449,6 +487,7 @@ try {
         }
       }
     }
+    $slintShotDir = Join-Path $repoRoot '.temp\settings-slint'
     $fullExes = @(
       'TestSkinCore.exe',
       'TestSkinRender.exe',
@@ -456,16 +495,22 @@ try {
       'TestUserDataImport.exe',
       'TestSymbolCandidates.exe',
       'TestStage9Core.exe',
-      'TestCloudSyncCore.exe'
+      'TestCloudSyncCore.exe',
+      'TestSettingsSlint.exe'
     )
     foreach ($p in $arches) {
       foreach ($exe in $fullExes) {
         $extra = @()
         if ($exe -eq 'TestSkinRender.exe' -and $Stress) { $extra = @('--stress') }
+        if ($exe -eq 'TestSettingsSlint.exe') { $extra = @('--out', (Join-Path $slintShotDir $p)) }
         Invoke-TimedStep -Name "Run $exe ($p)" -Action {
           Invoke-TestExecutable -Platform $p -ExeName $exe -ExtraArgs $extra
         }
       }
+    }
+    Invoke-TimedStep -Name "PE isolation & manifest audit ($Arch)" -Action {
+      & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'tools\test-settings-slint.ps1') -Arch $Arch -OutDir $slintShotDir
+      if ($LASTEXITCODE -ne 0) { throw "test-settings-slint.ps1 failed (exit $LASTEXITCODE)" }
     }
     Invoke-TimedStep -Name 'TestHareVersion.ps1' -Action {
       & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'test\TestHareVersion.ps1')
@@ -506,7 +551,7 @@ try {
         }
       }
 
-      $cppSelected = @($resolvedSuites | Where-Object { $_ -in @('skins', 'import', 'symbols', 'stage9', 'cloud') })
+      $cppSelected = @($resolvedSuites | Where-Object { $_ -in @('skins', 'import', 'symbols', 'stage9', 'cloud', 'slint') })
       if ($cppSelected.Count -gt 0) {
         if (-not $NoBuild) {
           $verMode = 'build'
@@ -521,6 +566,7 @@ try {
               'symbols' { $targets.Add('TestSymbolCandidates') }
               'stage9'  { $targets.Add('TestStage9Core') }
               'cloud'   { $targets.Add('TestCloudSyncCore') }
+              'slint'   { $targets.Add('TestSettingsSlint') }
             }
           }
           $targetArg = '/t:' + ($targets -join ';')
@@ -531,6 +577,7 @@ try {
           }
         }
 
+        $slintShotDir = Join-Path $repoRoot '.temp\settings-slint'
         foreach ($p in $arches) {
           foreach ($s in $cppSelected) {
             switch ($s) {
@@ -566,6 +613,11 @@ try {
               'cloud' {
                 Invoke-TimedStep -Name "Run TestCloudSyncCore.exe ($p)" -Action {
                   Invoke-TestExecutable -Platform $p -ExeName 'TestCloudSyncCore.exe'
+                }
+              }
+              'slint' {
+                Invoke-TimedStep -Name "Run TestSettingsSlint.exe ($p)" -Action {
+                  Invoke-TestExecutable -Platform $p -ExeName 'TestSettingsSlint.exe' -ExtraArgs @('--out', (Join-Path $slintShotDir $p))
                 }
               }
             }

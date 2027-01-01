@@ -372,6 +372,12 @@ try {
       'LNKFORSETTING ${LANG_SIMPCHINESE} "【紫毫】紫毫设置"',
       'ExecWait ''"$INSTDIR\HareSetup.exe" $SetupMode'' $R0',
       'ExecWait ''"$INSTDIR\HareDeployer.exe" /deploy'' $R0',
+      'File "slint_cpp.dll"',
+      'File "VCRUNTIME140.dll"',
+      'File "Win32\slint_cpp.dll"',
+      'File "Win32\VCRUNTIME140.dll"',
+      '${OrIfNot} ${FileExists} "$INSTDIR\slint_cpp.dll"',
+      '${OrIfNot} ${FileExists} "$INSTDIR\VCRUNTIME140.dll"',
       'DeleteRegKey /ifempty HKLM SOFTWARE\Rime',
       'payload_failed:',
       'setup_failed:',
@@ -442,8 +448,8 @@ try {
     }
   }
 
-  # 7. verify-hare.ps1 -Changed mapping for skin/ssf/skin-panel deployer files
-  Run-Check 'verify-hare.ps1: -Changed maps Skin/Ssf/skin-panel deployer files to both skins and stage9' {
+  # 7. verify-hare.ps1 -Changed mapping for skin/ssf, Slint UI, and live files
+  Run-Check 'verify-hare.ps1: -Changed maps Skin/Ssf, Slint UI, and live deployer files properly' {
     $vhPath = Join-Path $repoRoot 'tools\verify-hare.ps1'
     $tokens = $null
     $errors = $null
@@ -458,8 +464,7 @@ try {
     foreach ($p in @(
       'WeaselDeployer/SsfArchive.cpp',
       'WeaselDeployer/SkinImporter.cpp',
-      'WeaselDeployer/SkinPanel.cpp',
-      'WeaselDeployer/skin-panel.js'
+      'WeaselDeployer/SkinPanel.cpp'
     )) {
       $res = Resolve-SuitesForChangedPaths -Paths @($p)
       Assert-True (-not $res.FallbackAll) "unexpected fallbackAll for $p"
@@ -467,7 +472,66 @@ try {
     }
 
     foreach ($p in @(
-      'WeaselDeployer/SettingsPanel.cpp',
+      'WeaselDeployer/slint/SettingsApp.slint',
+      'test/TestSettingsSlint/TestSettingsSlint.cpp',
+      'tools/test-settings-slint.ps1',
+      'tools/build-slint.bat'
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths @($p)
+      Assert-True (-not $res.FallbackAll) "unexpected fallbackAll for $p"
+      Assert-True (($res.Suites -contains 'slint') -and ($res.Suites -contains 'stage9')) "expected slint+stage9 suite for $p, got: $($res.Suites -join ',')"
+    }
+
+    foreach ($p in @(
+      'WeaselDeployer/SettingsSession.cpp',
+      'WeaselDeployer/SettingsProduction.cpp',
+      'WeaselDeployer/NativeSettingsWindow.cpp',
+      'WeaselDeployer/SettingsBindings.cpp',
+      'WeaselDeployer/SettingsDropTarget.cpp',
+      'WeaselDeployer/PreviewImageAdapter.cpp'
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths @($p)
+      Assert-True ((-not $res.FallbackAll) -and ($res.Suites -contains 'import') -and ($res.Suites -contains 'slint') -and ($res.Suites -contains 'stage9') -and ($res.Suites -contains 'live')) "expected import+slint+stage9+live for $p, got: $($res.Suites -join ',')"
+    }
+
+    foreach ($p in @(
+      'WeaselDeployer/CloudSettingsController.cpp'
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths @($p)
+      Assert-True ((-not $res.FallbackAll) -and ($res.Suites -contains 'cloud') -and ($res.Suites -contains 'import') -and ($res.Suites -contains 'slint')) "expected cloud+import+slint for $p, got: $($res.Suites -join ',')"
+    }
+
+    foreach ($p in @(
+      'WeaselDeployer/DictionaryController.cpp',
+      'WeaselDeployer/SchemasSettingsController.cpp',
+      'WeaselDeployer/PluginsSettingsController.cpp',
+      'WeaselDeployer/AppearanceSettingsController.cpp',
+      'WeaselDeployer/GeneralSettingsController.cpp',
+      'WeaselDeployer/ImportSettingsController.cpp'
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths @($p)
+      Assert-True ((-not $res.FallbackAll) -and ($res.Suites -contains 'import') -and ($res.Suites -contains 'slint') -and ($res.Suites -contains 'stage9')) "expected import+slint+stage9 for $p, got: $($res.Suites -join ',')"
+    }
+
+    foreach ($p in @(
+      'WeaselDeployer/SkinsSettingsController.cpp'
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths @($p)
+      Assert-True ((-not $res.FallbackAll) -and ($res.Suites -contains 'skins') -and ($res.Suites -contains 'import') -and ($res.Suites -contains 'slint') -and ($res.Suites -contains 'stage9')) "expected skins+import+slint+stage9 for $p, got: $($res.Suites -join ',')"
+    }
+
+    foreach ($p in @(
+      'WeaselDeployer/SettingsAppearance.cpp'
+    )) {
+      $res = Resolve-SuitesForChangedPaths -Paths @($p)
+      Assert-True ((-not $res.FallbackAll) -and ($res.Suites -contains 'import') -and ($res.Suites -contains 'slint') -and ($res.Suites -contains 'live')) "expected import+slint+live for $p, got: $($res.Suites -join ',')"
+    }
+
+    $resSlintTargets = Resolve-SuitesForChangedPaths -Paths @('WeaselDeployer/Slint.targets')
+    Assert-True ((-not $resSlintTargets.FallbackAll) -and ($resSlintTargets.Suites -contains 'slint') -and ($resSlintTargets.Suites -contains 'stage9') -and ($resSlintTargets.Suites -contains 'live')) "expected slint+stage9+live for WeaselDeployer/Slint.targets, got: $($resSlintTargets.Suites -join ',')"
+
+    foreach ($p in @(
+      'WeaselDeployer/WeaselDeployer.cpp',
       'WeaselDeployer/WeaselDeployer.vcxproj',
       'WeaselTSF/LanguageBar.cpp',
       'WeaselServer/WeaselServer.rc',
@@ -478,7 +542,7 @@ try {
     }
 
     foreach ($multi in @(
-      @('WeaselDeployer/SettingsPanel.cpp', 'unknown.xyz'),
+      @('WeaselDeployer/WeaselDeployer.cpp', 'unknown.xyz'),
       @('unknown.xyz', 'WeaselTSF/LanguageBar.cpp'),
       @('unknown.xyz', 'tools/test-post-install.ps1')
     )) {
@@ -512,8 +576,11 @@ try {
     Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
     $paramNames = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
     Assert-True ($paramNames -contains 'AllowStaleHosts') 'missing param -AllowStaleHosts'
+    Assert-True ($paramNames -notcontains 'SettingsUI') 'obsolete -SettingsUI param must be removed'
+    $tpiText = [IO.File]::ReadAllText($tpiPath, [Text.Encoding]::UTF8)
+    Assert-True (-not $tpiText.Contains('HareCloudSyncSettings')) 'obsolete HareCloudSyncSettings probe must be removed'
 
-    foreach ($fnName in @('Get-ExpectedDisplayVersion', 'Resolve-GateCExitDecision', 'Select-HarePendingRenameEntries')) {
+    foreach ($fnName in @('Get-ExpectedDisplayVersion', 'Resolve-GateCExitDecision', 'Select-HarePendingRenameEntries', 'Resolve-ExpectedInstalledDeployerArch', 'Evaluate-GateCSlintRuntime')) {
       $fnAst = $ast.Find({
         param($n)
         $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName
@@ -521,6 +588,26 @@ try {
       Assert-True ($null -ne $fnAst) "missing function $fnName"
       . ([scriptblock]::Create($fnAst.Extent.Text))
     }
+
+    Assert-True ((Resolve-ExpectedInstalledDeployerArch -IsNativeAmd64 $true -IsNativeArm64 $false -AtLeastWin11 $false) -eq 'x64') 'AMD64 must expect x64'
+    Assert-True ((Resolve-ExpectedInstalledDeployerArch -IsNativeAmd64 $false -IsNativeArm64 $true -AtLeastWin11 $true) -eq 'x64') 'Win11 ARM64 must expect x64'
+    Assert-True ((Resolve-ExpectedInstalledDeployerArch -IsNativeAmd64 $false -IsNativeArm64 $true -AtLeastWin11 $false) -eq 'Win32') 'Win10 ARM64 must expect Win32'
+    Assert-True ((Resolve-ExpectedInstalledDeployerArch -IsNativeAmd64 $false -IsNativeArm64 $false -AtLeastWin11 $true) -eq 'Win32') 'x86 must expect Win32'
+
+    $rtOk = Evaluate-GateCSlintRuntime -ExpectedArch 'x64' -FileChecks @(
+      [PSCustomObject]@{ Name = 'HareDeployer.exe'; InstalledHash = 'AAA'; BuiltHash = 'AAA'; InstalledMachine = 0x8664 },
+      [PSCustomObject]@{ Name = 'slint_cpp.dll'; InstalledHash = 'BBB'; BuiltHash = 'BBB'; InstalledMachine = 0x8664 },
+      [PSCustomObject]@{ Name = 'VCRUNTIME140.dll'; InstalledHash = 'CCC'; BuiltHash = 'CCC'; InstalledMachine = 0x8664 }
+    )
+    Assert-True ($rtOk.Ok -and $rtOk.Errors.Count -eq 0) 'expected passing Slint runtime eval'
+    $rtBadHash = Evaluate-GateCSlintRuntime -ExpectedArch 'x64' -FileChecks @(
+      [PSCustomObject]@{ Name = 'slint_cpp.dll'; InstalledHash = 'BBB'; BuiltHash = 'DDD'; InstalledMachine = 0x8664 }
+    )
+    Assert-True ((-not $rtBadHash.Ok) -and ($rtBadHash.Errors -join '; ') -match 'SHA-256 mismatch') 'expected hash mismatch'
+    $rtBadMach = Evaluate-GateCSlintRuntime -ExpectedArch 'Win32' -FileChecks @(
+      [PSCustomObject]@{ Name = 'VCRUNTIME140.dll'; InstalledHash = 'CCC'; BuiltHash = 'CCC'; InstalledMachine = 0x8664 }
+    )
+    Assert-True ((-not $rtBadMach.Ok) -and ($rtBadMach.Errors -join '; ') -match 'PE machine mismatch') 'expected PE machine mismatch'
 
     $verFile = Join-Path $tempRoot 'VERSION-sample'
     [IO.File]::WriteAllText($verFile, "1.2.3`n", [Text.Encoding]::ASCII)
@@ -572,6 +659,9 @@ try {
     $bat = [IO.File]::ReadAllText($batPath, [Text.Encoding]::UTF8)
     Assert-True ($bat.Contains('HARE_ALLOW_VERSION_MISMATCH')) 'build.bat missing HARE_ALLOW_VERSION_MISMATCH override'
     Assert-True ($bat.Contains('ProductVersion')) 'build.bat missing ProductVersion provenance check'
+    foreach ($tok in @('output\slint_cpp.dll', 'output\VCRUNTIME140.dll', 'output\Win32\slint_cpp.dll', 'output\Win32\VCRUNTIME140.dll', 'manifest.json', '0x8664', '0x014C')) {
+      Assert-True ($bat.Contains($tok)) "build.bat missing required Slint payload/provenance token '$tok'"
+    }
     $instIdx = $bat.IndexOf(':build_installer_step')
     Assert-True ($instIdx -ge 0) 'missing :build_installer_step'
     $instSlice = $bat.Substring($instIdx, [Math]::Min(1200, $bat.Length - $instIdx))
@@ -884,9 +974,181 @@ try {
     [void][System.Management.Automation.Language.Parser]::ParseFile($depsScriptPath, [ref]$tokens, [ref]$errors)
     Assert-True ($errors.Count -eq 0) ("install-deps.ps1 parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
     $depsText = [IO.File]::ReadAllText($depsScriptPath, [Text.Encoding]::UTF8)
-    foreach ($tok in @('deps\rime-quick.zip', 'quick5.dict.yaml', 'quick5.schema.yaml', 'quick5.supplement.dict.yaml')) {
+    foreach ($tok in @('deps\rime-quick.zip', 'quick5.dict.yaml', 'quick5.schema.yaml', 'quick5.supplement.dict.yaml', 'build-slint.bat')) {
       Assert-True ($depsText.Contains($tok)) "tools\install-deps.ps1 missing required token '$tok'"
     }
+    Assert-True ($depsText -notmatch '(?i)webview2') 'tools\install-deps.ps1 must not reference WebView2'
+  }
+
+  # 16. tools/test-settings-slint.ps1 AST parse check
+  Run-Check 'test-settings-slint.ps1: AST parse' {
+    $tssPath = Join-Path $repoRoot 'tools\test-settings-slint.ps1'
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($tssPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+  }
+
+  # 17. xmake.lua & xbuild.bat shipping filename & installer payload parity (P1-1)
+  Run-Check 'xmake.lua & xbuild.bat: Hare shipping filenames and installer parity' {
+    $xmakeChecks = @(
+      @{ Path = 'WeaselDeployer\xmake.lua'; Required = @('HareDeployer', 'slint_cpp.dll', '"redist", "*.dll"'); Forbidden = @('WeaselDeployer.exe', 'WebView2', 'webview2') },
+      @{ Path = 'WeaselServer\xmake.lua'; Required = @('set_basename("HareServer")', 'HareServer.exe', 'HareServer.pdb'); Forbidden = @('WeaselServer.exe', 'WeaselServer.pdb') },
+      @{ Path = 'WeaselSetup\xmake.lua'; Required = @('set_basename("HareSetup")', 'HareSetup.exe', 'HareSetup.pdb'); Forbidden = @('WeaselSetup.exe', 'WeaselSetup.pdb') },
+      @{ Path = 'WeaselTSF\xmake.lua'; Required = @('hare.dll', 'harex64.dll', 'hareARM.dll', 'hareARM64.dll', 'hare*.dll', 'hare*.pdb'); Forbidden = @('weasel.dll', 'weaselx64.dll', 'weaselARM.dll', 'weaselARM64.dll', 'weasel*.dll', 'weasel*.pdb') }
+    )
+    foreach ($xc in $xmakeChecks) {
+      $text = [IO.File]::ReadAllText((Join-Path $repoRoot $xc.Path), [Text.Encoding]::UTF8)
+      foreach ($req in $xc.Required) {
+        Assert-True ($text.Contains($req)) "$($xc.Path) missing required token '$req'"
+      }
+      foreach ($forb in $xc.Forbidden) {
+        Assert-True (-not $text.Contains($forb)) "$($xc.Path) still contains forbidden token '$forb'"
+      }
+    }
+
+    $xbuildPath = Join-Path $repoRoot 'xbuild.bat'
+    $xbuildBytes = [IO.File]::ReadAllBytes($xbuildPath)
+    $xbuildNonAscii = @($xbuildBytes | Where-Object { $_ -gt 127 }).Count
+    Assert-True ($xbuildNonAscii -eq 0) "xbuild.bat must remain pure ASCII, found $xbuildNonAscii non-ASCII byte(s)"
+    $xbuildText = [IO.File]::ReadAllText($xbuildPath, [Text.Encoding]::ASCII)
+    Assert-True ($xbuildText.Contains('output\HareServer.exe /q')) 'xbuild.bat must stop output\HareServer.exe /q'
+    Assert-True ($xbuildText.Contains('arm64x_wrapper\hareARM64X.dll')) 'xbuild.bat must copy arm64x_wrapper\hareARM64X.dll'
+    Assert-True (-not $xbuildText.Contains('weaselARM64X.dll')) 'xbuild.bat must not reference weaselARM64X.dll'
+    Assert-True (-not $xbuildText.Contains('output\weaselserver.exe')) 'xbuild.bat must not reference output\weaselserver.exe'
+    Assert-True ($xbuildText.Contains('build.bat" installer-only')) 'xbuild.bat must delegate installer packaging to build.bat installer-only'
+    Assert-True (-not $xbuildText.Contains('makensis.exe')) 'xbuild.bat must not invoke makensis.exe directly'
+  }
+
+  # 18. .github/workflows/ci.yml Rust targets & always-verify Slint SDK (P2-1)
+  Run-Check 'ci.yml: Rust targets prepared and Slint SDK verified on cache hit' {
+    $ciText = [IO.File]::ReadAllText((Join-Path $repoRoot '.github\workflows\ci.yml'), [Text.Encoding]::UTF8)
+    Assert-True ($ciText.Contains('rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc')) 'ci.yml must install both Rust MSVC targets'
+    Assert-True ($ciText.Contains("hashFiles('tools/build-slint.ps1', 'tools/build-slint.bat')")) 'ci.yml Slint cache key must hash both build-slint.ps1 and build-slint.bat'
+    Assert-True ($ciText.Contains('${{ env.SDKVER }}')) 'ci.yml Slint cache key must include env.SDKVER'
+    $slintIdx = $ciText.IndexOf('Verify or build Slint 1.19.1 SDK')
+    Assert-True ($slintIdx -ge 0) 'ci.yml missing Verify or build Slint 1.19.1 SDK step'
+    $slintSlice = $ciText.Substring($slintIdx, [Math]::Min(240, $ciText.Length - $slintIdx))
+    Assert-True (-not $slintSlice.Contains("cache-hit != 'true'")) 'ci.yml must always run tools\build-slint.bat even on cache hit'
+    Assert-True ($slintSlice.Contains('tools\build-slint.bat')) 'ci.yml must invoke tools\build-slint.bat'
+  }
+
+  # 19. tools/test-post-install.ps1 Gate C architecture-aware TSF mapping (P2-2)
+  Run-Check 'test-post-install.ps1: Gate C ARM64/AMD64/x86 TSF mapping and stale checks' {
+    $tpiPath = Join-Path $repoRoot 'tools\test-post-install.ps1'
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($tpiPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+    foreach ($fnName in @('Resolve-GateCTsfFilePairs', 'Evaluate-GateCProcessScan', 'Select-HarePendingRenameEntries')) {
+      $fnAst = $ast.Find({
+        param($n)
+        $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName
+      }, $true)
+      Assert-True ($null -ne $fnAst) "missing function $fnName"
+      . ([scriptblock]::Create($fnAst.Extent.Text))
+    }
+
+    $armPairsNo32 = @(Resolve-GateCTsfFilePairs -OsArch 'ARM64' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare' -HasSysArm32 $false)
+    Assert-True ($armPairsNo32.Count -eq 4) "ARM64 without SysArm32 must return 4 pairs, got $($armPairsNo32.Count)"
+    Assert-True (($armPairsNo32 | Where-Object { $_.Name -eq 'System32\hare.dll' }).Built -eq 'R:\Hare\output\hareARM64X.dll') 'ARM64 System32\hare.dll must match hareARM64X.dll'
+    Assert-True (($armPairsNo32 | Where-Object { $_.Name -eq 'System32\harex64.dll' }).Built -eq 'R:\Hare\output\harex64.dll') 'ARM64 System32\harex64.dll mismatch'
+    Assert-True (($armPairsNo32 | Where-Object { $_.Name -eq 'System32\hareARM64.dll' }).Built -eq 'R:\Hare\output\hareARM64.dll') 'ARM64 System32\hareARM64.dll mismatch'
+    Assert-True (($armPairsNo32 | Where-Object { $_.Name -eq 'SysWOW64\hare.dll' }).Built -eq 'R:\Hare\output\hare.dll') 'ARM64 SysWOW64\hare.dll mismatch'
+
+    $armPairsWith32 = @(Resolve-GateCTsfFilePairs -OsArch 'ARM64' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare' -HasSysArm32 $true)
+    Assert-True ($armPairsWith32.Count -eq 5) "ARM64 with SysArm32 must return 5 pairs, got $($armPairsWith32.Count)"
+    Assert-True (($armPairsWith32 | Where-Object { $_.Name -eq 'SysArm32\hare.dll' }).Built -eq 'R:\Hare\output\hareARM.dll') 'ARM64 SysArm32\hare.dll mismatch'
+
+    $amdPairs = @(Resolve-GateCTsfFilePairs -OsArch 'AMD64' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare')
+    Assert-True ($amdPairs.Count -eq 2) 'AMD64 must return 2 pairs'
+    Assert-True (($amdPairs | Where-Object { $_.Name -eq 'System32\hare.dll' }).Built -eq 'R:\Hare\output\harex64.dll') 'AMD64 System32\hare.dll mismatch'
+
+    $x86Pairs = @(Resolve-GateCTsfFilePairs -OsArch 'x86' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare')
+    Assert-True ($x86Pairs.Count -eq 1 -and $x86Pairs[0].Built -eq 'R:\Hare\output\hare.dll') 'x86 must return single hare.dll pair'
+
+    $peX64 = [PSCustomObject]@{ Machine = 0x8664; Magic = 0x20B; TimeDateStamp = 0x1001; SizeOfImage = 0x10000 }
+    $peX86 = [PSCustomObject]@{ Machine = 0x014C; Magic = 0x10B; TimeDateStamp = 0x1002; SizeOfImage = 0x20000 }
+    $peArm64 = [PSCustomObject]@{ Machine = 0xAA64; Magic = 0x20B; TimeDateStamp = 0x1003; SizeOfImage = 0x30000 }
+    $peArm64X = [PSCustomObject]@{ Machine = 0xAA64; Magic = 0x20B; TimeDateStamp = 0x1004; SizeOfImage = 0x40000 }
+    $peArm32 = [PSCustomObject]@{ Machine = 0x01C4; Magic = 0x10B; TimeDateStamp = 0x1005; SizeOfImage = 0x50000 }
+
+    $armScanCurrent = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 0; PeHeaderReadFailures = 0; AccessError = $null
+      Modules = @(
+        [PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hare.dll'; Machine = 0xAA64; Magic = 0x20B; TimeDateStamp = 0x1004; SizeOfImage = 0x40000; PeHeaderValid = $true },
+        [PSCustomObject]@{ MappedPath = 'C:\Windows\System32\harex64.dll'; Machine = 0x8664; Magic = 0x20B; TimeDateStamp = 0x1001; SizeOfImage = 0x10000; PeHeaderValid = $true },
+        [PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hareARM64.dll'; Machine = 0xAA64; Magic = 0x20B; TimeDateStamp = 0x1003; SizeOfImage = 0x30000; PeHeaderValid = $true },
+        [PSCustomObject]@{ MappedPath = 'C:\Windows\SysArm32\hare.dll'; Machine = 0x01C4; Magic = 0x10B; TimeDateStamp = 0x1005; SizeOfImage = 0x50000; PeHeaderValid = $true },
+        [PSCustomObject]@{ MappedPath = 'C:\Windows\SysWOW64\hare.dll'; Machine = 0x014C; Magic = 0x10B; TimeDateStamp = 0x1002; SizeOfImage = 0x20000; PeHeaderValid = $true }
+      )
+    }
+    $evalArmOk = Evaluate-GateCProcessScan -ScanResult $armScanCurrent -OsArch 'ARM64' -DiskPeX64 $peX64 -DiskPeX86 $peX86 -DiskPeArm64 $peArm64 -DiskPeArm64X $peArm64X -DiskPeArm32 $peArm32
+    Assert-True ($evalArmOk.IsChecked -and $evalArmOk.StaleModules.Count -eq 0 -and $evalArmOk.CurrentModules.Count -eq 5) 'ARM64 current modules should all pass'
+
+    $armScanStale = [PSCustomObject]@{
+      ModuleEnumFailed = $false; PathLookupFailures = 0; PeHeaderReadFailures = 0; AccessError = $null
+      Modules = @(
+        [PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hare.dll'; Machine = 0x8664; Magic = 0x20B; TimeDateStamp = 0x1001; SizeOfImage = 0x10000; PeHeaderValid = $true },
+        [PSCustomObject]@{ MappedPath = 'C:\Windows\System32\hareARM64.dll.old.2'; Machine = 0; Magic = 0; TimeDateStamp = 0; SizeOfImage = 0; PeHeaderValid = $false }
+      )
+    }
+    $evalArmStale = Evaluate-GateCProcessScan -ScanResult $armScanStale -OsArch 'ARM64' -DiskPeX64 $peX64 -DiskPeX86 $peX86 -DiskPeArm64 $peArm64 -DiskPeArm64X $peArm64X -DiskPeArm32 $peArm32
+    Assert-True ($evalArmStale.IsChecked -and $evalArmStale.StaleModules.Count -eq 2) 'ARM64 stale x64-in-System32 and .old ARM64 module must both be STALE'
+
+    $armPending = @(Select-HarePendingRenameEntries -Entries @('\??\C:\Windows\System32\hareARM64.dll.old.1', '\??\C:\Windows\System32\hareARM64X.dll', '\??\C:\Windows\SysArm32\hareARM.dll'))
+    Assert-True ($armPending.Count -eq 3) "expected 3 ARM pending rename matches, got $($armPending.Count)"
+  }
+
+  # 20. tools/test-post-install.ps1 Gate B ARM64X filter & native x86 registry paths (P2-1, P2-2)
+  Run-Check 'test-post-install.ps1: Gate B skips ARM64X and registry paths support native x86' {
+    $tpiPath = Join-Path $repoRoot 'tools\test-post-install.ps1'
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($tpiPath, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) ("parse errors: " + (($errors | ForEach-Object { $_.Message }) -join '; '))
+    foreach ($fnName in @('Resolve-GateCTsfFilePairs', 'Select-GateBInstalledTsfPairs', 'Resolve-HareInstallRegistryPaths')) {
+      $fnAst = $ast.Find({
+        param($n)
+        $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName
+      }, $true)
+      Assert-True ($null -ne $fnAst) "missing function $fnName"
+      . ([scriptblock]::Create($fnAst.Extent.Text))
+    }
+
+    $gbArmNo32 = @(Select-GateBInstalledTsfPairs -OsArch 'ARM64' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare' -HasSysArm32 $false)
+    Assert-True ($gbArmNo32.Count -eq 3) "ARM64 Gate B without SysArm32 must have 3 real TSF DLLs, got $($gbArmNo32.Count)"
+    Assert-True (@($gbArmNo32 | Where-Object { $_.Role -eq 'ARM64X' -or $_.Name -eq 'System32\hare.dll' }).Count -eq 0) 'ARM64 Gate B must exclude ARM64X forwarding wrapper System32\hare.dll'
+    Assert-True ((@($gbArmNo32.Role) -join ',') -eq 'x64,ARM64,x86') "unexpected ARM64 Gate B roles: $(@($gbArmNo32.Role) -join ',')"
+
+    $gbArmWith32 = @(Select-GateBInstalledTsfPairs -OsArch 'ARM64' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare' -HasSysArm32 $true)
+    Assert-True ($gbArmWith32.Count -eq 4) "ARM64 Gate B with SysArm32 must have 4 real TSF DLLs, got $($gbArmWith32.Count)"
+    Assert-True (@($gbArmWith32 | Where-Object { $_.Role -eq 'ARM64X' }).Count -eq 0) 'ARM64 Gate B with SysArm32 must still exclude ARM64X'
+    Assert-True ((@($gbArmWith32.Role) -join ',') -eq 'x64,ARM64,x86,ARM32') "unexpected ARM64+ARM32 Gate B roles: $(@($gbArmWith32.Role) -join ',')"
+
+    $gbAmd = @(Select-GateBInstalledTsfPairs -OsArch 'AMD64' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare')
+    Assert-True ($gbAmd.Count -eq 2 -and (@($gbAmd.Name) -join ',') -eq 'System32\hare.dll,SysWOW64\hare.dll') 'AMD64 Gate B must retain System32\hare.dll and SysWOW64\hare.dll'
+
+    $gbX86 = @(Select-GateBInstalledTsfPairs -OsArch 'x86' -WinDir 'C:\Windows' -RepoRoot 'R:\Hare')
+    Assert-True ($gbX86.Count -eq 1 -and $gbX86[0].Name -eq 'System32\hare.dll') 'x86 Gate B must retain System32\hare.dll'
+
+    $regAmd = Resolve-HareInstallRegistryPaths -OsArch 'AMD64'
+    Assert-True ($regAmd.HareKey -eq 'HKLM:\SOFTWARE\WOW6432Node\Rime\Hare') "AMD64 HareKey=$($regAmd.HareKey)"
+    Assert-True ($regAmd.UninstallKey -eq 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Hare') "AMD64 UninstallKey=$($regAmd.UninstallKey)"
+
+    $regArm = Resolve-HareInstallRegistryPaths -OsArch 'ARM64'
+    Assert-True ($regArm.HareKey -eq 'HKLM:\SOFTWARE\WOW6432Node\Rime\Hare') "ARM64 HareKey=$($regArm.HareKey)"
+    Assert-True ($regArm.UninstallKey -eq 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Hare') "ARM64 UninstallKey=$($regArm.UninstallKey)"
+
+    $regX86 = Resolve-HareInstallRegistryPaths -OsArch 'x86'
+    Assert-True ($regX86.HareKey -eq 'HKLM:\SOFTWARE\Rime\Hare') "x86 HareKey=$($regX86.HareKey)"
+    Assert-True ($regX86.UninstallKey -eq 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Hare') "x86 UninstallKey=$($regX86.UninstallKey)"
+
+    $tpiText = [IO.File]::ReadAllText($tpiPath, [Text.Encoding]::UTF8)
+    Assert-True ($tpiText.Contains('$tsfPairsForMenu = Select-GateBInstalledTsfPairs')) 'Installed Gate B must call Select-GateBInstalledTsfPairs'
+    Assert-True ($tpiText.Contains('$regPaths = Resolve-HareInstallRegistryPaths')) 'Installed mode must call Resolve-HareInstallRegistryPaths'
+    Assert-True (-not $tpiText.Contains('HKLM:\SOFTWARE\WOW6432Node\Rime\Hare')) 'test-post-install.ps1 must not hardcode WOW6432Node Hare key'
+    Assert-True (-not $tpiText.Contains('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Hare')) 'test-post-install.ps1 must not hardcode WOW6432Node Uninstall key'
   }
 } finally {
   if (Test-Path -LiteralPath $tempRoot) {

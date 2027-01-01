@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    HareBadge,
+    HareBanner,
+    HareCard,
+    HarePathWell,
+    HarePrimaryButton,
+    HareSecondaryButton,
+} from "Components.slint";
+
+export struct DictItemData {
+    name: string,
+}
+
+component DictListRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    in property <bool> is-focus-row: false;
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback clicked();
+    callback focus-handled(string, bool);
+
+    height: Theme.list-row-min-h;
+    border-radius: Theme.radius-sm;
+    background: selected ? Theme.bg-selected : (row-touch.has-hover && enabled ? Theme.bg-hover : transparent);
+    border-width: row-focus.has-focus ? 2px : (Theme.high-contrast && selected ? 1px : 0px);
+    border-color: row-focus.has-focus ? Theme.accent-primary : Theme.fg-primary;
+
+    accessible-role: button;
+    accessible-label: selected ? (name + " (" + L10n.a11y-selected + ")") : name;
+    accessible-enabled: enabled;
+
+    init => {
+        if (root.is-focus-row && root.focus-target == "dict-list") {
+            row-focus.focus();
+            root.focus-handled("dict-list", row-focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.is-focus-row && root.focus-target == "dict-list") {
+            row-focus.focus();
+            root.focus-handled("dict-list", row-focus.has-focus);
+        }
+    }
+
+    row-focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    row-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            row-focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: selected ? 5px : 1px;
+                border-color: selected ? (Theme.high-contrast ? Theme.fg-on-selected : Theme.accent-primary) : Theme.border-strong;
+                background: Theme.bg-surface;
+            }
+        }
+
+        Text {
+            text: root.name;
+            color: selected ? Theme.fg-on-selected : (!enabled ? Theme.fg-disabled : Theme.fg-primary);
+            font-size: Theme.type-body-strong;
+            font-weight: selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export component DictionaryView inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <bool> loading: false;
+
+    in property <[DictItemData]> dictionaries: [];
+    in property <int> dict-count: 0;
+    in property <string> selected-dict: "";
+    in property <string> sync-dir: "";
+
+    in property <bool> confirm-visible: false;
+    in property <bool> confirm-is-import: false;
+    in property <string> confirm-title: "";
+    in property <string> confirm-target-dict: "";
+    in property <string> confirm-file-path: "";
+
+    in property <bool> has-result: false;
+    in property <bool> result-ok: false;
+    in property <string> result-message: "";
+    in property <string> result-path: "";
+    in property <bool> reload-pending: false;
+    in property <bool> reload-failed: false;
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    callback focus-handled(string, bool);
+    callback select-dict(string);
+    callback backup-clicked();
+    callback export-clicked();
+    callback restore-clicked();
+    callback import-clicked();
+    callback confirm-cancel();
+    callback confirm-execute();
+    callback reveal-path(string);
+    callback copy-path(string);
+
+    private property <bool> has-selection: selected-dict != "" && dict-count > 0;
+    private property <bool> controls-enabled: !busy && interactive;
+
+    spacing: 16px;
+    alignment: start;
+
+    // Info banner + snapshot directory
+    HareBanner {
+        message: L10n.dict-info-banner;
+        detail: sync-dir != "" ? (L10n.lbl-sync-dir + ": " + sync-dir) : "";
+        show-copy: sync-dir != "";
+        copy-value: sync-dir;
+        enabled: root.interactive;
+        copy-clicked(v) => { root.copy-path(v); }
+    }
+
+    // Main 7+5 split (stacked at 680px)
+    if !compact: HorizontalLayout {
+        spacing: 16px;
+
+        // Left 7/12: Virtualized dictionary list
+        HareCard {
+            horizontal-stretch: 7;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: L10n.dict-list-title;
+                        color: Theme.fg-primary;
+                        font-size: Theme.type-section-title;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    HareBadge {
+                        text: root.dict-count + L10n.dict-count-suffix;
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                if root.dict-count == 0: Rectangle {
+                    min-height: 200px;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    background: Theme.bg-rail;
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        Text {
+                            text: L10n.dict-empty-title;
+                            color: Theme.fg-primary;
+                            font-size: 14px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: L10n.dict-empty-body;
+                            color: Theme.fg-secondary;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                if root.dict-count > 0: ListView {
+                    height: 224px;
+
+                    for item[idx] in root.dictionaries: DictListRow {
+                        name: item.name;
+                        selected: item.name == root.selected-dict;
+                        enabled: root.controls-enabled;
+                        is-focus-row: root.selected-dict != "" ? item.name == root.selected-dict : idx == 0;
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        clicked => { root.select-dict(item.name); }
+                    }
+                }
+            }
+        }
+
+        // Right 5/12: Actions card
+        HareCard {
+            horizontal-stretch: 5;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                alignment: start;
+
+                Text {
+                    text: L10n.dict-actions-title;
+                    color: Theme.fg-primary;
+                    font-size: Theme.type-section-title;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: L10n.dict-selected-prefix + (has-selection ? root.selected-dict : L10n.dict-none-selected);
+                    color: has-selection ? Theme.accent-primary : Theme.fg-secondary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                Text { text: L10n.dict-group-safe; color: Theme.fg-secondary; font-size: 12px; }
+
+                HareSecondaryButton {
+                    text: L10n.btn-dict-backup;
+                    enabled: root.controls-enabled && root.has-selection;
+                    clicked => { root.backup-clicked(); }
+                }
+
+                HareSecondaryButton {
+                    text: L10n.btn-dict-export;
+                    enabled: root.controls-enabled && root.has-selection;
+                    clicked => { root.export-clicked(); }
+                }
+
+                Rectangle { height: 4px; }
+                Text { text: L10n.dict-group-merge; color: Theme.fg-secondary; font-size: 12px; }
+
+                // Restore stays enabled even when dictionary list is empty.
+                HareSecondaryButton {
+                    text: L10n.btn-dict-restore;
+                    enabled: root.controls-enabled;
+                    focus-id: root.dict-count == 0 ? "dict-list" : "";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    clicked => { root.restore-clicked(); }
+                }
+
+                HareSecondaryButton {
+                    text: L10n.btn-dict-import;
+                    enabled: root.controls-enabled && root.has-selection;
+                    clicked => { root.import-clicked(); }
+                }
+            }
+        }
+    }
+
+    if compact: VerticalLayout {
+        spacing: 16px;
+
+        HareCard {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: L10n.dict-list-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                    HareBadge { text: root.dict-count + L10n.dict-count-suffix; }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                if root.dict-count == 0: Rectangle {
+                    min-height: 160px;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    background: Theme.bg-rail;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        Text { text: L10n.dict-empty-title; color: Theme.fg-primary; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+                        Text { text: L10n.dict-empty-body; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
+                    }
+                }
+
+                if root.dict-count > 0: ListView {
+                    height: 176px;
+                    for item[idx] in root.dictionaries: DictListRow {
+                        name: item.name;
+                        selected: item.name == root.selected-dict;
+                        enabled: root.controls-enabled;
+                        is-focus-row: root.selected-dict != "" ? item.name == root.selected-dict : idx == 0;
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        clicked => { root.select-dict(item.name); }
+                    }
+                }
+            }
+        }
+
+        HareCard {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                Text { text: L10n.dict-actions-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+                Text {
+                    text: L10n.dict-selected-prefix + (has-selection ? root.selected-dict : L10n.dict-none-selected);
+                    color: has-selection ? Theme.accent-primary : Theme.fg-secondary;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                Text { text: L10n.dict-group-safe; color: Theme.fg-secondary; font-size: 12px; }
+                HareSecondaryButton { text: L10n.btn-dict-backup; enabled: root.controls-enabled && root.has-selection; clicked => { root.backup-clicked(); } }
+                HareSecondaryButton { text: L10n.btn-dict-export; enabled: root.controls-enabled && root.has-selection; clicked => { root.export-clicked(); } }
+                Text { text: L10n.dict-group-merge; color: Theme.fg-secondary; font-size: 12px; }
+                HareSecondaryButton {
+                    text: L10n.btn-dict-restore;
+                    enabled: root.controls-enabled;
+                    focus-id: root.dict-count == 0 ? "dict-list" : "";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    clicked => { root.restore-clicked(); }
+                }
+                HareSecondaryButton { text: L10n.btn-dict-import; enabled: root.controls-enabled && root.has-selection; clicked => { root.import-clicked(); } }
+            }
+        }
+    }
+
+    // Inline confirmation card for Restore / Import
+    if root.confirm-visible: HareCard {
+        border-color: Theme.status-warn;
+        background: Theme.status-warn-bg;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            Text {
+                text: L10n.prefix-warn + " " + root.confirm-title;
+                color: Theme.status-warn;
+                font-size: Theme.type-section-title;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            if root.confirm-is-import && root.confirm-target-dict != "": Text {
+                text: L10n.dict-confirm-target + root.confirm-target-dict;
+                color: Theme.fg-primary;
+                font-family: Theme.font-mono;
+                font-size: Theme.type-mono;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: L10n.dict-confirm-source + root.confirm-file-path;
+                color: Theme.fg-primary;
+                font-family: Theme.font-mono;
+                font-size: Theme.type-mono;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: L10n.dict-confirm-warn;
+                color: Theme.fg-secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                HareSecondaryButton {
+                    text: L10n.cancel-label;
+                    enabled: root.controls-enabled;
+                    clicked => { root.confirm-cancel(); }
+                }
+                HarePrimaryButton {
+                    text: L10n.btn-dict-confirm-exec;
+                    enabled: root.controls-enabled;
+                    clicked => { root.confirm-execute(); }
+                }
+            }
+        }
+    }
+
+    // Latest operation result card
+    if root.has-result: HareCard {
+        border-color: root.result-ok ? (root.reload-failed ? Theme.status-warn : Theme.border-subtle) : Theme.status-error;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: L10n.dict-result-title;
+                    color: Theme.fg-primary;
+                    font-size: Theme.type-section-title;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                HareBadge {
+                    text: root.result-ok ? L10n.dict-result-ok-badge : L10n.dict-result-err-badge;
+                    tone: root.result-ok ? "ok" : "error";
+                }
+            }
+
+            Text {
+                text: root.result-message;
+                color: root.result-ok ? Theme.fg-primary : Theme.status-error;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            if root.reload-pending: HareBanner {
+                severity: "warn";
+                message: L10n.dict-reload-pending;
+            }
+
+            if root.reload-failed: HareBanner {
+                severity: "error";
+                message: L10n.dict-reload-failed;
+            }
+
+            if root.result-path != "": HorizontalLayout {
+                spacing: 8px;
+                HarePathWell {
+                    horizontal-stretch: 1;
+                    path-text: root.result-path;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HareSecondaryButton {
+                        text: L10n.btn-reveal-explorer;
+                        enabled: root.interactive;
+                        clicked => { root.reveal-path(root.result-path); }
+                    }
+                }
+            }
+        }
+    }
+}

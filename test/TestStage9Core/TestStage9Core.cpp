@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Yatsuki Renka
 //
 // Real-librime automated acceptance suite for Stage 9 Phase 9.1:
-// - Shared Stage 9 infrastructure (SettingsResources, CustomYamlPatch,
+// - Shared Stage 9 infrastructure (CustomYamlPatch,
 //   SettingsDeployment, SettingsConfiguration, ConfigurationCoordinator)
 // - Plugins & Switches engine + bridge (PluginSettings, PluginPanel)
 // - Real librime 1.19.0 & librime-lua runtime session verification
@@ -15,6 +15,7 @@
 #include "AppearanceSettings.h"
 #include "ConfigurationPanel.h"
 #include "CustomYamlPatch.h"
+#include "DictionaryController.h"
 #include "ExternalRimeTools.h"
 #include "FontCatalog.h"
 #include "GeneralPanel.h"
@@ -24,9 +25,8 @@
 #include "SettingsConfiguration.h"
 #include "SettingsDeployment.h"
 #include "SettingsDescriptors.h"
-#include "SettingsHandoff.h"
-#include "SettingsResources.h"
 #include "SettingsRime.h"
+#include "SettingsSession.h"
 #include "SettingsWorker.h"
 #include "SkinPanel.h"
 #include "SkinStore.h"
@@ -39,6 +39,7 @@
 #include <HareSkinPreview.h>
 #include <rime_api.h>
 #include <rime_levers_api.h>
+#include <shobjidl.h>
 #include <wincodec.h>
 #include <windows.h>
 #include <wrl/client.h>
@@ -333,95 +334,48 @@ bool RunResourcesAndWorkerCase(const fs::path& repo_root,
                                const std::string& /*run_id*/) {
   std::cout << "[CASE] resources_and_worker (" << ArchName() << ")\n";
 
-  // 1A. Assemble all 13 production embedded resources & report exact sizes.
-  const fs::path wd = repo_root / L"WeaselDeployer";
-  hare::SettingsResourceProvider prov;
-  prov.shell_name = "settings.html";
-  prov.shell_html = ReadTextFile(wd / L"settings.html");
-  struct Spec {
-    const char* file;
-    const char* marker;
+  // 1A. Verify native Slint UI modules and exact 6-section + Dictionary order.
+  const fs::path slint_dir = repo_root / L"WeaselDeployer" / L"slint";
+  const char* const kSlintModules[] = {
+      "Tokens.slint",
+      "L10n.slint",
+      "Components.slint",
+      "CloudSyncView.slint",
+      "AppearanceStyleView.slint",
+      "SkinsCatalogView.slint",
+      "SkinEditorView.slint",
+      "SchemasView.slint",
+      "DictionaryView.slint",
+      "PluginsView.slint",
+      "GeneralSettingsView.slint",
+      "AdvancedEditorView.slint",
+      "ImportView.slint",
+      "SettingsApp.slint",
   };
-  const Spec specs[] = {
-      {"skin-panel.css", "/* __SKIN_PANEL_CSS__ */"},
-      {"skin-panel.html", "<!-- __SKIN_PANEL_HTML__ -->"},
-      {"skin-panel.js", "/* __SKIN_PANEL_JS__ */"},
-      {"import-panel.css", "/* __IMPORT_PANEL_CSS__ */"},
-      {"import-panel.html", "<!-- __IMPORT_PANEL_HTML__ -->"},
-      {"import-panel.js", "/* __IMPORT_PANEL_JS__ */"},
-      {"plugins-panel.css", "/* __PLUGINS_PANEL_CSS__ */"},
-      {"plugins-panel.html", "<!-- __PLUGINS_PANEL_HTML__ -->"},
-      {"plugins-panel.js", "/* __PLUGINS_PANEL_JS__ */"},
-      {"plugin-catalog.css", "/* __PLUGIN_CATALOG_CSS__ */"},
-      {"plugin-catalog.html", "<!-- __PLUGIN_CATALOG_HTML__ -->"},
-      {"plugin-catalog.js", "/* __PLUGIN_CATALOG_JS__ */"},
-      {"schemas-panel.css", "/* __SCHEMAS_PANEL_CSS__ */"},
-      {"schemas-panel.html", "<!-- __SCHEMAS_PANEL_HTML__ -->"},
-      {"schemas-panel.js", "/* __SCHEMAS_PANEL_JS__ */"},
-      {"appearance-panel.css", "/* __APPEARANCE_PANEL_CSS__ */"},
-      {"appearance-panel.html", "<!-- __APPEARANCE_PANEL_HTML__ -->"},
-      {"appearance-panel.js", "/* __APPEARANCE_PANEL_JS__ */"},
-      {"general-panel.css", "/* __GENERAL_PANEL_CSS__ */"},
-      {"general-panel.html", "<!-- __GENERAL_PANEL_HTML__ -->"},
-      {"general-panel.js", "/* __GENERAL_PANEL_JS__ */"},
-  };
-  for (const auto& sp : specs) {
-    hare::SettingsResourceEntry e;
-    e.name = sp.file;
-    e.marker = sp.marker;
-    e.content = ReadTextFile(wd / std::wstring(sp.file, sp.file + std::strlen(sp.file)));
-    prov.substitutions.push_back(std::move(e));
+  for (const char* mod : kSlintModules) {
+    const fs::path p =
+        slint_dir / std::wstring(mod, mod + std::strlen(mod));
+    CHECK_MSG(fs::exists(p), std::string("missing Slint module: ") + mod);
+    const std::string text = ReadTextFile(p);
+    CHECK_MSG(!text.empty(), std::string("empty Slint module: ") + mod);
+    const int wlen = ::MultiByteToWideChar(
+        CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+        static_cast<int>(text.size()), nullptr, 0);
+    CHECK_MSG(wlen > 0, std::string("invalid UTF-8 in Slint module: ") + mod);
   }
-
-  const hare::SettingsPageResult assembled =
-      hare::AssembleSettingsDocument(prov);
-  CHECK_MSG(assembled.ok, assembled.error_detail);
-  CHECK(assembled.size.valid_utf8);
-  CHECK(assembled.size.utf8_bytes < hare::kSettingsDocumentMaxBytes);
-  CHECK(assembled.size.utf16le_bytes < hare::kSettingsDocumentMaxBytes);
-  CHECK(assembled.utf8.find("plugin-catalog-root") != std::string::npos);
-  CHECK(assembled.utf8.find("schemas-root") != std::string::npos);
-  CHECK(assembled.utf8.find("appearance-root") != std::string::npos);
-  CHECK(assembled.utf8.find("general-root") != std::string::npos);
-  CHECK(assembled.utf8.find("id=\"view-skin\"") != std::string::npos);
-  // Verify exact 6-tab order in settings.html:
-  // 云同步 · 外观 · 方案与部署 · 插件与开关 · 通用设置 · 数据导入
+  const std::string app_slint = ReadTextFile(slint_dir / L"SettingsApp.slint");
+  CHECK(app_slint.find("DictionaryView") != std::string::npos);
   {
-    const size_t p_cloud = assembled.utf8.find("id=\"tab-cloud\"");
-    const size_t p_app = assembled.utf8.find("id=\"tab-appearance\"");
-    const size_t p_sch = assembled.utf8.find("id=\"tab-schemas\"");
-    const size_t p_plg = assembled.utf8.find("id=\"tab-plugins\"");
-    const size_t p_gen = assembled.utf8.find("id=\"tab-general\"");
-    const size_t p_imp = assembled.utf8.find("id=\"tab-import\"");
+    const size_t p_cloud = app_slint.find("L10n.nav-cloud");
+    const size_t p_app = app_slint.find("L10n.nav-appearance");
+    const size_t p_sch = app_slint.find("L10n.nav-schemas");
+    const size_t p_plg = app_slint.find("L10n.nav-plugins");
+    const size_t p_gen = app_slint.find("L10n.nav-general");
+    const size_t p_imp = app_slint.find("L10n.nav-import");
     CHECK(p_cloud != std::string::npos && p_cloud < p_app && p_app < p_sch &&
           p_sch < p_plg && p_plg < p_gen && p_gen < p_imp);
   }
-  CHECK(assembled.utf8.find("__PLUGIN_CATALOG_JS__") == std::string::npos);
-  CHECK(assembled.utf8.find("__PLUGIN_CATALOG_HTML__") == std::string::npos);
-  CHECK(assembled.utf8.find("__SCHEMAS_PANEL_JS__") == std::string::npos);
-  CHECK(assembled.utf8.find("__SCHEMAS_PANEL_HTML__") == std::string::npos);
-  CHECK(assembled.utf8.find("__APPEARANCE_PANEL_JS__") == std::string::npos);
-  CHECK(assembled.utf8.find("__APPEARANCE_PANEL_HTML__") == std::string::npos);
-  CHECK(assembled.utf8.find("__APPEARANCE_PANEL_CSS__") == std::string::npos);
-  CHECK(assembled.utf8.find("__GENERAL_PANEL_JS__") == std::string::npos);
-  CHECK(assembled.utf8.find("__GENERAL_PANEL_HTML__") == std::string::npos);
-  CHECK(assembled.utf8.find("__GENERAL_PANEL_CSS__") == std::string::npos);
-
-  size_t appearance_bundle_bytes = 0;
-  size_t general_bundle_bytes = 0;
-  for (const auto& [name, sz] : assembled.resource_sizes) {
-    if (name == "appearance-panel.html" || name == "appearance-panel.css" ||
-        name == "appearance-panel.js") {
-      appearance_bundle_bytes += sz;
-    } else if (name == "general-panel.html" || name == "general-panel.css" ||
-               name == "general-panel.js") {
-      general_bundle_bytes += sz;
-    }
-  }
-  CHECK_MSG(appearance_bundle_bytes <= 112u * 1024u,
-            "appearance-panel bundle exceeds 112 KiB allocation");
-  CHECK_MSG(general_bundle_bytes <= 112u * 1024u,
-            "general-panel bundle exceeds 112 KiB allocation");
+  CHECK(!fs::exists(repo_root / L"WeaselDeployer" / L"settings.html"));
 
   // Validate Phase 9.4 bridge verb allowlist negative checks.
   {
@@ -530,62 +484,16 @@ bool RunResourcesAndWorkerCase(const fs::path& repo_root,
     CHECK(!hare::ValidateSchemasVerbFields(L"schemas.apply", apply_unconfirmed));
   }
 
-  std::cout << "[BUDGET] Settings Document Resource Sizes (" << ArchName() << "):\n";
-  for (const auto& [name, bytes] : assembled.resource_sizes) {
-    std::cout << "  - " << name << ": " << bytes << " bytes\n";
+  std::cout << "[BUDGET] Native Slint UI Modules (" << ArchName() << "):\n";
+  size_t total_slint_bytes = 0;
+  for (const char* mod : kSlintModules) {
+    const fs::path p =
+        slint_dir / std::wstring(mod, mod + std::strlen(mod));
+    const size_t sz = static_cast<size_t>(fs::file_size(p));
+    total_slint_bytes += sz;
+    std::cout << "  - " << mod << ": " << sz << " bytes\n";
   }
-  std::cout << "  => Final UTF-8:    " << assembled.size.utf8_bytes
-            << " bytes (ceiling " << hare::kSettingsDocumentMaxBytes << ")\n";
-  std::cout << "  => Final UTF-16LE: " << assembled.size.utf16le_bytes
-            << " bytes (ceiling " << hare::kSettingsDocumentMaxBytes << ")\n";
-
-  // 1B. Negative resource assembly checks.
-  {
-    // Missing marker
-    auto p = prov;
-    const size_t pos = p.shell_html.find("/* __PLUGIN_CATALOG_JS__ */");
-    CHECK(pos != std::string::npos);
-    p.shell_html.erase(pos, std::strlen("/* __PLUGIN_CATALOG_JS__ */"));
-    const auto r = hare::AssembleSettingsDocument(p);
-    CHECK(!r.ok && r.error == hare::SettingsDocumentError::kMissingMarker);
-  }
-  {
-    // Duplicate marker
-    auto p = prov;
-    const size_t pos = p.shell_html.find("/* __PLUGIN_CATALOG_CSS__ */");
-    CHECK(pos != std::string::npos);
-    p.shell_html.insert(pos, "/* __PLUGIN_CATALOG_CSS__ */\n");
-    const auto r = hare::AssembleSettingsDocument(p);
-    CHECK(!r.ok && r.error == hare::SettingsDocumentError::kDuplicateMarker);
-  }
-  {
-    // Unresolved marker remaining
-    auto p = prov;
-    p.shell_html += "\n<!-- __UNRESOLVED_STAGE9_SLOT__ -->\n";
-    const auto r = hare::AssembleSettingsDocument(p);
-    CHECK(!r.ok && r.error == hare::SettingsDocumentError::kUnresolvedMarker);
-  }
-  {
-    // Embedded NUL rejected
-    auto p = prov;
-    p.substitutions[0].content.push_back('\0');
-    const auto r = hare::AssembleSettingsDocument(p);
-    CHECK(!r.ok && r.error == hare::SettingsDocumentError::kEmbeddedNul);
-  }
-  {
-    // Invalid UTF-8 rejected
-    auto p = prov;
-    p.substitutions[0].content.push_back(static_cast<char>(0xFF));
-    const auto r = hare::AssembleSettingsDocument(p);
-    CHECK(!r.ok && r.error == hare::SettingsDocumentError::kInvalidUtf8);
-  }
-  {
-    // Ceiling exceeded (UTF-16LE > 1.5 MiB even when UTF-8 < 1.5 MiB!)
-    auto p = prov;
-    p.substitutions.back().content = std::string(800u * 1024u, 'a');
-    const auto r = hare::AssembleSettingsDocument(p);
-    CHECK(!r.ok && r.error == hare::SettingsDocumentError::kSizeLimitExceeded);
-  }
+  std::cout << "  => Total .slint source: " << total_slint_bytes << " bytes\n";
 
   // 1C. SettingsWorker + SettingsRime zero-init on Cloud Sync startup &
   // single-thread / concurrency=1 gates (§14.8).
@@ -2737,62 +2645,102 @@ bool RunToolsAndDictHandoffCase(const fs::path& repo_root,
           !cat.tools[0].requires_confirmation);
   }
 
-  // 7D. Post-shutdown /dict handoff MUST start strictly AFTER mutex release!
+  // 7D. In-window native dictionary navigation retains the session mutex
+  //     (no /dict child process) and preserves existing dirty drafts.
   {
     const std::wstring mutex_name =
-        L"Local\\HareStage9HandoffTest_" +
+        L"Local\\HareStage9NativeDictMutex_" +
         std::wstring(run_id.begin(), run_id.end());
     HANDLE hMutex = ::CreateMutexW(nullptr, TRUE, mutex_name.c_str());
     CHECK(hMutex != nullptr);
 
-    auto probe_mutex_free = [&]() -> bool {
-      HANDLE hProbe = ::OpenMutexW(SYNCHRONIZE, FALSE, mutex_name.c_str());
-      if (!hProbe)
-        return true;  // Mutex completely gone -> released!
-      const DWORD w = ::WaitForSingleObject(hProbe, 0);
-      if (w == WAIT_OBJECT_0) {
-        ::ReleaseMutex(hProbe);
+    auto probe_mutex_held_from_other_thread = [&]() -> bool {
+      bool held = false;
+      std::thread t([&]() {
+        HANDLE hProbe = ::OpenMutexW(SYNCHRONIZE, FALSE, mutex_name.c_str());
+        if (!hProbe) {
+          held = false;
+          return;
+        }
+        const DWORD w = ::WaitForSingleObject(hProbe, 0);
+        if (w == WAIT_TIMEOUT) {
+          held = true;
+        } else if (w == WAIT_OBJECT_0) {
+          ::ReleaseMutex(hProbe);
+          held = false;
+        }
         ::CloseHandle(hProbe);
-        return true;
+      });
+      t.join();
+      return held;
+    };
+
+    hare::SettingsRimeOps ops;
+    ops.ensure_user_dir = [](std::string*) { return true; };
+    ops.initialize_rime = [](std::string*) { return true; };
+    ops.read_switcher = []() {
+      hare::SwitcherSnapshot sw;
+      sw.ok = true;
+      sw.default_custom_sha256 = "sha_7d";
+      sw.global_page_size = 5;
+      sw.hotkeys = {"F4"};
+      hare::SwitcherSchemaItem item;
+      item.schema_id = "luna_pinyin";
+      item.name = "Luna";
+      item.selected = true;
+      item.configured_order = 0;
+      sw.schemas = {item};
+      sw.enabled_schema_ids = {"luna_pinyin"};
+      return sw;
+    };
+    ops.run_dictionary_operation = [](const hare::DictionaryRequest&) {
+      hare::DictionaryResult r;
+      r.ok = true;
+      r.has_dictionaries = true;
+      r.dictionaries = {"luna_pinyin"};
+      return r;
+    };
+    ops.finalize_rime = []() {};
+
+    hare::SettingsSessionCallbacks scbs;
+    scbs.shared_dir = env.shared_dir;
+    scbs.resolve_live_user_dir = [&]() { return hare_dir; };
+    scbs.disable_preview_renderers_for_test = true;
+    hare::SettingsSession session(
+        hare_dir, std::move(ops),
+        [](hare::SettingsRime*) { return hare::CloudSettingsOps{}; },
+        std::move(scbs));
+    CHECK(session.Start([]() { return true; }, false));
+    auto wait_idle = [&]() {
+      const auto dl =
+          std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (std::chrono::steady_clock::now() < dl) {
+        session.DrainCompletions();
+        if (!session.IsBusy() && !session.HasPendingWork())
+          return true;
+        ::Sleep(5);
       }
-      ::CloseHandle(hProbe);
       return false;
     };
 
-    // While mutex is still held (simulating pre-release), verify check fails and does NOT launch.
-    bool launched = false;
-    hare::SettingsHandoffHooks hhooks;
-    hhooks.exe_path_override = weasel_exe;
-    hhooks.verify_mutex_released = [&]() {
-      // Simulate probe from another thread so ownership is actually contested!
-      bool free_from_other = false;
-      std::thread t([&]() { free_from_other = probe_mutex_free(); });
-      t.join();
-      return free_from_other;
-    };
-    hhooks.launch_process = [&](const fs::path&, const std::wstring&, DWORD*) {
-      launched = true;
-      return true;
-    };
-    auto r_held = hare::ExecuteSettingsExitHandoff(
-        hare::SettingsExitAction::kOpenDictionaryManager, hhooks);
-    CHECK(!r_held.ok && !launched);
+    session.Navigate({hare::SettingsSection::kSchemas,
+                      hare::SettingsSubview::kNone});
+    CHECK(wait_idle());
+    session.Schemas().SetPageSize(6);
+    CHECK(session.Schemas().State().page_size == 6);
+    CHECK(session.Schemas().HasDirtyDraft());
 
-    // Release and close mutex FIRST, then handoff MUST succeed with exact `/dict` arg!
+    session.Navigate({hare::SettingsSection::kSchemas,
+                      hare::SettingsSubview::kSchemasDictManagement});
+    CHECK(wait_idle());
+    CHECK(session.Dictionary().Snapshot().loaded);
+    CHECK(session.Dictionary().Snapshot().dictionaries.size() == 1u);
+    CHECK(probe_mutex_held_from_other_thread());
+    CHECK(session.Schemas().HasDirtyDraft());
+
+    session.Shutdown();
     ::ReleaseMutex(hMutex);
     ::CloseHandle(hMutex);
-    hMutex = nullptr;
-
-    std::wstring launched_arg;
-    hhooks.launch_process = [&](const fs::path& exe, const std::wstring& arg,
-                                DWORD*) {
-      launched = true;
-      launched_arg = arg;
-      return exe == weasel_exe;
-    };
-    auto r_ok = hare::ExecuteSettingsExitHandoff(
-        hare::SettingsExitAction::kOpenDictionaryManager, hhooks);
-    CHECK(r_ok.ok && launched && launched_arg == L"/dict");
   }
 
   // 7E. Unified 10-entry primary settings menu parity across WeaselServer.rc
@@ -6693,42 +6641,16 @@ bool RunFinalSignoffGapsCase(const fs::path& repo_root,
   }
 
   // --------------------------------------------------------------------------
-  // 10. Static/contract checks on JS fixes (H6, M1/M10, M7)
+  // 10. Native Slint view modules present for General & Plugins
   // --------------------------------------------------------------------------
   {
-    const std::string gn_js =
-        ReadTextFile(repo_root / L"WeaselDeployer" / L"general-panel.js");
-    CHECK(gn_js.find("activeDocTarget") != std::string::npos);
-    CHECK(gn_js.find("activeDocSchemaId") != std::string::npos);
-    CHECK(gn_js.find("textLoading") != std::string::npos);
-    CHECK(gn_js.find("textLoadRequestId") != std::string::npos);
-    CHECK(gn_js.find("textReadRequestId") != std::string::npos);
-    CHECK(gn_js.find("ta.disabled = state.textLoading") != std::string::npos);
-    CHECK(gn_js.find("String(state.textLoadRequestId) !== String(reqKey)") !=
-          std::string::npos);
-    CHECK(gn_js.find("reconcileTarget") != std::string::npos);
-    CHECK(gn_js.find("pendingSchemaId") != std::string::npos);
-    CHECK(gn_js.find("function isGeneralDirty()") != std::string::npos);
-    CHECK(gn_js.find("function consumePendingSchema()") != std::string::npos);
-
-    const std::string pc_js =
-        ReadTextFile(repo_root / L"WeaselDeployer" / L"plugin-catalog.js");
-    CHECK(pc_js.find("function fetchSwitchesPage()") != std::string::npos);
-    CHECK(pc_js.find("function fetchLuaPage()") != std::string::npos);
-    CHECK(pc_js.find("tryFocusPendingItem('switch')") != std::string::npos);
-    CHECK(pc_js.find("tryFocusPendingItem('lua')") != std::string::npos);
-    CHECK(pc_js.find("if (scope === 'switch' && !isSwitchId) return;") !=
-          std::string::npos);
-    CHECK(pc_js.find("if (scope === 'lua' && !isLuaId) return;") !=
-          std::string::npos);
-
-    const std::string pp_js =
-        ReadTextFile(repo_root / L"WeaselDeployer" / L"plugins-panel.js");
-    CHECK(pp_js.find("affectsActiveTarget") != std::string::npos);
-    CHECK(pp_js.find("if (isDirty())") != std::string::npos);
-    CHECK(pp_js.find("consumePendingListRefreshIfClean") != std::string::npos);
-    CHECK(gn_js.find("reconcile_list") != std::string::npos);
-    CHECK(gn_js.find("state.docEditable = false;") != std::string::npos);
+    const fs::path slint_dir = repo_root / L"WeaselDeployer" / L"slint";
+    CHECK(fs::exists(slint_dir / L"GeneralSettingsView.slint"));
+    CHECK(fs::exists(slint_dir / L"AdvancedEditorView.slint"));
+    CHECK(fs::exists(slint_dir / L"PluginsView.slint"));
+    CHECK(!fs::exists(repo_root / L"WeaselDeployer" / L"general-panel.js"));
+    CHECK(!fs::exists(repo_root / L"WeaselDeployer" / L"plugin-catalog.js"));
+    CHECK(!fs::exists(repo_root / L"WeaselDeployer" / L"plugins-panel.js"));
   }
 
   rime.api->finalize();
@@ -8633,6 +8555,1272 @@ bool RunUserDictionaryServiceCase(const fs::path& repo_root,
   return true;
 }
 
+bool RunDictionarySettingsWorkerCase(const fs::path& repo_root,
+                                     const std::string& run_id) {
+  std::cout << "[CASE] dictionary_settings_worker (" << ArchName() << ")\n";
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "dictionary_settings_worker"))
+    return false;
+
+  const fs::path unicode_dir = env.root / L"词典工作线程";
+  std::error_code ec;
+  fs::create_directories(unicode_dir, ec);
+  CHECK(!ec);
+
+  static std::atomic<int> s_cloud_ops{0};
+  s_cloud_ops.store(0);
+  hare::SetCloudSyncActivityObserverForTest(
+      [](const char*) { s_cloud_ops.fetch_add(1); });
+  struct ObserverGuard {
+    ~ObserverGuard() { hare::SetCloudSyncActivityObserverForTest(nullptr); }
+  } obs_guard;
+
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  // Test the exact production Configurator::Initialize sequence (setup +
+  // deployer_initialize, NO extra rime->initialize call!) via SettingsWorker.
+  std::atomic<bool> drifted{false};
+  hare::MaintenanceAcquireStatus fake_maint =
+      hare::MaintenanceAcquireStatus::kRunningOk;
+  bool fake_end_ok = true;
+  bool rime_initialized = false;
+
+  hare::SettingsRimeOps ops;
+  ops.ensure_user_dir = [&](std::string*) { return true; };
+  ops.initialize_rime = [&](std::string*) {
+    RimeTraits traits = env.MakeTraits();
+    rime.api->setup(&traits);
+    rime.api->deployer_initialize(&traits);
+    rime_initialized = true;
+    return true;
+  };
+  ops.run_dictionary_operation =
+      [&](const hare::DictionaryRequest& req) -> hare::DictionaryResult {
+    RimeModule* levers_mod = rime.api->find_module("levers");
+    auto* levers = levers_mod && levers_mod->get_api
+                       ? reinterpret_cast<RimeLeversApi*>(levers_mod->get_api())
+                       : nullptr;
+    hare::DictionaryExecutionHooks hooks;
+    hooks.check_user_dir_unchanged = [&]() { return !drifted.load(); };
+    hooks.maintenance.mutex_name =
+        L"Local\\HareDictWorkerTestMutex-" +
+        std::to_wstring(::GetCurrentProcessId());
+    hooks.maintenance.start_maintenance = [&]() { return fake_maint; };
+    hooks.maintenance.end_maintenance = [&]() { return fake_end_ok; };
+    return hare::ExecuteDictionaryOperationWithRime(req, rime.api, levers,
+                                                    env.user_dir, hooks);
+  };
+  ops.finalize_rime = [&]() {
+    if (rime_initialized) {
+      rime.api->join_maintenance_thread();
+      rime.api->finalize();
+      rime_initialized = false;
+    }
+  };
+
+  hare::UserDirectoryResolution bound_dir;
+  bound_dir.path = env.user_dir;
+  bound_dir.origin = hare::UserDirectoryOrigin::kDefault;
+  hare::SettingsSession session(
+      bound_dir,
+      std::move(ops),
+      [](hare::SettingsRime*) { return hare::CloudSettingsOps{}; });
+  CHECK(session.Start([]() { return true; }, /*auto_load_cloud=*/false));
+
+  // R13 + Gap 2: run dictionary ops through real SettingsSession with a dirty
+  // Cloud section and dirty Coordinator draft; shutdown cleanly on timeout so
+  // no worker lambda can ever dangle on stack references.
+  session.SetSectionDirty(hare::SettingsSection::kCloudSync, true);
+  hare::DocumentRevision rev;
+  weasel::FileHashSnapshot snap_hash;
+  CHECK(session.Coordinator().IssueRevision(
+      hare::ConfigTarget{hare::ConfigTargetKind::kWeasel, ""}, snap_hash,
+      "abc", 1, &rev));
+  std::string draft_tok;
+  CHECK(session.Coordinator().BeginDraft(
+      "appearance", hare::ConfigTarget{hare::ConfigTargetKind::kWeasel, ""},
+      rev.token, &draft_tok));
+  CHECK(session.Coordinator().MarkDraftDirty(draft_tok, true));
+
+  auto run_sync = [&](hare::DictionaryRequest req,
+                      hare::DictionaryResult* out) -> bool {
+    *out = {};
+    hare::DictionaryController& dict = session.Dictionary();
+    const bool ok_submit = [&]() {
+      if (req.operation == hare::DictionaryOperationKind::kRefresh)
+        return dict.Refresh();
+      if (req.operation == hare::DictionaryOperationKind::kBackup)
+        return dict.BackupSelected();
+      if (req.operation == hare::DictionaryOperationKind::kExport)
+        return dict.ExportSelected(req.file_path);
+      if (req.operation == hare::DictionaryOperationKind::kRestore) {
+        if (!dict.StageRestoreConfirmation(req.file_path))
+          return false;
+        return dict.ConfirmPendingOperation();
+      }
+      if (req.operation == hare::DictionaryOperationKind::kImport) {
+        if (!dict.StageImportConfirmation(req.file_path))
+          return false;
+        return dict.ConfirmPendingOperation();
+      }
+      return false;
+    }();
+    if (!ok_submit)
+      return false;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (session.HasPendingWork() &&
+           std::chrono::steady_clock::now() < deadline) {
+      session.DrainCompletions();
+      if (session.HasPendingWork())
+        ::Sleep(10);
+    }
+    if (session.HasPendingWork()) {
+      session.Shutdown();
+      CHECK_MSG(false, "dictionary_settings_worker timed out");
+      return false;
+    }
+    const auto& snap = dict.Snapshot();
+    out->ok = snap.last_ok;
+    out->operation = snap.last_operation;
+    out->status_code = snap.last_status_code;
+    out->diagnostic = snap.last_diagnostic;
+    out->has_dictionaries = snap.loaded;
+    out->dictionaries = snap.dictionaries;
+    out->record_count = snap.last_record_count;
+    out->snapshot_path = snap.last_snapshot_path;
+    out->sync_dir = snap.sync_dir;
+    out->reload_pending = snap.reload_pending;
+    out->reload_failed = snap.reload_failed;
+    return true;
+  };
+
+  // 1) Refresh on empty catalog
+  hare::DictionaryResult res;
+  hare::DictionaryRequest r_refresh;
+  r_refresh.operation = hare::DictionaryOperationKind::kRefresh;
+  CHECK(run_sync(r_refresh, &res));
+  CHECK_MSG(res.ok && res.has_dictionaries && res.dictionaries.empty(),
+            res.status_code + ":" + res.diagnostic);
+
+  // 2) Reject invalid .userdb.txt snapshot before maintenance
+  const fs::path bad_snap = unicode_dir / L"坏快照.userdb.txt";
+  CHECK(WriteTextFile(bad_snap, "not a valid rime snapshot\n"));
+  hare::DictionaryRequest r_bad;
+  r_bad.operation = hare::DictionaryOperationKind::kRestore;
+  r_bad.file_path = bad_snap;
+  CHECK(run_sync(r_bad, &res));
+  CHECK(!res.ok && res.status_code == "dict_invalid_snapshot");
+
+  // 3) Maintenance busy & server unreachable block unsafe execution
+  const fs::path good_snap = unicode_dir / L"hare_p1_dict.userdb.txt";
+  CHECK(WriteTextFile(
+      good_snap,
+      "# Rime user dictionary\n"
+      "#@/db_name\thare_p1_dict\n"
+      "#@/db_type\tuserdb\n"
+      "#@/rime_version\t1.19.0\n"
+      "#@/tick\t4\n"
+      "#@/user_id\ttest-p1\n"
+      "zi hao \t紫毫词库\tc=3 d=1 t=4\n"));
+  fake_maint = hare::MaintenanceAcquireStatus::kBusy;
+  hare::DictionaryRequest r_restore;
+  r_restore.operation = hare::DictionaryOperationKind::kRestore;
+  r_restore.file_path = good_snap;
+  CHECK(run_sync(r_restore, &res));
+  CHECK(!res.ok && res.status_code == "dict_maintenance_busy");
+
+  fake_maint = hare::MaintenanceAcquireStatus::kServerUnreachable;
+  CHECK(run_sync(r_restore, &res));
+  CHECK(!res.ok && res.status_code == "dict_server_unreachable");
+
+  // 4) Offline server absent allows restore and reports reload_pending=true
+  fake_maint = hare::MaintenanceAcquireStatus::kServerAbsent;
+  CHECK(run_sync(r_restore, &res));
+  CHECK_MSG(res.ok && res.reload_pending && !res.reload_failed,
+            res.status_code + ":" + res.diagnostic);
+  CHECK(std::find(res.dictionaries.begin(), res.dictionaries.end(),
+                  std::string("hare_p1_dict")) != res.dictionaries.end());
+
+  // 5) Export & Import round-trip with verified counts and EndMaintenance fail
+  fake_maint = hare::MaintenanceAcquireStatus::kRunningOk;
+  fake_end_ok = true;
+  const fs::path export_path = unicode_dir / L"导出词条.txt";
+  hare::DictionaryRequest r_export;
+  r_export.operation = hare::DictionaryOperationKind::kExport;
+  r_export.dict_name = "hare_p1_dict";
+  r_export.file_path = export_path;
+  CHECK(run_sync(r_export, &res));
+  CHECK_MSG(res.ok && res.record_count.value_or(0) >= 1 &&
+                fs::exists(export_path),
+            res.status_code + ":" + res.diagnostic);
+
+  const fs::path import_path = unicode_dir / L"导入新词.txt";
+  CHECK(WriteTextFile(import_path, "原生设置\tyuan sheng she zhi\t5\n"));
+  fake_end_ok = false;  // Simulate EndMaintenance failure after commit!
+  hare::DictionaryRequest r_import;
+  r_import.operation = hare::DictionaryOperationKind::kImport;
+  r_import.dict_name = "hare_p1_dict";
+  r_import.file_path = import_path;
+  CHECK(run_sync(r_import, &res));
+  CHECK_MSG(res.ok && res.record_count.value_or(0) >= 1 && res.reload_failed,
+            res.status_code + ":" + res.diagnostic);
+
+  // 6) Backup snapshot creates file in sync dir
+  fake_end_ok = true;
+  hare::DictionaryRequest r_backup;
+  r_backup.operation = hare::DictionaryOperationKind::kBackup;
+  r_backup.dict_name = "hare_p1_dict";
+  CHECK(run_sync(r_backup, &res));
+  CHECK_MSG(res.ok && !res.snapshot_path.empty() &&
+                fs::exists(res.snapshot_path),
+            res.status_code + ":" + res.diagnostic);
+  CHECK(ReadTextFile(res.snapshot_path).find("原生设置") != std::string::npos);
+
+  // 7) User-dir drift rejected cleanly
+  drifted.store(true);
+  CHECK(run_sync(r_refresh, &res));
+  CHECK(!res.ok && res.status_code == "dict_user_dir_changed");
+
+  // 8) Dirty drafts on real SettingsSession preserved, single-thread Rime, zero cloud calls
+  CHECK(session.IsSectionDirty(hare::SettingsSection::kCloudSync));
+  CHECK(session.Coordinator().HasAnyDirtyDraft());
+  CHECK(s_cloud_ops.load() == 0);
+  const auto diag = session.Rime().Diagnostics();
+  CHECK(!diag.cross_thread_violation);
+  CHECK(diag.max_concurrent_calls <= 1);
+  CHECK(diag.distinct_thread_count == 1u);
+
+  session.Shutdown();
+  return true;
+}
+
+bool RunPhase2SchemasNativeControllerCase(const fs::path& repo_root,
+                                          const std::string& run_id) {
+  std::cout << "[CASE] phase2_schemas_native_controller (" << ArchName()
+            << ")\n";
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "phase2_schemas_native_controller"))
+    return false;
+
+  CHECK(WriteTextFile(env.shared_dir / L"default.yaml",
+                      "config_version: \"1.0\"\n"
+                      "schema_list:\n"
+                      "  - schema: alpha_sch\n"
+                      "switcher:\n"
+                      "  hotkeys:\n"
+                      "    - Control+grave\n"
+                      "    - F4\n"
+                      "menu:\n"
+                      "  page_size: 5\n"));
+  CHECK(WriteTextFile(env.shared_dir / L"alpha_sch.schema.yaml",
+                      "schema:\n"
+                      "  schema_id: alpha_sch\n"
+                      "  name: Alpha Pinyin\n"
+                      "menu:\n"
+                      "  page_size: 9\n"
+                      "engine:\n"
+                      "  processors:\n"
+                      "    - ascii_composer\n"
+                      "    - speller\n"
+                      "  segmentors:\n"
+                      "    - abc_segmentor\n"
+                      "  translators:\n"
+                      "    - echo_translator\n"
+                      "  filters:\n"
+                      "    - uniquifier\n"));
+  CHECK(WriteTextFile(env.shared_dir / L"beta_sch.schema.yaml",
+                      "schema:\n"
+                      "  schema_id: beta_sch\n"
+                      "  name: Beta Minimal\n"
+                      "engine:\n"
+                      "  processors:\n"
+                      "    - speller\n"
+                      "  segmentors:\n"
+                      "    - abc_segmentor\n"
+                      "  translators:\n"
+                      "    - echo_translator\n"
+                      "  filters:\n"
+                      "    - uniquifier\n"));
+
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  bool rime_inited = false;
+  auto get_levers = [&]() -> RimeLeversApi* {
+    RimeModule* m = rime.api->find_module("levers");
+    return (m && m->get_api) ? reinterpret_cast<RimeLeversApi*>(m->get_api())
+                             : nullptr;
+  };
+  auto make_hooks = [&]() {
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance.mutex_name =
+        L"Local\\HareP2SchemasMutex-" +
+        std::to_wstring(::GetCurrentProcessId());
+    hooks.maintenance.start_maintenance = []() {
+      return hare::MaintenanceAcquireStatus::kServerAbsent;
+    };
+    hooks.maintenance.end_maintenance = []() { return true; };
+    return hooks;
+  };
+
+  hare::SettingsRimeOps ops;
+  ops.ensure_user_dir = [](std::string*) { return true; };
+  ops.initialize_rime = [&](std::string*) {
+    RimeTraits traits = env.MakeTraits();
+    rime.api->setup(&traits);
+    rime.api->deployer_initialize(&traits);
+    rime.api->initialize(&traits);
+    rime_inited = true;
+    if (!rime.api->deploy_config_file("default.yaml", "config_version"))
+      return false;
+    for (const wchar_t* sf :
+         {L"alpha_sch.schema.yaml", L"beta_sch.schema.yaml"}) {
+      const std::string p = WideToUtf8((env.shared_dir / sf).wstring());
+      if (!rime.api->deploy_schema(p.c_str()))
+        return false;
+    }
+    return true;
+  };
+  ops.read_switcher = [&]() {
+    return hare::ReadSwitcherSettings(rime.api, get_levers(), env.user_dir,
+                                      env.shared_dir);
+  };
+  ops.apply_switcher = [&](const hare::SwitcherApplyRequest& req) {
+    return hare::ExecuteSwitcherApplyTransaction(req, rime.api, get_levers(),
+                                                 make_hooks());
+  };
+  ops.redeploy_workspace = [&]() {
+    return hare::ExecuteWorkspaceRedeploy(env.user_dir, env.shared_dir,
+                                          rime.api, make_hooks());
+  };
+  ops.finalize_rime = [&]() {
+    if (rime_inited) {
+      rime.api->join_maintenance_thread();
+      rime.api->finalize();
+      rime_inited = false;
+    }
+  };
+
+  hare::UserDirectoryResolution bound;
+  bound.path = env.user_dir;
+  bound.origin = hare::UserDirectoryOrigin::kDefault;
+  hare::SettingsSessionCallbacks cbs;
+  cbs.shared_dir = env.shared_dir;
+  cbs.resolve_live_user_dir = [&]() { return bound; };
+  cbs.discover_tools = [&](const hare::UserDirectoryResolution& dir) {
+    hare::ExternalToolCatalog cat;
+    cat.hare_user_dir = dir.path;
+    return cat;
+  };
+
+  hare::SettingsSession session(
+      bound, std::move(ops),
+      [](hare::SettingsRime*) { return hare::CloudSettingsOps{}; },
+      std::move(cbs));
+  CHECK(session.Start([]() { return true; }, /*auto_load_cloud=*/false));
+
+  auto wait_idle = [&]() {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (session.HasPendingWork() &&
+           std::chrono::steady_clock::now() < deadline) {
+      session.DrainCompletions();
+      if (session.HasPendingWork())
+        ::Sleep(10);
+    }
+    return !session.HasPendingWork();
+  };
+
+  session.Navigate(hare::SettingsRoute{hare::SettingsSection::kSchemas,
+                                       hare::SettingsSubview::kNone});
+  CHECK(wait_idle());
+  CHECK_MSG(session.Schemas().State().loaded,
+            session.Schemas().State().status_code + ":" +
+                session.Schemas().State().diagnostic);
+  CHECK(session.Schemas().State().enabled_schema_ids ==
+        std::vector<std::string>({"alpha_sch"}));
+  CHECK(session.Schemas().State().page_size == 5);
+  CHECK(!session.Schemas().State().page_size_overrides.empty());
+
+  // Enable beta_sch, reorder before alpha_sch, set page_size=7 + opt-in sync.
+  session.Schemas().ToggleSchema("beta_sch", true);
+  session.Schemas().MoveEnabledSchema("beta_sch", -1);
+  session.Schemas().SetPageSize(7);
+  session.Schemas().ToggleSyncPageSizeSchema("alpha_sch", true);
+  CHECK(session.IsSectionDirty(hare::SettingsSection::kSchemas));
+  CHECK(session.Schemas().Apply());
+  CHECK(wait_idle());
+  CHECK_MSG(!session.IsSectionDirty(hare::SettingsSection::kSchemas),
+            session.Schemas().State().status_code + ":" +
+                session.Schemas().State().diagnostic);
+  CHECK(session.Schemas().State().enabled_schema_ids ==
+        std::vector<std::string>({"beta_sch", "alpha_sch"}));
+  CHECK(session.Schemas().State().page_size == 7);
+  CHECK(fs::exists(env.user_dir / L"default.custom.yaml"));
+  CHECK(ReadTextFile(env.user_dir / L"default.custom.yaml").find("beta_sch") !=
+        std::string::npos);
+  // Gap #4: verify alpha_sch.custom.yaml page_size sync and cleared override.
+  CHECK(fs::exists(env.user_dir / L"alpha_sch.custom.yaml"));
+  const std::string alpha_custom =
+      ReadTextFile(env.user_dir / L"alpha_sch.custom.yaml");
+  CHECK(alpha_custom.find("\"menu/page_size\": 7") != std::string::npos);
+  const std::string alpha_built =
+      ReadTextFile(env.user_dir / L"build" / L"alpha_sch.schema.yaml");
+  CHECK(alpha_built.find("page_size: 7") != std::string::npos);
+  bool alpha_eff_7 = false;
+  for (const auto& ov : session.Schemas().State().page_size_overrides) {
+    if (ov.schema_id == "alpha_sch") {
+      alpha_eff_7 = (ov.effective_page_size == 7 && ov.direct_custom_patch);
+    }
+  }
+  CHECK(alpha_eff_7);
+
+  // Dirty draft preserved across Redeploy Saved Only.
+  session.Schemas().SetPageSize(6);
+  CHECK(session.IsSectionDirty(hare::SettingsSection::kSchemas));
+  CHECK(session.Schemas().RequestRedeployOnly());
+  CHECK(session.Schemas().State().redeploy_guard_open);
+  CHECK(session.Schemas().ConfirmRedeploySavedOnly());
+  CHECK(wait_idle());
+  CHECK(session.IsSectionDirty(hare::SettingsSection::kSchemas));
+  CHECK(session.Schemas().State().page_size == 6);
+  CHECK(session.Schemas().State().reload_pending);
+
+  session.Shutdown();
+  return true;
+}
+
+bool RunPhase2PluginsNativeControllerCase(const fs::path& repo_root,
+                                          const std::string& run_id) {
+  std::cout << "[CASE] phase2_plugins_native_controller (" << ArchName()
+            << ")\n";
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "phase2_plugins_native_controller"))
+    return false;
+
+  WriteTextFile(env.shared_dir / L"lua" / L"hare_test_mod.lua",
+                "local M = {}\n"
+                "M.P = function(key, env) return 2 end\n"
+                "M.T = function(input, seg, env) end\n"
+                "M.F = function(input, env)\n"
+                "  for cand in input:iter() do yield(cand) end\n"
+                "end\n"
+                "return M\n");
+  WriteTextFile(env.shared_dir / L"lua" / L"hare" / L"symbols.lua",
+                "return { P = function() return 2 end, F = function(i) for c in i:iter() do yield(c) end end }\n");
+  WriteTextFile(env.shared_dir / L"lua" / L"hare" / L"symbols_data.lua",
+                "return {}\n");
+  WriteTextFile(env.shared_dir / L"default.yaml",
+                "config_version: '0.40'\n"
+                "schema_list:\n"
+                "  - schema: lua_demo\n"
+                "menu:\n"
+                "  page_size: 5\n");
+  WriteTextFile(env.shared_dir / L"lua_demo.schema.yaml",
+                "schema:\n"
+                "  schema_id: lua_demo\n"
+                "  name: LuaDemo\n"
+                "switches:\n"
+                "  - name: ascii_mode\n"
+                "    reset: 0\n"
+                "    states: [ZH, EN]\n"
+                "engine:\n"
+                "  processors:\n"
+                "    - ascii_composer\n"
+                "    - lua_processor@*hare_test_mod*P\n"
+                "    - speller\n"
+                "  segmentors:\n"
+                "    - abc_segmentor\n"
+                "  translators:\n"
+                "    - lua_translator@*hare_test_mod*T\n"
+                "  filters:\n"
+                "    - lua_filter@*hare_test_mod*F\n"
+                "    - uniquifier\n");
+
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  bool rime_inited = false;
+  auto make_dep_hooks = [&]() {
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance.mutex_name =
+        L"Local\\HareP2PluginsMutex-" +
+        std::to_wstring(::GetCurrentProcessId());
+    hooks.maintenance.start_maintenance = []() {
+      return hare::MaintenanceAcquireStatus::kServerAbsent;
+    };
+    hooks.maintenance.end_maintenance = []() { return true; };
+    return hooks;
+  };
+  auto make_sym_hooks = [&]() {
+    hare::SymbolDeployHooks hooks;
+    hooks.maintenance.mutex_name =
+        L"Local\\HareP2SymbolsMutex-" +
+        std::to_wstring(::GetCurrentProcessId());
+    hooks.maintenance.start_maintenance = []() {
+      return hare::MaintenanceAcquireStatus::kServerAbsent;
+    };
+    hooks.maintenance.end_maintenance = []() { return true; };
+    return hooks;
+  };
+
+  hare::SettingsRimeOps ops;
+  ops.ensure_user_dir = [](std::string*) { return true; };
+  ops.initialize_rime = [&](std::string*) {
+    RimeTraits traits = env.MakeTraits();
+    rime.api->setup(&traits);
+    rime.api->deployer_initialize(&traits);
+    rime.api->initialize(&traits);
+    rime_inited = true;
+    if (!rime.api->deploy_config_file("default.yaml", "config_version"))
+      return false;
+    const std::string p =
+        WideToUtf8((env.shared_dir / L"lua_demo.schema.yaml").wstring());
+    if (!rime.api->deploy_schema(p.c_str()))
+      return false;
+    return true;
+  };
+  ops.read_schema_catalog = [&]() {
+    return hare::ReadSchemaCatalog(rime.api, env.user_dir, env.shared_dir);
+  };
+  ops.read_plugins = [&](const std::string& sid) {
+    return hare::ReadPluginSettings(rime.api, env.user_dir, env.shared_dir,
+                                    sid);
+  };
+  ops.read_symbols = [&](const hare::SymbolReadRequest& req) {
+    hare::SymbolSettingsLocation loc;
+    loc.user_dir = env.user_dir;
+    loc.shared_dir = env.shared_dir;
+    loc.schema_id = req.schema_id;
+    return hare::ReadSymbolSettings(rime.api, loc);
+  };
+  ops.apply_plugins = [&](const hare::PluginApplyRequest& req) {
+    return hare::ExecutePluginApplyTransaction(req, rime.api, make_dep_hooks());
+  };
+  ops.apply_symbols = [&](const hare::SymbolApplyRequest& req) {
+    return hare::ExecuteSymbolDeployTransaction(req, rime.api,
+                                                make_sym_hooks());
+  };
+  ops.finalize_rime = [&]() {
+    if (rime_inited) {
+      rime.api->join_maintenance_thread();
+      rime.api->finalize();
+      rime_inited = false;
+    }
+  };
+
+  hare::UserDirectoryResolution bound;
+  bound.path = env.user_dir;
+  bound.origin = hare::UserDirectoryOrigin::kDefault;
+  hare::SettingsSessionCallbacks cbs;
+  cbs.shared_dir = env.shared_dir;
+  cbs.resolve_live_user_dir = [&]() { return bound; };
+
+  hare::SettingsSession session(
+      bound, std::move(ops),
+      [](hare::SettingsRime*) { return hare::CloudSettingsOps{}; },
+      std::move(cbs));
+  CHECK(session.Start([]() { return true; }, /*auto_load_cloud=*/false));
+
+  auto wait_idle = [&]() {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (session.HasPendingWork() &&
+           std::chrono::steady_clock::now() < deadline) {
+      session.DrainCompletions();
+      if (session.HasPendingWork())
+        ::Sleep(10);
+    }
+    return !session.HasPendingWork();
+  };
+
+  session.Navigate(hare::SettingsRoute{hare::SettingsSection::kPlugins,
+                                       hare::SettingsSubview::kNone});
+  CHECK(wait_idle());
+  CHECK(session.Plugins().State().loaded);
+  CHECK(session.Plugins().State().selected_schema_id == "lua_demo");
+  CHECK(session.Plugins().State().count_all >= 4);
+
+  // Cross-draft conflict: editing Symbols locks Plugins.
+  CHECK(session.Plugins().SetSymbolsEnabled(true));
+  CHECK(session.Plugins().State().plugins_readonly_by_conflict);
+  CHECK(!session.Plugins().SetSwitchReset("sw:0", 1));
+
+  // Commit Stage 8 hare.symbols on real librime.
+  CHECK(session.Plugins().Apply());
+  CHECK(wait_idle());
+  CHECK_MSG(!session.IsSectionDirty(hare::SettingsSection::kPlugins),
+            session.Plugins().State().status_code + ":" +
+                session.Plugins().State().diagnostic);
+  CHECK(session.Plugins().State().symbols_enabled);
+  const std::string custom_after_sym =
+      ReadTextFile(env.user_dir / L"lua_demo.custom.yaml");
+  CHECK(custom_after_sym.find("hare.symbols") != std::string::npos);
+
+  // Now toggle Lua filter off & deploy via PluginsSettingsController.
+  std::string filter_id;
+  for (const auto& lc : session.Plugins().State().effective_lua_components) {
+    if (lc.pipeline == hare::LuaPipelineKind::kFilter &&
+        lc.module_name.find("hare_test_mod") != std::string::npos) {
+      filter_id = lc.item_id;
+      break;
+    }
+  }
+  CHECK(!filter_id.empty());
+  CHECK(session.Plugins().SetLuaEnabled(filter_id, false));
+  CHECK(session.Plugins().State().symbols_readonly_by_conflict);
+  CHECK(session.Plugins().Apply());
+  CHECK(wait_idle());
+  CHECK_MSG(!session.IsSectionDirty(hare::SettingsSection::kPlugins),
+            session.Plugins().State().status_code + ":" +
+                session.Plugins().State().diagnostic);
+  CHECK(ReadTextFile(env.user_dir / L"lua_demo.custom.yaml")
+            .find("hare.symbols") != std::string::npos);
+  // Gap #5: confirm filter is actually disabled in deployed config & snapshot,
+  // then re-enable it cleanly and verify active again.
+  bool found_disabled = false;
+  for (const auto& lc : session.Plugins().State().effective_lua_components) {
+    if (lc.item_id == filter_id) {
+      found_disabled = !lc.enabled;
+      break;
+    }
+  }
+  CHECK(found_disabled);
+  const std::string built_disabled =
+      ReadTextFile(env.user_dir / L"build" / L"lua_demo.schema.yaml");
+  CHECK(built_disabled.find("lua_filter@*hare_test_mod*F") ==
+        std::string::npos);
+  CHECK(session.Plugins().SetLuaEnabled(filter_id, true));
+  CHECK(session.Plugins().Apply());
+  CHECK(wait_idle());
+  CHECK_MSG(!session.IsSectionDirty(hare::SettingsSection::kPlugins),
+            session.Plugins().State().status_code + ":" +
+                session.Plugins().State().diagnostic);
+  bool found_reenabled = false;
+  for (const auto& lc : session.Plugins().State().effective_lua_components) {
+    if (lc.item_id == filter_id) {
+      found_reenabled = lc.enabled;
+      break;
+    }
+  }
+  CHECK(found_reenabled);
+  const std::string built_reenabled =
+      ReadTextFile(env.user_dir / L"build" / L"lua_demo.schema.yaml");
+  CHECK(built_reenabled.find("lua_filter@*hare_test_mod*F") !=
+        std::string::npos);
+
+  session.Shutdown();
+  return true;
+}
+
+bool RunPhase2SlintStagedDataDiscoveryCase(const fs::path& repo_root,
+                                           const std::string& run_id) {
+  std::cout << "[CASE] phase2_slint_staged_data_discovery (" << ArchName()
+            << ")\n";
+#ifdef _WIN64
+  const fs::path staged_bin = repo_root / L"output";
+#else
+  const fs::path staged_bin = repo_root / L"output" / L"Win32";
+#endif
+  const fs::path staged_data = repo_root / L"output" / L"data";
+  CHECK(fs::exists(staged_bin / L"HareDeployer.exe"));
+  CHECK(fs::exists(staged_bin / L"slint_cpp.dll"));
+  CHECK(fs::exists(staged_bin / L"VCRUNTIME140.dll"));
+  CHECK(fs::exists(staged_data / L"default.yaml"));
+  CHECK(fs::exists(staged_data / L"luna_pinyin.schema.yaml"));
+  CHECK(fs::exists(staged_data / L"lua" / L"hare" / L"symbols.lua"));
+  CHECK(fs::exists(staged_data / L"lua" / L"hare" / L"symbols_data.lua"));
+
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "phase2_slint_staged_data_discovery"))
+    return false;
+
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  RimeTraits traits = env.MakeTraits();
+  const std::string staged_utf8 = WideToUtf8(staged_data.wstring());
+  traits.shared_data_dir = staged_utf8.c_str();
+  rime.api->setup(&traits);
+  rime.api->deployer_initialize(&traits);
+  rime.api->initialize(&traits);
+  CHECK(rime.api->deploy_config_file("default.yaml", "config_version"));
+  const std::string luna_path =
+      WideToUtf8((staged_data / L"luna_pinyin.schema.yaml").wstring());
+  CHECK(rime.api->deploy_schema(luna_path.c_str()));
+
+  RimeModule* levers_mod = rime.api->find_module("levers");
+  auto* levers = (levers_mod && levers_mod->get_api)
+                     ? reinterpret_cast<RimeLeversApi*>(levers_mod->get_api())
+                     : nullptr;
+  CHECK(levers != nullptr);
+
+  const hare::SwitcherSnapshot sw =
+      hare::ReadSwitcherSettings(rime.api, levers, env.user_dir, staged_data);
+  CHECK_MSG(sw.ok && !sw.schemas.empty(), sw.diagnostic);
+
+  hare::SymbolSettingsLocation loc;
+  loc.user_dir = env.user_dir;
+  loc.shared_dir = staged_data;
+  loc.schema_id = "luna_pinyin";
+  const hare::SymbolSettingsSnapshot sym =
+      hare::ReadSymbolSettings(rime.api, loc);
+  CHECK_MSG(sym.ok && sym.modules_present, sym.diagnostic);
+
+  rime.api->join_maintenance_thread();
+  rime.api->finalize();
+  return true;
+}
+
+bool WriteSolidTestPng(const fs::path& path,
+                       uint32_t w,
+                       uint32_t h,
+                       uint8_t r,
+                       uint8_t g,
+                       uint8_t b,
+                       uint8_t a) {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IWICImagingFactory> wic;
+  if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(wic.ReleaseAndGetAddressOf())))) {
+    return false;
+  }
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  ComPtr<IWICStream> stream;
+  ComPtr<IWICBitmapEncoder> enc;
+  ComPtr<IWICBitmapFrameEncode> frame;
+  WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+  std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4u);
+  for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) {
+    pixels[i * 4u + 0u] = b;
+    pixels[i * 4u + 1u] = g;
+    pixels[i * 4u + 2u] = r;
+    pixels[i * 4u + 3u] = a;
+  }
+  return SUCCEEDED(wic->CreateStream(stream.ReleaseAndGetAddressOf())) &&
+         SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+         SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr,
+                                      enc.ReleaseAndGetAddressOf())) &&
+         SUCCEEDED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) &&
+         SUCCEEDED(enc->CreateNewFrame(frame.ReleaseAndGetAddressOf(), nullptr)) &&
+         SUCCEEDED(frame->Initialize(nullptr)) &&
+         SUCCEEDED(frame->SetSize(w, h)) &&
+         SUCCEEDED(frame->SetPixelFormat(&fmt)) &&
+         SUCCEEDED(frame->WritePixels(h, w * 4u,
+                                      static_cast<UINT>(pixels.size()),
+                                      pixels.data())) &&
+         SUCCEEDED(frame->Commit()) &&
+         SUCCEEDED(enc->Commit());
+}
+
+bool RunPhase3AppearanceAndSkinsNativeCase(const fs::path& repo_root,
+                                           const std::string& run_id) {
+  std::cout << "[CASE] phase3_appearance_and_skins_native (" << ArchName()
+            << ")\n";
+  const HRESULT co_hr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  struct CoUninitGuard {
+    bool initialized = false;
+    ~CoUninitGuard() {
+      weasel::ResetPreviewGraphicsResources();
+      if (initialized)
+        ::CoUninitialize();
+    }
+  } com_guard{SUCCEEDED(co_hr)};
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "phase3_appearance_and_skins_native"))
+    return false;
+
+  WriteTextFile(env.shared_dir / L"default.yaml",
+                "config_version: '1'\n"
+                "schema_list:\n"
+                "  - schema: demo\n");
+  WriteTextFile(env.shared_dir / L"weasel.yaml",
+                "config_version: '1'\n"
+                "style:\n"
+                "  color_scheme: aqua\n"
+                "  font_face: Microsoft YaHei\n"
+                "  font_point: 14\n"
+                "  layout:\n"
+                "    corner_radius: 4\n"
+                "    border: 2\n"
+                "preset_color_schemes:\n"
+                "  aqua:\n"
+                "    name: Aqua\n"
+                "    back_color: 0xffffff\n"
+                "    text_color: 0x000000\n"
+                "    hilited_candidate_back_color: 0xa84e6b\n"
+                "    hilited_candidate_text_color: 0xffffff\n");
+  WriteTextFile(env.shared_dir / L"demo.schema.yaml",
+                "schema:\n"
+                "  schema_id: demo\n"
+                "  name: Demo\n");
+
+  const fs::path test_bg_png = env.root / L"fixture_bg.png";
+  CHECK(WriteSolidTestPng(test_bg_png, 80, 48, 107, 78, 168, 220));
+
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  bool rime_inited = false;
+  auto make_dep_hooks = [&]() {
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance.mutex_name =
+        L"Local\\HareP3AppearanceMutex-" +
+        std::to_wstring(::GetCurrentProcessId());
+    hooks.maintenance.start_maintenance = []() {
+      return hare::MaintenanceAcquireStatus::kServerAbsent;
+    };
+    hooks.maintenance.end_maintenance = []() { return true; };
+    return hooks;
+  };
+
+  hare::SettingsRimeOps ops;
+  ops.ensure_user_dir = [](std::string*) { return true; };
+  ops.initialize_rime = [&](std::string*) {
+    RimeTraits traits = env.MakeTraits();
+    rime.api->setup(&traits);
+    rime.api->deployer_initialize(&traits);
+    rime.api->initialize(&traits);
+    rime_inited = true;
+    return rime.api->deploy_config_file("weasel.yaml", "config_version") !=
+           False;
+  };
+  ops.read_appearance = [&]() {
+    hare::AppearanceSnapshot snap;
+    RimeConfig cfg = {nullptr};
+    if (rime.api->config_open("weasel", &cfg)) {
+      char buf[256] = {};
+      if (rime.api->config_get_string(&cfg, "style/skin", buf, sizeof(buf)))
+        snap.active_skin_id = buf;
+      rime.api->config_close(&cfg);
+    }
+    snap.valid = true;
+    return snap;
+  };
+  ops.read_appearance_settings = [&]() {
+    return hare::ReadAppearanceSettings(rime.api, env.user_dir, env.shared_dir);
+  };
+  ops.resolve_appearance_preview = [&](const hare::AppearancePreviewRequest& req) {
+    return hare::ResolveAppearancePreviewStyle(rime.api, env.user_dir,
+                                               env.shared_dir, req);
+  };
+  ops.apply_appearance = [&](const hare::AppearanceApplyRequest& req) {
+    return hare::ExecuteAppearanceApplyTransaction(req, rime.api,
+                                                   make_dep_hooks());
+  };
+  ops.deploy_skin = [&](const std::string& target_skin_id,
+                        const weasel::FileHashSnapshot& expected_yaml) {
+    weasel::SkinDeployHooks hooks;
+    hooks.mutex_name = L"Local\\HareP3SkinMutex-" +
+                       std::to_wstring(::GetCurrentProcessId());
+    hooks.start_maintenance = []() { return false; };
+    hooks.end_maintenance = []() {};
+    return weasel::ExecuteSkinDeployTransaction(env.user_dir, target_skin_id,
+                                                expected_yaml, rime.api, hooks);
+  };
+  ops.finalize_rime = [&]() {
+    if (rime_inited) {
+      rime.api->join_maintenance_thread();
+      rime.api->finalize();
+      rime_inited = false;
+    }
+  };
+
+  hare::UserDirectoryResolution bound;
+  bound.path = env.user_dir;
+  bound.origin = hare::UserDirectoryOrigin::kDefault;
+  hare::SettingsSessionCallbacks scbs;
+  scbs.shared_dir = env.shared_dir;
+  scbs.resolve_live_user_dir = [bound]() { return bound; };
+  scbs.get_window_dpi = []() -> UINT { return 144; };
+
+  hare::SettingsSession session(
+      bound, std::move(ops),
+      [](hare::SettingsRime*) { return hare::CloudSettingsOps{}; },
+      std::move(scbs));
+  CHECK(session.Start([]() { return true; }, /*auto_load_cloud=*/false));
+  auto wait_idle = [&]() {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline) {
+      session.DrainCompletions();
+      if (!session.IsBusy() && !session.HasPendingWork() &&
+          !session.Appearance().State().preview_loading) {
+        return true;
+      }
+      ::Sleep(15);
+    }
+    return false;
+  };
+
+  session.Navigate({hare::SettingsSection::kAppearance,
+                    hare::SettingsSubview::kNone});
+  CHECK(wait_idle());
+  CHECK(session.Appearance().State().loaded);
+  CHECK(session.Appearance().State().preview_has_image);
+  CHECK(session.Appearance().State().latest_preview_result.png_bytes.empty());
+  CHECK(!session.Appearance().State().latest_preview_result.pbgra_pixels.empty());
+
+  CHECK(session.Appearance().SetField("font_point", "18"));
+  CHECK(session.Appearance().SetField("corner_radius", "10"));
+  CHECK(session.Appearance().Apply());
+  CHECK(wait_idle());
+  CHECK_MSG(!session.Appearance().HasDirtyDraft(),
+            session.Appearance().State().status_code + ":" +
+                session.Appearance().State().diagnostic);
+  CHECK(ReadTextFile(env.user_dir / L"weasel.custom.yaml").find("18") !=
+        std::string::npos);
+
+  session.Navigate({hare::SettingsSection::kAppearance,
+                    hare::SettingsSubview::kAppearanceSkinsCatalog});
+  CHECK(wait_idle());
+
+  // P1-4: Edit Appearance while weasel.custom.yaml exists -> load Skins Catalog
+  // -> return to Appearance -> Save & Deploy must succeed (matching CNG SHA-256).
+  session.Navigate({hare::SettingsSection::kAppearance,
+                    hare::SettingsSubview::kNone});
+  CHECK(wait_idle());
+  CHECK(session.Appearance().SetField("margin_x", "16"));
+  CHECK(session.Appearance().HasDirtyDraft());
+  session.Navigate({hare::SettingsSection::kAppearance,
+                    hare::SettingsSubview::kAppearanceSkinsCatalog});
+  CHECK(wait_idle());
+  CHECK(session.Skins().Refresh(false));
+  CHECK(wait_idle());
+  session.Navigate({hare::SettingsSection::kAppearance,
+                    hare::SettingsSubview::kNone});
+  CHECK(wait_idle());
+  CHECK(session.Appearance().Apply());
+  CHECK(wait_idle());
+  CHECK_MSG(!session.Appearance().HasDirtyDraft(),
+            session.Appearance().State().status_code + ":" +
+                session.Appearance().State().diagnostic);
+  CHECK(ReadTextFile(env.user_dir / L"weasel.custom.yaml").find("16") !=
+        std::string::npos);
+
+  session.Navigate({hare::SettingsSection::kAppearance,
+                    hare::SettingsSubview::kAppearanceSkinsCatalog});
+  CHECK(wait_idle());
+  CHECK(session.Skins().ImportFromFile(test_bg_png));
+  CHECK(wait_idle());
+  CHECK(session.Skins().State().in_editor);
+  CHECK(session.Skins().State().preview_has_image);
+  const std::string sid = session.Skins().State().draft->skin_id;
+  CHECK(session.Skins().SaveAndApply());
+  CHECK(wait_idle());
+  CHECK_MSG(!session.Skins().HasDirtyDraft(),
+            session.Skins().State().status_code + ":" +
+                session.Skins().State().diagnostic);
+  CHECK_MSG(session.Skins().State().active_skin_id == sid,
+            "active=" + session.Skins().State().active_skin_id +
+                " sid=" + sid +
+                " status=" + session.Skins().State().status_code +
+                " diag=" + session.Skins().State().diagnostic);
+  CHECK(ReadTextFile(env.user_dir / L"weasel.custom.yaml").find(sid) !=
+        std::string::npos);
+
+  session.Skins().RequestClearToPureColor();
+  CHECK(session.Skins().ConfirmClearToPureColor());
+  CHECK(wait_idle());
+  CHECK(session.Skins().State().active_skin_id.empty());
+
+  std::string rec_err;
+  hare::RecycleSkinDirDiagnostics rec_diag;
+  CHECK_MSG(hare::MoveUserSkinDirToRecycleBinEx(env.user_dir, sid, &rec_err,
+                                                &rec_diag),
+            rec_err);
+  CHECK(rec_diag.seen_post_delete);
+  CHECK(rec_diag.recycle_item_created);
+  CHECK(SUCCEEDED(rec_diag.delete_hr));
+  CHECK((rec_diag.sink_flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) != 0u);
+  CHECK(!rec_diag.aborted);
+  CHECK(!rec_diag.refused_permanent_delete);
+  CHECK(!fs::exists(env.user_dir / L"skins" /
+                    std::wstring(sid.begin(), sid.end())));
+
+  session.Shutdown();
+  weasel::ResetPreviewGraphicsResources();
+  return true;
+}
+
+bool RunPhase4SlintGeneralAdvancedImportRealRimeCase(const fs::path& repo_root,
+                                                     const std::string& run_id) {
+  std::cout << "[CASE] phase4_slint_general_advanced_import_real_rime ("
+            << ArchName() << ")\n";
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id,
+                "phase4_slint_general_advanced_import_real_rime")) {
+    return false;
+  }
+  WriteTextFile(env.shared_dir / L"default.yaml",
+                "config_version: '1'\n"
+                "schema_list:\n"
+                "  - schema: sc_p4\n");
+  WriteTextFile(env.shared_dir / L"weasel.yaml",
+                "config_version: '1'\n"
+                "show_notifications: true\n"
+                "show_notifications_time: 1000\n"
+                "style:\n"
+                "  color_scheme: aqua\n"
+                "  font_face: Microsoft YaHei\n"
+                "  font_point: 14\n");
+  WriteTextFile(env.shared_dir / L"sc_p4.schema.yaml",
+                "schema:\n"
+                "  schema_id: sc_p4\n"
+                "  name: Phase4 Schema\n"
+                "custom_opts:\n"
+                "  auto_select: false\n");
+  WriteTextFile(env.user_dir / L"default.custom.yaml",
+                "patch:\n  schema_list:\n    - schema: sc_p4\n");
+  WriteTextFile(env.user_dir / L"weasel.custom.yaml",
+                "patch:\n  show_notifications_time: 1200\n");
+  // Valid hare-settings.yaml v1 extension
+  const fs::path contrib_dir = env.user_dir / L"hare-settings" / L"sc_p4";
+  fs::create_directories(contrib_dir);
+  WriteTextFile(contrib_dir / L"hare-settings.yaml",
+                "schema_version: 1\nschema_id: sc_p4\nsettings:\n"
+                "  - id: p4.flag\n    path: custom_opts/auto_select\n"
+                "    type: bool\n    label: AutoSelect\n    group: 方案扩展\n");
+
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  bool rime_inited = false;
+  auto make_dep_hooks = [&]() {
+    hare::SettingsDeploymentHooks hooks;
+    hooks.maintenance.mutex_name =
+        L"Local\\HareP4RealRimeMutex-" +
+        std::to_wstring(::GetCurrentProcessId());
+    hooks.maintenance.start_maintenance = []() {
+      return hare::MaintenanceAcquireStatus::kServerAbsent;
+    };
+    hooks.maintenance.end_maintenance = []() { return true; };
+    return hooks;
+  };
+
+  hare::SettingsRimeOps ops;
+  ops.ensure_user_dir = [](std::string*) { return true; };
+  ops.initialize_rime = [&](std::string*) {
+    RimeTraits traits = env.MakeTraits();
+    rime.api->setup(&traits);
+    rime.api->deployer_initialize(&traits);
+    rime.api->initialize(&traits);
+    rime_inited = true;
+    const bool ok =
+        rime.api->deploy_config_file("default.yaml", "config_version") !=
+            False &&
+        rime.api->deploy_config_file("weasel.yaml", "config_version") !=
+            False &&
+        rime.api->run_task("workspace_update") != False;
+    return ok;
+  };
+  ops.read_descriptors = [&](const std::string& sid) {
+    return hare::ReadDescriptorCatalog(rime.api, env.user_dir, env.shared_dir,
+                                       sid);
+  };
+  ops.apply_general = [&](const hare::GeneralApplyRequest& req) {
+    return hare::ExecuteGeneralApplyTransaction(req, rime.api,
+                                                make_dep_hooks());
+  };
+  ops.open_text_document = [&](const hare::ConfigTarget& target) {
+    return hare::OpenAdvancedDocument(env.user_dir, target, rime.api);
+  };
+  ops.validate_text = [&](std::string_view proposed,
+                          std::string_view original,
+                          const hare::ConfigTarget& target) {
+    return hare::ValidateAdvancedTextDraft(proposed, original, target,
+                                           rime.api);
+  };
+  ops.apply_text = [&](const hare::AdvancedTextApplyRequest& req) {
+    return hare::ExecuteAdvancedTextApplyTransaction(req, rime.api,
+                                                     make_dep_hooks());
+  };
+  ops.run_import = [&](const hare::ImportPlan& plan,
+                       const std::atomic<bool>* cancel,
+                       const hare::TransactionProgressCallback& progress) {
+    hare::ImportDeploymentHooks hooks;
+    hooks.shared_dir = env.shared_dir;
+    hooks.maintenance.mutex_name =
+        L"Local\\HareP4ImportMutex-" +
+        std::to_wstring(::GetCurrentProcessId());
+    hooks.maintenance.start_maintenance = []() {
+      return hare::MaintenanceAcquireStatus::kServerAbsent;
+    };
+    hooks.maintenance.end_maintenance = []() { return true; };
+    RimeLeversApi* levers = nullptr;
+    if (RIME_PROVIDED(rime.api, find_module)) {
+      if (RimeModule* m = rime.api->find_module("levers"); m && m->get_api) {
+        levers = reinterpret_cast<RimeLeversApi*>(m->get_api());
+      }
+    }
+    return hare::ExecuteImportWithRime(
+        plan, rime.api, levers, env.user_dir / L"sync", cancel, progress,
+        hooks);
+  };
+  ops.finalize_rime = [&]() {
+    if (rime_inited) {
+      rime.api->join_maintenance_thread();
+      rime.api->finalize();
+      rime_inited = false;
+    }
+  };
+
+  hare::UserDirectoryResolution bound;
+  bound.path = env.user_dir;
+  bound.origin = hare::UserDirectoryOrigin::kDefault;
+  size_t cloud_sync_calls = 0;
+  size_t cloud_meta_reads = 0;
+  hare::SettingsSessionCallbacks scbs;
+  scbs.shared_dir = env.shared_dir;
+  scbs.resolve_live_user_dir = [bound]() { return bound; };
+  scbs.available_bytes_override_for_test = 100ULL * 1024ULL * 1024ULL;
+  scbs.resolve_weasel_source_dir = []() {
+    return hare::UserDirectoryResolution{};
+  };
+
+  hare::SettingsSession session(
+      bound, std::move(ops),
+      [&](hare::SettingsRime*) {
+        hare::CloudSettingsOps cops;
+        cops.load_for_editing = [&]() {
+          ++cloud_meta_reads;
+          return hare::SyncConfig{};
+        };
+        cops.has_cached_data_key = []() { return true; };
+        cops.run_sync = [&]() {
+          ++cloud_sync_calls;
+          return hare::SettingsSyncResult{};
+        };
+        return cops;
+      },
+      std::move(scbs));
+
+  CHECK(session.Start([]() { return true; }, /*auto_load_cloud=*/false));
+  auto wait_idle = [&]() {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline) {
+      session.DrainCompletions();
+      if (!session.IsBusy() && !session.HasPendingWork())
+        return true;
+      ::Sleep(15);
+    }
+    return false;
+  };
+
+  // 1. General descriptors: nav.schemas.dict ranks #1 for "词典", valid ext loaded
+  session.Navigate(hare::SettingsRoute{hare::SettingsSection::kGeneral,
+                                       hare::SettingsSubview::kNone});
+  CHECK(wait_idle());
+  CHECK(session.General().State().loaded);
+  CHECK(session.General().State().schema_id == "sc_p4");
+  CHECK_MSG(!session.General().State().contributed_invalid,
+            session.General().State().contributed_diagnostic);
+  bool found_p4_flag = false;
+  for (const auto& d : session.General().State().catalog) {
+    if (d.id == "schema:sc_p4:p4.flag") {
+      found_p4_flag = true;
+      break;
+    }
+  }
+  CHECK(found_p4_flag);
+  session.General().SetSearchQuery("词典");
+  CHECK(!session.General().State().filtered_indices.empty());
+  CHECK(session.General().State().catalog[
+            session.General().State().filtered_indices.front()].id ==
+        "nav.schemas.dict");
+  session.General().SetSearchQuery("");
+
+  // 2. Edit built-in int -> apply -> verify on disk -> reset to inherited -> apply -> verify removed
+  CHECK(session.General().SetDescriptorValue("weasel.show_notifications_time",
+                                             "1500"));
+  CHECK(session.General().ApplyGeneral());
+  CHECK(wait_idle());
+  CHECK(!session.General().HasDirtyGeneralDraft());
+  const std::string after_edit = ReadTextFile(env.user_dir / L"weasel.custom.yaml");
+  CHECK(after_edit.find("1500") != std::string::npos);
+
+  CHECK(session.General().ResetDescriptorToInherited(
+      "weasel.show_notifications_time"));
+  CHECK(session.General().ApplyGeneral());
+  CHECK(wait_idle());
+  const std::string after_reset = ReadTextFile(env.user_dir / L"weasel.custom.yaml");
+  CHECK(after_reset.find("show_notifications_time") == std::string::npos);
+
+  // 3. Invalid hare-settings.yaml surfaces diagnostic cleanly
+  WriteTextFile(contrib_dir / L"hare-settings.yaml",
+                "schema_version: 99\nbad: [\n");
+  CHECK(session.General().Refresh(false, std::nullopt));
+  CHECK(wait_idle());
+  CHECK(session.General().State().contributed_invalid);
+
+  // 4. Direct Advanced YAML Editor validation + apply (no Base64URL chunks)
+  session.Navigate(hare::SettingsRoute{hare::SettingsSection::kGeneral,
+                                       hare::SettingsSubview::kGeneralAdvanced});
+  CHECK(wait_idle());
+  CHECK(session.General().State().adv_loaded);
+  CHECK(session.General().SetAdvancedText("patch:\r\n  style/layout: [broken\r\n"));
+  CHECK(session.General().ValidateAdvanced());
+  CHECK(wait_idle());
+  CHECK(!session.General().State().adv_validation_ok);
+  CHECK(session.General().State().adv_error_line >= 2u);
+
+  CHECK(session.General().SetAdvancedText("patch:\r\n  style/font_point: 17\r\n"));
+  CHECK(session.General().ApplyAdvanced(false));
+  CHECK(wait_idle());
+  CHECK(!session.General().HasDirtyAdvancedDraft());
+  CHECK(ReadTextFile(env.user_dir / L"weasel.custom.yaml").find("17") !=
+        std::string::npos);
+
+  // 5. Real 5-stage local data import with config + Lua trust gate + snapshot
+  const fs::path imp_src = env.root / L"p4_imp_src";
+  fs::create_directories(imp_src / L"lua");
+  WriteTextFile(imp_src / L"lua" / L"p4_test.lua", "return {}\n");
+  WriteTextFile(imp_src / L"sc_p4.custom.yaml", "patch:\n  test_flag: true\n");
+  WriteTextFile(imp_src / L"sc_p4.userdb.txt",
+                "# Rime user dictionary\n"
+                "#@/db_name\tsc_p4\n"
+                "#@/db_type\tuserdb\n"
+                "#@/rime_version\t1.11.2\n"
+                "#@/tick\t42\n"
+                "#@/user_id\ttest-machine\n"
+                "zi hao \t紫毫\tc=5 d=1.25 t=42\n");
+  session.Navigate(hare::SettingsRoute{hare::SettingsSection::kImport,
+                                       hare::SettingsSubview::kNone});
+  CHECK(wait_idle());
+  session.Import().SetCustomFolder(imp_src);
+  session.Import().ToggleCategory(hare::ImportCategory::kLua, true);
+  CHECK(session.Import().Scan());
+  CHECK(wait_idle());
+  CHECK(session.Import().State().stage == hare::ImportStage::kPlanReview);
+  CHECK(session.Import().State().requires_lua_trust);
+  CHECK(!session.Import().Commit());
+  session.Import().SetTrustLuaConfirmed(true);
+  const size_t reads_before = cloud_meta_reads;
+  CHECK(session.Import().Commit());
+  CHECK(wait_idle());
+  CHECK(session.Import().State().stage == hare::ImportStage::kResult);
+  CHECK(session.Import().State().result_ok);
+  CHECK(session.Import().State().files_published >= 1u);
+  CHECK(session.Import().State().dicts_restored >= 1u);
+  CHECK(fs::exists(env.user_dir / L"lua" / L"p4_test.lua"));
+  CHECK(cloud_sync_calls == 0u);
+  CHECK(cloud_meta_reads > reads_before);
+
+  session.Shutdown();
+  return true;
+}
+
 bool RunSubcaseInChildProcess(const std::string& case_name,
                               const std::string& run_id) {
   const std::wstring exe = GetExePath().wstring();
@@ -8724,6 +9912,18 @@ int main(int argc, char** argv) {
       ok = RunUatAuditFixesCase(repo_root, run_id);
     } else if (subcase == "user_dictionary_service") {
       ok = RunUserDictionaryServiceCase(repo_root, run_id);
+    } else if (subcase == "dictionary_settings_worker") {
+      ok = RunDictionarySettingsWorkerCase(repo_root, run_id);
+    } else if (subcase == "phase2_schemas_native_controller") {
+      ok = RunPhase2SchemasNativeControllerCase(repo_root, run_id);
+    } else if (subcase == "phase2_plugins_native_controller") {
+      ok = RunPhase2PluginsNativeControllerCase(repo_root, run_id);
+    } else if (subcase == "phase2_slint_staged_data_discovery") {
+      ok = RunPhase2SlintStagedDataDiscoveryCase(repo_root, run_id);
+    } else if (subcase == "phase3_appearance_and_skins_native") {
+      ok = RunPhase3AppearanceAndSkinsNativeCase(repo_root, run_id);
+    } else if (subcase == "phase4_slint_general_advanced_import_real_rime") {
+      ok = RunPhase4SlintGeneralAdvancedImportRealRimeCase(repo_root, run_id);
     } else {
       std::cerr << "[FAIL] Unknown subcase: " << subcase << "\n";
       return 1;
@@ -8750,6 +9950,11 @@ int main(int argc, char** argv) {
       "uat2_page_size_and_open_dir",
       "uat_audit_fixes",
       "user_dictionary_service",
+      "dictionary_settings_worker",
+      "phase2_schemas_native_controller",
+      "phase2_plugins_native_controller",
+      "phase3_appearance_and_skins_native",
+      "phase4_slint_general_advanced_import_real_rime",
   };
   for (const auto& c : cases) {
     if (!RunSubcaseInChildProcess(c, run_id)) {

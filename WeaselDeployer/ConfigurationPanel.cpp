@@ -11,6 +11,106 @@
 
 namespace hare {
 
+std::string EncodeBase64Url(const uint8_t* data, size_t size) {
+  static constexpr char kAlphabet[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  if (!data || size == 0)
+    return {};
+  std::string out;
+  out.reserve(((size + 2u) / 3u) * 4u);
+  size_t i = 0;
+  while (i + 3u <= size) {
+    const uint32_t triple = (static_cast<uint32_t>(data[i]) << 16) |
+                            (static_cast<uint32_t>(data[i + 1]) << 8) |
+                            static_cast<uint32_t>(data[i + 2]);
+    out.push_back(kAlphabet[(triple >> 18) & 0x3Fu]);
+    out.push_back(kAlphabet[(triple >> 12) & 0x3Fu]);
+    out.push_back(kAlphabet[(triple >> 6) & 0x3Fu]);
+    out.push_back(kAlphabet[triple & 0x3Fu]);
+    i += 3u;
+  }
+  const size_t rem = size - i;
+  if (rem == 1u) {
+    const uint32_t v = static_cast<uint32_t>(data[i]) << 16;
+    out.push_back(kAlphabet[(v >> 18) & 0x3Fu]);
+    out.push_back(kAlphabet[(v >> 12) & 0x3Fu]);
+  } else if (rem == 2u) {
+    const uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                       (static_cast<uint32_t>(data[i + 1]) << 8);
+    out.push_back(kAlphabet[(v >> 18) & 0x3Fu]);
+    out.push_back(kAlphabet[(v >> 12) & 0x3Fu]);
+    out.push_back(kAlphabet[(v >> 6) & 0x3Fu]);
+  }
+  return out;
+}
+
+bool DecodeBase64Url(const std::string& encoded, std::vector<uint8_t>* out) {
+  if (!out)
+    return false;
+  out->clear();
+  if (encoded.empty())
+    return true;
+  if ((encoded.size() % 4u) == 1u)
+    return false;
+
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z')
+      return c - 'A';
+    if (c >= 'a' && c <= 'z')
+      return c - 'a' + 26;
+    if (c >= '0' && c <= '9')
+      return c - '0' + 52;
+    if (c == '-')
+      return 62;
+    if (c == '_')
+      return 63;
+    return -1;
+  };
+
+  out->reserve((encoded.size() * 3u) / 4u);
+  size_t i = 0;
+  while (i + 4u <= encoded.size()) {
+    const int a = val(encoded[i]);
+    const int b = val(encoded[i + 1]);
+    const int c = val(encoded[i + 2]);
+    const int d = val(encoded[i + 3]);
+    if (a < 0 || b < 0 || c < 0 || d < 0) {
+      out->clear();
+      return false;
+    }
+    const uint32_t t = (static_cast<uint32_t>(a) << 18) |
+                       (static_cast<uint32_t>(b) << 12) |
+                       (static_cast<uint32_t>(c) << 6) |
+                       static_cast<uint32_t>(d);
+    out->push_back(static_cast<uint8_t>((t >> 16) & 0xFFu));
+    out->push_back(static_cast<uint8_t>((t >> 8) & 0xFFu));
+    out->push_back(static_cast<uint8_t>(t & 0xFFu));
+    i += 4u;
+  }
+
+  const size_t rem = encoded.size() - i;
+  if (rem == 2u) {
+    const int a = val(encoded[i]);
+    const int b = val(encoded[i + 1]);
+    if (a < 0 || b < 0 || (b & 0x0F) != 0) {
+      out->clear();
+      return false;
+    }
+    out->push_back(static_cast<uint8_t>((a << 2) | (b >> 4)));
+  } else if (rem == 3u) {
+    const int a = val(encoded[i]);
+    const int b = val(encoded[i + 1]);
+    const int c = val(encoded[i + 2]);
+    if (a < 0 || b < 0 || c < 0 || (c & 0x03) != 0) {
+      out->clear();
+      return false;
+    }
+    out->push_back(static_cast<uint8_t>((a << 2) | (b >> 4)));
+    out->push_back(static_cast<uint8_t>(((b & 0x0F) << 4) | (c >> 2)));
+  }
+  return true;
+}
+
 PageSlice ComputePageSlice(size_t total_items,
                            uint64_t requested_page,
                            size_t page_size) {

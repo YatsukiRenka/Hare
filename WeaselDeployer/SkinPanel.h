@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "ConfigurationPanel.h"
 #include "SkinCatalog.h"
 #include "SkinImporter.h"
 #include "SkinStore.h"
@@ -58,11 +59,6 @@ bool ValidateSkinVerbFields(const std::wstring& verb,
 std::wstring EncodeSkinMessage(const std::wstring& verb,
                                const SkinFields& fields);
 
-// Unpadded Base64URL (RFC 4648 Section 5) encoding and decoding for preview
-// frames and thumbnails.
-std::string EncodeBase64Url(const uint8_t* data, size_t size);
-bool DecodeBase64Url(const std::string& encoded, std::vector<uint8_t>* out);
-
 // Assembles the embedded settings document by replacing the three fixed
 // resource placeholders (/* __SKIN_PANEL_CSS__ */, <!-- __SKIN_PANEL_HTML__ -->,
 // /* __SKIN_PANEL_JS__ */). Returns false if any placeholder is missing.
@@ -82,16 +78,6 @@ bool BuildPreviewFrameMessages(uint64_t request_id,
                                bool has_image,
                                std::vector<std::wstring>* out_messages,
                                uint64_t animation_time_ms = 0);
-
-// Maps SkinImporter / SkinDeployer error details to stable UI-SPEC status codes.
-const wchar_t* MapSkinImportErrorCode(const std::string& importer_error_code);
-const wchar_t* MapSkinDeployStatusCode(weasel::SkinDeployStatus status,
-                                       bool is_clear,
-                                       const wchar_t** out_level);
-
-// Canonical preview sample context & status shared with the skin editor.
-weasel::Context MakeCanonicalSkinPreviewContext();
-weasel::Status MakeCanonicalSkinPreviewStatus();
 
 // Downsamples PNG bytes via WIC to fit inside max_w x max_h preserving aspect
 // ratio. Returns original bytes unchanged if already within bounds.
@@ -141,7 +127,7 @@ struct SkinPanelHostCallbacks {
   bool synchronous_workers_for_test = false;
 };
 
-// Native controller for the embedded WebView2 Skin Panel.
+// Message-driven controller for the Skin Panel.
 // Must be driven exclusively on the UI thread; heavy file/archive/deploy I/O
 // runs on worker threads with their own COM apartments and posts results back
 // via callbacks_.post_ui_task.
@@ -154,8 +140,8 @@ class SkinPanelController {
   SkinPanelController& operator=(const SkinPanelController&) = delete;
 
   // Returns true if the message verb starts with "skin." and was handled.
-  // `trusted_dropped_files` may ONLY be populated by native WebView2
-  // ICoreWebView2File objects from postMessageWithAdditionalObjects.
+  // `trusted_dropped_files` may ONLY be populated by native host drag-and-drop
+  // handlers with validated filesystem paths.
   bool HandleMessage(
       const std::wstring& raw_message,
       const std::vector<std::filesystem::path>& trusted_dropped_files = {},

@@ -654,7 +654,13 @@ std::vector<SettingDescriptor> BuildSpecializedNavDescriptors() {
           "已启用输入方案与顺序",
           "在「方案与部署」中启用、停用输入方案并调整排序或触发重新部署。",
           "方案与插件", "schemas", "", "sc-enabled-list",
-          {"方案", "输入法", "排序", "重新部署", "词典"});
+          {"方案", "输入法", "排序", "重新部署"});
+  add_nav("nav.schemas.dict", default_t, "user_dictionary",
+          "用户词典管理",
+          "在当前窗口内备份、恢复、导出或导入 Rime 用户词典快照，保留未保存设置草稿。",
+          "方案与插件", "schemas", "dict", "dict-list",
+          {"词典", "用户词库", "快照", "备份", "恢复", "导入", "导出",
+           "userdb", "dict", "dictionary", "backup", "restore"});
   add_nav("nav.schemas.hotkeys", default_t, "switcher/hotkeys",
           "方案切换快捷键",
           "在「方案与部署」中捕获与编辑全局方案选单快捷键（如 Control+grave、F4）。",
@@ -665,6 +671,12 @@ std::vector<SettingDescriptor> BuildSpecializedNavDescriptors() {
           "在「插件与开关」中启用内置符号候选并配置展开同组符号快捷键（F6–F9）。",
           "方案与插件", "plugins", "", "plugins-symbols-enabled",
           {"符号", "符号候选", "hare.symbols", "F8", "插件"});
+  add_nav("nav.general.advanced", weasel_t, "*.custom.yaml",
+          "高级文本编辑 (custom.yaml)",
+          "在「通用设置 · 高级文本」中直接查看与编辑 weasel/default/方案 custom.yaml，保存前自动备份。",
+          "行为与热键", "general", "advanced", "adv-editor",
+          {"高级", "高级文本", "YAML", "yaml", "custom", "custom.yaml", "源码",
+           "直接编辑", "advanced", "editor", "raw"});
 
   return list;
 }
@@ -1522,10 +1534,18 @@ GeneralApplyResult ExecuteGeneralApplyTransaction(
     res.diagnostic = "user_dir_changed";
     return res;
   }
-  if (request.overrides.empty()) {
+  if (request.overrides.empty() && request.removals.empty()) {
     res.code = ConfigTransactionCode::kUnchanged;
     res.phase = "validate";
     return res;
+  }
+  for (const auto& id : request.removals) {
+    if (request.overrides.count(id) > 0) {
+      res.code = ConfigTransactionCode::kValidationFailed;
+      res.phase = "validate";
+      res.diagnostic = "Descriptor cannot be both overridden and removed: " + id;
+      return res;
+    }
   }
 
   const std::string schema_id =
@@ -1590,6 +1610,34 @@ GeneralApplyResult ExecuteGeneralApplyTransaction(
           PatchOp::SetPatchString(desc.path, vres.normalized_value));
     }
     checks.push_back({desc.path, desc.type, vres.normalized_value});
+  }
+
+  for (const auto& id : request.removals) {
+    const auto it = by_id.find(id);
+    if (it == by_id.end()) {
+      res.code = ConfigTransactionCode::kValidationFailed;
+      res.phase = "validate";
+      res.diagnostic = "Unknown descriptor ID for removal: " + id;
+      return res;
+    }
+    const SettingDescriptor& desc = *it->second;
+    if (!(desc.target == request.target)) {
+      res.code = ConfigTransactionCode::kValidationFailed;
+      res.phase = "validate";
+      res.diagnostic = "Descriptor target mismatch for removal: " + id;
+      return res;
+    }
+    if (!desc.writable || desc.type == DescriptorValueType::kAction ||
+        desc.type == DescriptorValueType::kSwitch ||
+        desc.type == DescriptorValueType::kPlugin) {
+      res.code = ConfigTransactionCode::kValidationFailed;
+      res.phase = "validate";
+      res.diagnostic = desc.readonly_reason.empty()
+                           ? "Descriptor is read-only"
+                           : desc.readonly_reason;
+      return res;
+    }
+    plan.ops.push_back(PatchOp::RemovePatchKey(desc.path));
   }
 
   const std::filesystem::path target_path =
@@ -1730,6 +1778,18 @@ GeneralApplyResult ExecuteGeneralApplyTransaction(
           !ValidateDescriptorValue(*it->second, raw_val).ok) {
         if (out_err)
           *out_err = "Descriptor definition drifted inside lock for " + id;
+        return false;
+      }
+    }
+    for (const auto& id : request.removals) {
+      const auto it = locked_by_id.find(id);
+      if (it == locked_by_id.end() || !(it->second->target == request.target) ||
+          !it->second->writable ||
+          it->second->type == DescriptorValueType::kAction ||
+          it->second->type == DescriptorValueType::kSwitch ||
+          it->second->type == DescriptorValueType::kPlugin) {
+        if (out_err)
+          *out_err = "Descriptor removal target drifted inside lock for " + id;
         return false;
       }
     }

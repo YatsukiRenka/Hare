@@ -1254,4 +1254,93 @@ void AppearancePanelController::HandleDiscard(uint64_t request_id,
   }
 }
 
+bool BuildAppearancePreviewFrameMessages(
+    const StylePreviewSnapshot& snapshot,
+    uint64_t frame_id,
+    const weasel::PreviewResult& result,
+    std::vector<std::wstring>* out_messages) {
+  if (!out_messages)
+    return false;
+  out_messages->clear();
+
+  const size_t raw_bytes = result.png_bytes.size();
+  const size_t encoded_est = ((raw_bytes + 2u) / 3u) * 4u;
+  if (encoded_est > kSkinFrameMaxEncodedBytes) {
+    return false;
+  }
+
+  SkinFields frame;
+  frame[L"request"] = std::to_wstring(snapshot.request_id);
+  frame[L"draft"] = ConfigurationCoordinator::AsciiToWide(snapshot.draft_token);
+  frame[L"sequence"] = std::to_wstring(snapshot.sequence);
+  frame[L"frame_id"] = std::to_wstring(frame_id);
+  frame[L"theme"] =
+      (snapshot.theme == AppearancePreviewTheme::kDark) ? L"dark" : L"light";
+  frame[L"mode"] = (snapshot.mode == AppearancePreviewMode::kActiveSkin)
+                       ? L"activeSkin"
+                       : L"plain";
+  frame[L"scope"] = (snapshot.scope == AppearancePreviewScope::kEffectiveSchema)
+                        ? L"schema"
+                        : L"base";
+  frame[L"scheme"] =
+      ConfigurationCoordinator::Utf8ToWide(snapshot.resolved_scheme_id);
+  frame[L"dark_fallback"] = snapshot.dark_fallback_to_light ? L"1" : L"0";
+  frame[L"skin_requested"] = snapshot.active_skin_requested ? L"1" : L"0";
+  frame[L"skin_applied"] = result.skin_applied ? L"1" : L"0";
+  frame[L"fallback"] =
+      (snapshot.active_skin_requested && !result.skin_applied) ? L"1" : L"0";
+  frame[L"skin_id"] =
+      ConfigurationCoordinator::Utf8ToWide(snapshot.active_skin_id);
+  frame[L"schema_override"] = snapshot.schema_override_applied ? L"1" : L"0";
+  frame[L"width"] = std::to_wstring(result.width);
+  frame[L"height"] = std::to_wstring(result.height);
+  frame[L"dpi"] = std::to_wstring(result.effective_dpi);
+  frame[L"byte_length"] = std::to_wstring(raw_bytes);
+  if (!result.diagnostic.empty()) {
+    frame[L"diagnostic"] =
+        ConfigurationCoordinator::Utf8ToWide(result.diagnostic);
+  } else if (!snapshot.skin_warning.empty()) {
+    frame[L"diagnostic"] =
+        ConfigurationCoordinator::AsciiToWide(snapshot.skin_warning);
+  }
+
+  if (raw_bytes <= kSkinFrameInlineMaxBytes) {
+    frame[L"chunked"] = L"0";
+    frame[L"part_count"] = L"0";
+    if (raw_bytes > 0) {
+      frame[L"png"] = ConfigurationCoordinator::AsciiToWide(
+          EncodeBase64Url(result.png_bytes.data(), result.png_bytes.size()));
+    }
+    out_messages->push_back(EncodeSkinMessage(L"appearance.frame", frame));
+    return true;
+  }
+
+  const size_t part_count =
+      (raw_bytes + kSkinFrameChunkRawBytes - 1u) / kSkinFrameChunkRawBytes;
+  if (part_count == 0 || part_count > 64u)
+    return false;
+
+  frame[L"chunked"] = L"1";
+  frame[L"part_count"] = std::to_wstring(part_count);
+  out_messages->push_back(EncodeSkinMessage(L"appearance.frame", frame));
+
+  for (size_t idx = 0; idx < part_count; ++idx) {
+    const size_t offset = idx * kSkinFrameChunkRawBytes;
+    const size_t len = (std::min)(kSkinFrameChunkRawBytes, raw_bytes - offset);
+    SkinFields part;
+    part[L"request"] = std::to_wstring(snapshot.request_id);
+    part[L"draft"] =
+        ConfigurationCoordinator::AsciiToWide(snapshot.draft_token);
+    part[L"sequence"] = std::to_wstring(snapshot.sequence);
+    part[L"frame_id"] = std::to_wstring(frame_id);
+    part[L"index"] = std::to_wstring(idx);
+    part[L"count"] = std::to_wstring(part_count);
+    part[L"total_bytes"] = std::to_wstring(raw_bytes);
+    part[L"data"] = ConfigurationCoordinator::AsciiToWide(
+        EncodeBase64Url(result.png_bytes.data() + offset, len));
+    out_messages->push_back(EncodeSkinMessage(L"appearance.frame_part", part));
+  }
+  return true;
+}
+
 }  // namespace hare

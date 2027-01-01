@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Yatsuki Renka -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <SlintVersion>1.19.1</SlintVersion>
+    <SlintRepoRoot>$(MSBuildThisFileDirectory)..\</SlintRepoRoot>
+    <SlintSdkRoot>$(SlintRepoRoot)deps\slint\$(SlintVersion)\</SlintSdkRoot>
+    <SlintCompiler>$(SlintSdkRoot)host\x64\bin\slint-compiler.exe</SlintCompiler>
+    <SlintTargetSdkDir>$(SlintSdkRoot)$(Platform)\</SlintTargetSdkDir>
+    <SlintGeneratedDir>$(IntDir)slint\</SlintGeneratedDir>
+    <SlintStyle>fluent</SlintStyle>
+    <SlintEmbedResources>embed-files</SlintEmbedResources>
+    <SlintEnableDelayLoad Condition="'$(SlintEnableDelayLoad)'==''">true</SlintEnableDelayLoad>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>HARE_SETTINGS_UI_SLINT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(SlintTargetSdkDir)lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>slint_cpp.dll.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <DelayLoadDLLs Condition="'$(SlintEnableDelayLoad)'=='true'">slint_cpp.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

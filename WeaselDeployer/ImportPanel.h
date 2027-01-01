@@ -23,8 +23,7 @@
 
 namespace hare {
 
-// 1.5 MiB internal safety guard (strictly below WebView2 NavigateToString's
-// 2 MiB limit).
+// 1.5 MiB internal safety guard for assembled settings message documents.
 constexpr size_t kMaxAssembledSettingsPageBytes = 1536u * 1024u;
 constexpr size_t kImportDetailsPageSize = 10u;
 
@@ -72,8 +71,8 @@ struct ImportPanelHostCallbacks {
                              const TransactionProgressCallback& progress)>
       execute_import;
 
-  // Native folder picker run on UI thread (posted via post_ui_task after
-  // WebView2 WebMessageReceived returns).
+  // Native folder picker run on the UI thread (posted via post_ui_task after
+  // message handling returns).
   std::function<bool(std::filesystem::path* out_folder)> pick_import_folder;
 
   // Checks whether the Skin tab has an active unsaved draft that would be

@@ -1,0 +1,1152 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+
+export component SyncedComboBox inherits ComboBox {
+    in property <int> authoritative-index: 0;
+    in property <int> sync-generation: 0;
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback focus-handled(string, bool);
+
+    current-index: authoritative-index;
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            self.focus();
+            root.focus-handled(root.focus-id, self.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            self.focus();
+            root.focus-handled(root.focus-id, self.has-focus);
+        }
+    }
+
+    changed authoritative-index => {
+        if (self.current-index != self.authoritative-index) {
+            self.current-index = self.authoritative-index;
+        }
+    }
+
+    changed sync-generation => {
+        if (self.current-index != self.authoritative-index) {
+            self.current-index = self.authoritative-index;
+        }
+    }
+}
+
+export component FocusableLineEdit inherits LineEdit {
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    callback focus-handled(string, bool);
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            self.focus();
+            root.focus-handled(root.focus-id, self.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            self.focus();
+            root.focus-handled(root.focus-id, self.has-focus);
+        }
+    }
+}
+
+export component FocusScrollView inherits ScrollView {
+    in property <length> requested-scroll-y: 0px;
+    in property <int> scroll-gen: 0;
+
+    init => {
+        if (root.scroll-gen > 0) {
+            self.content-y = min(0px, root.requested-scroll-y);
+        }
+    }
+
+    changed scroll-gen => {
+        self.content-y = min(0px, root.requested-scroll-y);
+    }
+}
+
+export component HarePrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    out property <bool> has-focus: focus.has-focus;
+    callback clicked();
+    callback focus-handled(string, bool);
+
+    public function focus-button() {
+        focus.focus();
+    }
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    height: compact ? Theme.control-h-compact : Theme.control-h;
+    min-width: 72px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-sm;
+    background: !enabled ? Theme.bg-rail : (touch.pressed ? Theme.accent-hover : (touch.has-hover ? Theme.accent-hover : Theme.accent-primary));
+    border-width: focus.has-focus ? 2px : (Theme.high-contrast ? 1px : 0px);
+    border-color: focus.has-focus ? Theme.fg-primary : Theme.accent-fg;
+    opacity: !enabled && !Theme.high-contrast ? 0.55 : 1.0;
+
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: compact ? 12px : 16px;
+        padding-right: compact ? 12px : 16px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            color: !root.enabled ? Theme.fg-disabled : Theme.accent-fg;
+            font-size: compact ? 12px : 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component HareSecondaryButton inherits Rectangle {
+    in property <string> text;
+    in property <string> accessible-name: text;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    in property <length> min-btn-width: compact ? 56px : 72px;
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    out property <bool> has-focus: focus.has-focus;
+    callback clicked();
+    callback focus-handled(string, bool);
+
+    public function focus-button() {
+        focus.focus();
+    }
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    height: compact ? Theme.control-h-compact : Theme.control-h;
+    min-width: root.min-btn-width;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-sm;
+    background: !enabled ? Theme.bg-rail : (touch.pressed ? Theme.bg-selected : (touch.has-hover ? Theme.bg-hover : Theme.bg-surface));
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.accent-primary : (touch.has-hover && enabled ? Theme.border-strong : Theme.border-subtle);
+
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: compact ? 8px : 12px;
+        padding-right: compact ? 8px : 12px;
+        alignment: center;
+
+        Text {
+            min-width: 0px;
+            text: root.text;
+            color: !root.enabled ? Theme.fg-disabled : Theme.fg-primary;
+            font-size: compact ? 12px : 13px;
+            font-weight: 400;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component HareDangerButton inherits Rectangle {
+    in property <string> text;
+    in property <string> accessible-name: text;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    out property <bool> has-focus: focus.has-focus;
+    callback clicked();
+    callback focus-handled(string, bool);
+
+    public function focus-button() {
+        focus.focus();
+    }
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    height: compact ? Theme.control-h-compact : Theme.control-h;
+    min-width: compact ? 56px : 72px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-sm;
+    background: !enabled ? Theme.bg-rail : (touch.has-hover ? Theme.status-error-bg : Theme.bg-surface);
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: !enabled ? Theme.border-subtle : Theme.status-error;
+
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: compact ? 8px : 12px;
+        padding-right: compact ? 8px : 12px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            color: !root.enabled ? Theme.fg-disabled : Theme.status-error;
+            font-size: compact ? 12px : 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component HareCard inherits Rectangle {
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: Theme.bg-surface;
+}
+
+export component HareBadge inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "neutral"; // "neutral" | "accent" | "ok" | "warn" | "error"
+
+    height: 24px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: tone == "ok" ? Theme.status-ok :
+                  tone == "warn" ? Theme.status-warn :
+                  tone == "error" ? Theme.status-error :
+                  tone == "accent" ? Theme.accent-primary : Theme.border-subtle;
+    background: tone == "ok" ? Theme.status-ok-bg :
+                tone == "warn" ? Theme.status-warn-bg :
+                tone == "error" ? Theme.status-error-bg :
+                tone == "accent" ? Theme.bg-selected : Theme.bg-rail;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            color: tone == "ok" ? Theme.status-ok :
+                   tone == "warn" ? Theme.status-warn :
+                   tone == "error" ? Theme.status-error :
+                   tone == "accent" ? Theme.accent-primary : Theme.fg-secondary;
+            font-size: Theme.type-badge;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component HareBanner inherits Rectangle {
+    // severity: "info" | "warn" | "error" | "recovery" | "ok"
+    in property <string> severity: "info";
+    in property <string> message;
+    in property <string> detail: "";
+    in property <bool> show-copy: false;
+    in property <string> copy-value: "";
+    in property <bool> enabled: true;
+    callback copy-clicked(string);
+
+    private property <color> accent: severity == "recovery" || severity == "error" ? Theme.status-error :
+                                     severity == "warn" ? Theme.status-warn :
+                                     severity == "ok" ? Theme.status-ok : Theme.accent-primary;
+    private property <color> fill: severity == "recovery" || severity == "error" ? Theme.status-error-bg :
+                                   severity == "warn" ? Theme.status-warn-bg :
+                                   severity == "ok" ? Theme.status-ok-bg : Theme.bg-rail;
+    private property <string> prefix: severity == "recovery" ? L10n.prefix-recovery :
+                                      severity == "error" ? L10n.prefix-error :
+                                      severity == "warn" ? L10n.prefix-warn :
+                                      severity == "ok" ? L10n.prefix-ok : L10n.prefix-info;
+
+    clip: true;
+    border-radius: Theme.radius-md;
+    background: fill;
+    border-width: severity == "recovery" || Theme.high-contrast ? 1px : 0px;
+    border-color: accent;
+
+    accessible-role: text;
+    accessible-label: prefix + " " + message;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: severity == "recovery" || severity == "error" ? 4px : 3px;
+        height: parent.height;
+        background: accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        alignment: space-between;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+
+            Text {
+                text: prefix + " " + message;
+                color: severity == "info" ? Theme.fg-primary : accent;
+                font-size: 12px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            if detail != "": Text {
+                text: detail;
+                color: Theme.fg-secondary;
+                font-family: root.show-copy ? Theme.font-mono : Theme.font-sans;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+
+        if show-copy && copy-value != "": VerticalLayout {
+            alignment: center;
+            HareSecondaryButton {
+                text: L10n.copy-label;
+                compact: true;
+                enabled: root.enabled;
+                clicked => { root.copy-clicked(root.copy-value); }
+            }
+        }
+    }
+}
+
+export component HarePathWell inherits Rectangle {
+    in property <string> path-text;
+    in property <string> empty-text: "—";
+    in property <bool> show-copy: true;
+    in property <bool> enabled: true;
+    callback copy-clicked(string);
+
+    clip: true;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    background: Theme.bg-rail;
+    min-height: 36px;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+
+            Text {
+                min-width: 0px;
+                text: path-text == "" ? empty-text : path-text;
+                color: path-text == "" ? Theme.fg-disabled : Theme.fg-primary;
+                font-family: Theme.font-mono;
+                font-size: Theme.type-mono;
+                wrap: char-wrap;
+            }
+        }
+
+        if show-copy && path-text != "": VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            HareSecondaryButton {
+                text: L10n.copy-label;
+                compact: true;
+                enabled: root.enabled;
+                clicked => { root.copy-clicked(root.path-text); }
+            }
+        }
+    }
+}
+
+export component HareRadioOption inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    out property <bool> has-focus: focus.has-focus;
+    callback clicked();
+    callback focus-handled(string, bool);
+
+    public function focus-control() {
+        focus.focus();
+    }
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    height: 32px;
+    border-radius: Theme.radius-sm;
+    background: selected ? Theme.bg-selected : (touch.has-hover && enabled ? Theme.bg-hover : transparent);
+    border-width: focus.has-focus ? 2px : (Theme.high-contrast && selected ? 1px : 0px);
+    border-color: focus.has-focus ? Theme.accent-primary : Theme.fg-primary;
+
+    accessible-role: checkbox;
+    accessible-label: label;
+    accessible-checked: selected;
+    accessible-enabled: enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: selected ? 5px : 1px;
+                border-color: selected ? (Theme.high-contrast ? Theme.fg-on-selected : Theme.accent-primary) : Theme.border-strong;
+                background: Theme.bg-surface;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: selected ? Theme.fg-on-selected : (!enabled ? Theme.fg-disabled : Theme.fg-primary);
+            font-size: 13px;
+            font-weight: selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component HareCheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    out property <bool> has-focus: focus.has-focus;
+    callback toggled();
+    callback focus-handled(string, bool);
+
+    public function focus-control() {
+        focus.focus();
+    }
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    height: max(32px, cb-layout.preferred-height);
+    border-radius: Theme.radius-sm;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent-primary;
+
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.checked = !root.checked;
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    cb-layout := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 8px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: Theme.radius-sm;
+                border-width: (!enabled || !checked) ? 1px : 0px;
+                border-color: Theme.border-strong;
+                background: !enabled ? Theme.bg-rail : (checked ? (touch.has-hover ? Theme.accent-hover : Theme.accent-primary) : Theme.bg-surface);
+
+                if checked: Path {
+                    width: 12px;
+                    height: 10px;
+                    x: 2px;
+                    y: 3px;
+                    stroke: !enabled ? Theme.fg-disabled : Theme.accent-fg;
+                    stroke-width: 2px;
+                    commands: "M 1 5 L 4.5 8.5 L 11 1.5";
+                }
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: !root.enabled ? Theme.fg-disabled : Theme.fg-primary;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component HareConfirmModal inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <string> detail-items: "";
+    in property <string> cancel-text;
+    in property <string> confirm-text;
+    callback cancel-clicked();
+    callback confirm-clicked();
+
+    background: Theme.modal-backdrop;
+
+    TouchArea {
+        // Consume backdrop clicks.
+    }
+
+    modal-scope := FocusScope {
+        x: 0px;
+        y: 0px;
+
+        init => {
+            cancel-btn.focus-button();
+        }
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancel-clicked();
+                return accept;
+            }
+            if (event.text == Key.Tab || event.text == Key.Backtab) {
+                if (cancel-btn.has-focus) {
+                    confirm-btn.focus-button();
+                } else {
+                    cancel-btn.focus-button();
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        HareCard {
+            width: min(440px, root.width - 32px);
+            height: modal-content.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            border-color: Theme.border-strong;
+
+            accessible-role: groupbox;
+            accessible-label: root.title;
+
+            modal-content := VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+
+                Text {
+                    text: root.title;
+                    color: Theme.fg-primary;
+                    font-size: 16px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: root.body;
+                    color: Theme.fg-secondary;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+
+                if root.detail-items != "": Rectangle {
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.status-warn;
+                    background: Theme.status-warn-bg;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        Text {
+                            text: root.detail-items;
+                            color: Theme.status-warn;
+                            font-size: 13px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+
+                    cancel-btn := HarePrimaryButton {
+                        text: root.cancel-text;
+                        clicked => { root.cancel-clicked(); }
+                    }
+
+                    confirm-btn := HareDangerButton {
+                        text: root.confirm-text;
+                        clicked => { root.confirm-clicked(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component HareToggleSwitch inherits Rectangle {
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <string> accessible-name: "";
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    out property <bool> has-focus: focus.has-focus;
+    callback toggled(bool);
+    callback focus-handled(string, bool);
+
+    public function focus-control() {
+        focus.focus();
+    }
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    width: 44px;
+    height: 24px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent-primary;
+
+    accessible-role: switch;
+    accessible-label: root.accessible-name;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.toggled(!root.checked);
+        }
+    }
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 40px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: root.checked ? (Theme.high-contrast ? 1px : 0px) : 1px;
+        border-color: root.checked ? Theme.fg-on-selected : Theme.border-strong;
+        background: !root.enabled ? Theme.bg-rail : (root.checked ? (touch.has-hover ? Theme.accent-hover : Theme.accent-primary) : Theme.bg-surface);
+
+        Rectangle {
+            x: root.checked ? 22px : 4px;
+            y: 3px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.checked ? Theme.accent-fg : (!root.enabled ? Theme.fg-disabled : Theme.fg-secondary);
+        }
+    }
+}
+
+export component HareChip inherits Rectangle {
+    in property <string> label;
+    in property <string> accessible-name: label;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 28px;
+    horizontal-stretch: 0;
+    clip: true;
+    border-radius: Theme.radius-sm;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.accent-primary :
+                  (root.selected ? Theme.accent-primary :
+                   (touch.has-hover && root.enabled ? Theme.border-strong : Theme.border-subtle));
+    background: root.selected ? Theme.bg-selected : (touch.has-hover && root.enabled ? Theme.bg-hover : Theme.bg-surface);
+
+    accessible-role: button;
+    accessible-label: root.selected ? (root.accessible-name + " (" + L10n.a11y-selected + ")") : root.accessible-name;
+    accessible-enabled: root.enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.fg-on-selected : (!root.enabled ? Theme.fg-disabled : Theme.fg-primary);
+            font-size: 12px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component HareActionBanner inherits Rectangle {
+    in property <string> severity: "warn";
+    in property <string> message;
+    in property <string> detail: "";
+    in property <bool> show-copy: false;
+    in property <string> copy-value: "";
+    in property <bool> enabled: true;
+    callback copy-clicked(string);
+
+    private property <color> accent: severity == "recovery" || severity == "error" ? Theme.status-error :
+                                     severity == "warn" ? Theme.status-warn :
+                                     severity == "ok" ? Theme.status-ok : Theme.accent-primary;
+    private property <color> fill: severity == "recovery" || severity == "error" ? Theme.status-error-bg :
+                                   severity == "warn" ? Theme.status-warn-bg :
+                                   severity == "ok" ? Theme.status-ok-bg : Theme.bg-rail;
+    private property <string> prefix: severity == "recovery" ? L10n.prefix-recovery :
+                                      severity == "error" ? L10n.prefix-error :
+                                      severity == "warn" ? L10n.prefix-warn :
+                                      severity == "ok" ? L10n.prefix-ok : L10n.prefix-info;
+
+    clip: true;
+    border-radius: Theme.radius-md;
+    background: fill;
+    border-width: severity == "recovery" || Theme.high-contrast ? 1px : 0px;
+    border-color: accent;
+
+    accessible-role: text;
+    accessible-label: prefix + " " + message;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: severity == "recovery" || severity == "error" ? 4px : 3px;
+        height: parent.height;
+        background: accent;
+    }
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: space-between;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: prefix + " " + message;
+                    color: severity == "info" ? Theme.fg-primary : accent;
+                    font-size: 12px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                if detail != "": Text {
+                    text: detail;
+                    color: Theme.fg-secondary;
+                    font-family: Theme.font-mono;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if show-copy && copy-value != "": VerticalLayout {
+                alignment: center;
+                HareSecondaryButton {
+                    text: L10n.copy-label;
+                    compact: true;
+                    enabled: root.enabled;
+                    clicked => { root.copy-clicked(root.copy-value); }
+                }
+            }
+        }
+
+        @children
+    }
+}
+
+export component HareSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in-out property <float> value: 0;
+    in property <float> step: 1;
+    in property <bool> enabled: true;
+    in property <string> accessible-name: "";
+    callback value-changed(float);
+
+    private property <float> span: max(0.0001, root.maximum - root.minimum);
+    private property <float> norm: max(0.0, min(1.0, (root.value - root.minimum) / self.span));
+    private property <length> thumb-size: 16px;
+    private property <length> track-w: max(1px, root.width - self.thumb-size);
+
+    function commit-value(raw: float) {
+        if (!root.enabled) {
+            return;
+        }
+        root.value = max(root.minimum, min(root.maximum, raw));
+        root.value-changed(root.value);
+    }
+
+    height: 24px;
+    min-width: 80px;
+    background: transparent;
+    border-radius: Theme.radius-sm;
+    border-width: sfocus.has-focus ? 2px : 0px;
+    border-color: Theme.accent-primary;
+
+    accessible-role: slider;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+
+    sfocus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
+                root.commit-value(root.value - root.step);
+                return accept;
+            }
+            if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
+                root.commit-value(root.value + root.step);
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                root.commit-value(root.minimum);
+                return accept;
+            }
+            if (event.text == Key.End) {
+                root.commit-value(root.maximum);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Track background
+    Rectangle {
+        x: root.thumb-size / 2;
+        y: (parent.height - 4px) / 2;
+        width: root.track-w;
+        height: 4px;
+        border-radius: 2px;
+        background: root.enabled ? Theme.border-strong : Theme.border-subtle;
+
+        // Filled active track
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * root.norm;
+            height: parent.height;
+            border-radius: 2px;
+            background: root.enabled ? Theme.accent-primary : Theme.fg-disabled;
+        }
+    }
+
+    // Thumb
+    Rectangle {
+        x: root.track-w * root.norm;
+        y: (parent.height - root.thumb-size) / 2;
+        width: root.thumb-size;
+        height: root.thumb-size;
+        border-radius: root.thumb-size / 2;
+        border-width: 2px;
+        border-color: root.enabled ? (stouch.pressed || stouch.has-hover ? Theme.accent-hover : Theme.accent-primary) : Theme.fg-disabled;
+        background: Theme.bg-surface;
+    }
+
+    stouch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                sfocus.focus();
+                root.commit-value(root.minimum + max(0.0, min(1.0, (self.mouse-x - root.thumb-size / 2) / root.track-w)) * root.span);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.commit-value(root.minimum + max(0.0, min(1.0, (self.mouse-x - root.thumb-size / 2) / root.track-w)) * root.span);
+            }
+        }
+    }
+}
+
+export component HareProgressBar inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <bool> indeterminate: false;
+    in property <string> accessible-name: "";
+
+    private property <float> clamped: max(0.0, min(1.0, root.progress));
+
+    height: 8px;
+    min-width: 80px;
+    clip: true;
+    border-radius: 4px;
+    border-width: Theme.high-contrast ? 1px : 0px;
+    border-color: Theme.fg-primary;
+    background: Theme.border-subtle;
+
+    accessible-role: progress-indicator;
+    accessible-label: root.accessible-name;
+    accessible-value: root.indeterminate ? 0.0 : root.clamped * 100.0;
+    accessible-value-minimum: 0.0;
+    accessible-value-maximum: 100.0;
+
+    if !root.indeterminate: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width * root.clamped;
+        height: parent.height;
+        border-radius: 4px;
+        background: Theme.accent-primary;
+    }
+
+    if root.indeterminate: Rectangle {
+        x: parent.width * 0.2;
+        y: 0px;
+        width: parent.width * 0.35;
+        height: parent.height;
+        border-radius: 4px;
+        background: Theme.accent-primary;
+    }
+}

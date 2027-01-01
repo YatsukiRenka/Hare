@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Yatsuki Renka -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="ValidateSlintSdk" BeforeTargets="CompileSlint;ClCompile;Link">
+    <Error Condition="!Exists('$(SlintCompiler)')"
+           Text="Slint host compiler not found at '$(SlintCompiler)'. Run 'cmd /c tools\build-slint.bat' first. MSBuild will never invoke Cargo." />
+    <Error Condition="!Exists('$(SlintTargetSdkDir)bin\slint_cpp.dll')"
+           Text="Slint runtime DLL not found at '$(SlintTargetSdkDir)bin\slint_cpp.dll'. Run 'cmd /c tools\build-slint.bat' first." />
+    <Error Condition="!Exists('$(SlintTargetSdkDir)lib\slint_cpp.dll.lib')"
+           Text="Slint import library not found at '$(SlintTargetSdkDir)lib\slint_cpp.dll.lib'. Run 'cmd /c tools\build-slint.bat' first." />
+    <Error Condition="!Exists('$(SlintTargetSdkDir)manifest.json')"
+           Text="Slint SDK manifest not found at '$(SlintTargetSdkDir)manifest.json'. Run 'cmd /c tools\build-slint.bat' first." />
+  </Target>
+
+  <Target Name="EnsureSlintOutputsExist" BeforeTargets="CompileSlint" Condition="'@(SlintSource)'!=''">
+    <MakeDir Directories="$(SlintGeneratedDir)" />
+    <ItemGroup>
+      <_SlintAutoDependencies Include="$(SlintRepoRoot)WeaselDeployer\slint\**\*.slint" />
+    </ItemGroup>
+    <Touch Files="$(SlintGeneratedDir)%(SlintSource.Filename).regen"
+           AlwaysCreate="true"
+           Condition="!Exists('$(SlintGeneratedDir)%(SlintSource.Filename).h')" />
+    <ItemGroup>
+      <_SlintRegenMarkers Include="$(SlintGeneratedDir)%(SlintSource.Filename).regen"
+                          Condition="Exists('$(SlintGeneratedDir)%(SlintSource.Filename).regen')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="CompileSlint"
+          BeforeTargets="ClCompile"
+          DependsOnTargets="ValidateSlintSdk;EnsureSlintOutputsExist"
+          Condition="'@(SlintSource)'!=''"
+          Inputs="@(SlintSource);@(SlintDependency);@(_SlintAutoDependencies);@(_SlintRegenMarkers);$(SlintCompiler);$(SlintTargetSdkDir)manifest.json;$(MSBuildThisFileFullPath)"
+          Outputs="@(SlintSource->'$(SlintGeneratedDir)%(Filename).h.stamp')">
+    <MakeDir Directories="$(SlintGeneratedDir)" />
+    <Exec Command="&quot;$(SlintCompiler)&quot; &quot;%(SlintSource.FullPath)&quot; -f cpp -o &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h.tmp&quot; --depfile &quot;$(SlintGeneratedDir)%(SlintSource.Filename).d&quot; --style $(SlintStyle) --embed-resources=$(SlintEmbedResources) &amp;&amp; (if exist &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h&quot; (fc /b &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h.tmp&quot; &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h&quot; &gt;nul 2&gt;nul &amp;&amp; echo [Slint] %(SlintSource.Filename).h unchanged, preserving timestamp || copy /y &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h.tmp&quot; &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h&quot; &gt;nul) else (copy /y &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h.tmp&quot; &quot;$(SlintGeneratedDir)%(SlintSource.Filename).h&quot; &gt;nul))" />
+    <Touch Files="$(SlintGeneratedDir)%(SlintSource.Filename).h.stamp" AlwaysCreate="true" />
+  </Target>
+
+  <Target Name="StageSlintRuntime" AfterTargets="Build" DependsOnTargets="ValidateSlintSdk">
+    <ItemGroup>
+      <_SlintRedistDlls Include="$(SlintTargetSdkDir)redist\*.dll" />
+    </ItemGroup>
+    <MakeDir Directories="$(OutDir)" />
+    <Copy SourceFiles="$(SlintTargetSdkDir)bin\slint_cpp.dll"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_SlintRedistDlls)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="'@(_SlintRedistDlls)'!=''" />
+  </Target>
+</Project>

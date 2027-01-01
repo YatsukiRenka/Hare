@@ -1,0 +1,1383 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    HareActionBanner,
+    HareBadge,
+    HareBanner,
+    HareCard,
+    HareCheckBox,
+    HareChip,
+    HareDangerButton,
+    HarePrimaryButton,
+    HareRadioOption,
+    HareSecondaryButton,
+    HareSlider,
+    SyncedComboBox,
+} from "Components.slint";
+
+export struct SkinAssetItem {
+    asset-id: string,
+    label: string,
+    dims: string,
+    is-animated: bool,
+    has-thumb: bool,
+    thumb-image: image,
+}
+
+export struct SkinSpriteSlotItem {
+    index: int,
+    label: string,
+}
+
+component AnchorMatrix3x3 inherits VerticalLayout {
+    in property <string> title;
+    in property <int> selected-index: 0; // 0..8 matching SkinAnchor
+    in property <bool> enabled: true;
+    callback picked(int);
+
+    private property <[string]> labels: ["TL", "T", "TR", "L", "C", "R", "BL", "B", "BR"];
+
+    spacing: 4px;
+
+    Text {
+        text: root.title;
+        color: Theme.fg-secondary;
+        font-size: 12px;
+    }
+
+    for row in 3: HorizontalLayout {
+        spacing: 4px;
+        for col in 3: Rectangle {
+            private property <int> idx: row * 3 + col;
+            width: 32px;
+            height: 28px;
+            border-radius: Theme.radius-sm;
+            border-width: cf.has-focus ? 2px : 1px;
+            border-color: cf.has-focus ? Theme.accent-primary : (root.selected-index == self.idx ? Theme.accent-primary : Theme.border-subtle);
+            background: root.selected-index == self.idx ? Theme.accent-primary : (ct.has-hover && root.enabled ? Theme.bg-hover : Theme.bg-surface);
+
+            accessible-role: button;
+            accessible-label: root.title + " " + root.labels[self.idx];
+            accessible-enabled: root.enabled;
+
+            cf := FocusScope {
+                enabled: root.enabled;
+                key-pressed(event) => {
+                    if (event.text == " " || event.text == "\n") {
+                        root.picked(parent.idx);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            ct := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => {
+                    cf.focus();
+                    root.picked(parent.idx);
+                }
+            }
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: root.selected-index == parent.idx ? Theme.accent-fg : Theme.fg-secondary;
+            }
+        }
+    }
+}
+
+component SkinPreviewConsole inherits HareCard {
+    in property <bool> compact: false;
+    in property <bool> wide: false;
+    in property <bool> interactive: true;
+    in property <bool> drawer-open: true;
+    in property <bool> preview-dark: false;
+    in property <int> zoom-mode: 0; // 0=Fit, 1=100%, 2=150%, 3=200%
+    in property <bool> show-guides: true;
+    in property <int> preview-dpi: 96;
+    in property <bool> preview-has-image: false;
+    in property <image> preview-image;
+    in property <int> preview-px-width: 0;
+    in property <int> preview-px-height: 0;
+    in property <image> checkerboard-image;
+
+    in property <bool> has-body-guide: false;
+    in property <float> body-gx: 0.0;
+    in property <float> body-gy: 0.0;
+    in property <float> body-gw: 0.0;
+    in property <float> body-gh: 0.0;
+    in property <bool> has-sprite-guide: false;
+    in property <float> sprite-gx: 0.0;
+    in property <float> sprite-gy: 0.0;
+    in property <float> sprite-gw: 0.0;
+    in property <float> sprite-gh: 0.0;
+    in property <int> sprite-offset-x: 0;
+    in property <int> sprite-offset-y: 0;
+    in property <bool> can-drag-sprite: false;
+
+    in property <bool> apng-animated: false;
+    in property <bool> apng-playing: false;
+    in property <int> apng-frame-index: 0;
+    in property <int> apng-frame-count: 1;
+    in property <int> apng-frame-delay-ms: 0;
+
+    callback toggle-drawer();
+    callback theme-changed(bool);
+    callback zoom-changed(int);
+    callback guides-toggled(bool);
+    callback apng-toggle-play();
+    callback apng-step(int);
+    callback apng-seek(int);
+    callback sprite-nudge(int, int);
+
+    FocusScope {
+        enabled: root.interactive;
+        key-pressed(event) => {
+            if (event.text == " " && root.apng-animated && root.interactive) {
+                root.apng-toggle-play();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            // Toolbar: two rows in wide 5/12 sticky column; single row in full-width docked bar
+            if root.wide: VerticalLayout {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        HareChip { label: L10n.ap-preview-theme-light; selected: !root.preview-dark; enabled: root.interactive; clicked => { root.theme-changed(false); } }
+                        HareChip { label: L10n.ap-preview-theme-dark; selected: root.preview-dark; enabled: root.interactive; clicked => { root.theme-changed(true); } }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        HareBadge { text: root.preview-dpi + " DPI"; tone: "neutral"; }
+                        if root.apng-animated: HareBadge { text: L10n.badge-apng; tone: "accent"; }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    HareChip { label: L10n.lbl-zoom-fit; selected: root.zoom-mode == 0; enabled: root.interactive; clicked => { root.zoom-changed(0); } }
+                    HareChip { label: "100%"; selected: root.zoom-mode == 1; enabled: root.interactive; clicked => { root.zoom-changed(1); } }
+                    HareChip { label: "150%"; selected: root.zoom-mode == 2; enabled: root.interactive; clicked => { root.zoom-changed(2); } }
+                    HareChip { label: "200%"; selected: root.zoom-mode == 3; enabled: root.interactive; clicked => { root.zoom-changed(3); } }
+                }
+            }
+
+            if !root.wide: HorizontalLayout {
+                spacing: 8px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    HareChip { label: L10n.ap-preview-theme-light; selected: !root.preview-dark; enabled: root.interactive; clicked => { root.theme-changed(false); } }
+                    HareChip { label: L10n.ap-preview-theme-dark; selected: root.preview-dark; enabled: root.interactive; clicked => { root.theme-changed(true); } }
+                    Rectangle { width: 4px; }
+                    HareChip { label: L10n.lbl-zoom-fit; selected: root.zoom-mode == 0; enabled: root.interactive; clicked => { root.zoom-changed(0); } }
+                    HareChip { label: "100%"; selected: root.zoom-mode == 1; enabled: root.interactive; clicked => { root.zoom-changed(1); } }
+                    HareChip { label: "150%"; selected: root.zoom-mode == 2; enabled: root.interactive; clicked => { root.zoom-changed(2); } }
+                    HareChip { label: "200%"; selected: root.zoom-mode == 3; enabled: root.interactive; clicked => { root.zoom-changed(3); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    HareBadge { text: root.preview-dpi + " DPI"; tone: "neutral"; }
+                    if root.apng-animated: HareBadge { text: L10n.badge-apng; tone: "accent"; }
+                    HareSecondaryButton {
+                        text: root.drawer-open ? L10n.ap-preview-collapse : L10n.ap-preview-expand;
+                        compact: true;
+                        enabled: root.interactive;
+                        clicked => { root.toggle-drawer(); }
+                    }
+                }
+            }
+
+            if root.wide || root.drawer-open: VerticalLayout {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    HareCheckBox {
+                        text: L10n.lbl-guides;
+                        checked: root.show-guides;
+                        enabled: root.interactive;
+                        toggled => { root.guides-toggled(!root.show-guides); }
+                    }
+
+                    if root.apng-animated: HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        HareSecondaryButton {
+                            text: root.apng-playing ? L10n.btn-pause : L10n.btn-play;
+                            compact: true;
+                            enabled: root.interactive;
+                            clicked => { root.apng-toggle-play(); }
+                        }
+                        HareSecondaryButton {
+                            text: "‹";
+                            accessible-name: L10n.a11y-prev-frame;
+                            compact: true;
+                            min-btn-width: 28px;
+                            enabled: root.interactive;
+                            clicked => { root.apng-step(-1); }
+                        }
+                        Text {
+                            text: L10n.lbl-frame-fmt-prefix + (root.apng-frame-index + 1) + " / " + root.apng-frame-count + " (" + root.apng-frame-delay-ms + "ms)";
+                            color: Theme.fg-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        HareSecondaryButton {
+                            text: "›";
+                            accessible-name: L10n.a11y-next-frame;
+                            compact: true;
+                            min-btn-width: 28px;
+                            enabled: root.interactive;
+                            clicked => { root.apng-step(1); }
+                        }
+                    }
+                }
+
+                if root.apng-animated: HareSlider {
+                    minimum: 1;
+                    maximum: max(2, root.apng-frame-count);
+                    step: 1;
+                    value: root.apng-frame-index + 1;
+                    enabled: root.interactive;
+                    accessible-name: L10n.a11y-slider-apng;
+                    value-changed(v) => { root.apng-seek(Math.round(v) - 1); }
+                }
+
+                preview-canvas := Rectangle {
+                    height: root.wide ? 280px : (root.compact ? 140px : 180px);
+                    clip: true;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    background: Theme.bg-rail;
+
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.checkerboard-image;
+                        horizontal-tiling: ImageTiling.repeat;
+                        vertical-tiling: ImageTiling.repeat;
+                    }
+
+                    if root.preview-has-image && root.preview-px-width > 0 && root.preview-px-height > 0: preview-img-box := Rectangle {
+                        private property <length> max-w: parent.width - 24px;
+                        private property <length> max-h: parent.height - 24px;
+                        private property <length> nat-w: root.preview-px-width * 96px / max(48, root.preview-dpi);
+                        private property <length> nat-h: root.preview-px-height * 96px / max(48, root.preview-dpi);
+                        private property <float> zoom-scale: root.zoom-mode == 1 ? 1.0 : (root.zoom-mode == 2 ? 1.5 : (root.zoom-mode == 3 ? 2.0 : min(1.0, min(self.max-w / max(1px, self.nat-w), self.max-h / max(1px, self.nat-h)))));
+                        width: self.nat-w * self.zoom-scale;
+                        height: self.nat-h * self.zoom-scale;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.preview-image;
+                            image-fit: ImageFit.contain;
+                        }
+
+                        // Guide rectangle 1: Candidate body box
+                        if root.show-guides && root.has-body-guide: Rectangle {
+                            x: parent.width * root.body-gx;
+                            y: parent.height * root.body-gy;
+                            width: max(2px, parent.width * root.body-gw);
+                            height: max(2px, parent.height * root.body-gh);
+                            border-width: 1px;
+                            border-color: Theme.border-strong;
+                            background: transparent;
+                        }
+
+                        // Guide rectangle 2: Selected sprite draggable / keyboard-nudgeable box
+                        if root.show-guides && root.has-sprite-guide: sprite-guide-box := Rectangle {
+                            private property <length> start-px: 0px;
+                            private property <length> start-py: 0px;
+                            x: parent.width * root.sprite-gx;
+                            y: parent.height * root.sprite-gy;
+                            width: max(12px, parent.width * root.sprite-gw);
+                            height: max(12px, parent.height * root.sprite-gh);
+                            border-width: sp-focus.has-focus ? 2px : 1px;
+                            border-color: Theme.accent-primary;
+                            background: sp-drag.pressed ? #6B4EA822 : transparent;
+
+                            accessible-role: button;
+                            accessible-label: L10n.a11y-drag-sprite;
+                            accessible-enabled: root.interactive && root.can-drag-sprite;
+
+                            sp-focus := FocusScope {
+                                enabled: root.interactive && root.can-drag-sprite;
+                                key-pressed(event) => {
+                                    if (event.text == " " && root.apng-animated && root.interactive) { root.apng-toggle-play(); return accept; }
+                                    if (event.text == Key.LeftArrow) { root.sprite-nudge(event.modifiers.shift ? -10 : -1, 0); return accept; }
+                                    if (event.text == Key.RightArrow) { root.sprite-nudge(event.modifiers.shift ? 10 : 1, 0); return accept; }
+                                    if (event.text == Key.UpArrow) { root.sprite-nudge(0, event.modifiers.shift ? -10 : -1); return accept; }
+                                    if (event.text == Key.DownArrow) { root.sprite-nudge(0, event.modifiers.shift ? 10 : 1); return accept; }
+                                    return reject;
+                                }
+                            }
+
+                            sp-drag := TouchArea {
+                                enabled: root.interactive && root.can-drag-sprite;
+                                mouse-cursor: root.can-drag-sprite ? move : default;
+                                pointer-event(ev) => {
+                                    if (ev.kind == PointerEventKind.down) {
+                                        sp-focus.focus();
+                                        parent.start-px = self.mouse-x;
+                                        parent.start-py = self.mouse-y;
+                                    } else if (ev.kind == PointerEventKind.up && root.can-drag-sprite) {
+                                        if (Math.round((self.mouse-x - parent.start-px) / 1px) != 0 || Math.round((self.mouse-y - parent.start-py) / 1px) != 0) {
+                                            root.sprite-nudge(
+                                                Math.round((self.mouse-x - parent.start-px) / 1px),
+                                                Math.round((self.mouse-y - parent.start-py) / 1px)
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                private property <length> tag-w: pill-txt.preferred-width + 8px;
+                                private property <length> sprite-canvas-x: preview-img-box.x + sprite-guide-box.x;
+                                private property <length> sprite-canvas-y: preview-img-box.y + sprite-guide-box.y;
+                                private property <length> clamped-canvas-x: max(4px, min(self.sprite-canvas-x, max(4px, preview-canvas.width - self.tag-w - 4px)));
+                                x: self.clamped-canvas-x - self.sprite-canvas-x;
+                                y: self.sprite-canvas-y < 24px ? 4px : -22px;
+                                height: 20px;
+                                width: self.tag-w;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.accent-primary;
+                                pill-txt := Text {
+                                    x: 4px;
+                                    text: L10n.lbl-drag-sprite + " " + root.sprite-offset-x + ", " + root.sprite-offset-y;
+                                    color: Theme.accent-fg;
+                                    font-family: Theme.font-mono;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    if !root.preview-has-image: Text {
+                        width: parent.width - 24px;
+                        x: 12px;
+                        y: (parent.height - self.height) / 2;
+                        text: L10n.skin-no-asset;
+                        color: Theme.fg-secondary;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component SkinBgCard inherits HareCard {
+    in property <bool> interactive: true;
+    in property <bool> can-edit: true;
+    in property <bool> editing-dark: false;
+    in property <int> sync-generation: 0;
+    in property <bool> bg-dark-overridden: false;
+    in property <string> bg-asset-label: "";
+    in property <int> bg-asset-width: 0;
+    in property <int> bg-asset-height: 0;
+    in property <bool> bg-has-thumb: false;
+    in property <image> bg-thumb-image;
+    in property <image> checkerboard-image;
+    in property <int> bg-mode: 0;
+    in property <int> bg-repeat-x: 0;
+    in property <int> bg-repeat-y: 0;
+    in-out property <string> bg-slice-l: "0";
+    in-out property <string> bg-slice-t: "0";
+    in-out property <string> bg-slice-r: "0";
+    in-out property <string> bg-slice-b: "0";
+    in property <bool> slice-invalid: false;
+    in property <string> slice-error-text: "";
+    in-out property <string> bg-pad-l: "0";
+    in-out property <string> bg-pad-t: "0";
+    in-out property <string> bg-pad-r: "0";
+    in-out property <string> bg-pad-b: "0";
+
+    callback bg-clear();
+    callback bg-mode-changed(int);
+    callback bg-repeat-changed(int, int);
+    callback bg-slice-edited(int, int, int, int);
+    callback bg-pad-edited(int, int, int, int);
+    callback reset-dark-group(string);
+
+    private property <[string]> repeat-labels: [L10n.lbl-mode-stretch, L10n.lbl-tile];
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: L10n.skin-bg-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                if root.editing-dark: HareBadge {
+                    text: root.bg-dark-overridden ? L10n.badge-dark-override : L10n.badge-inherit-light;
+                    tone: root.bg-dark-overridden ? "accent" : "neutral";
+                }
+            }
+            if root.editing-dark && root.bg-dark-overridden: HareSecondaryButton {
+                text: L10n.btn-reset-inherit;
+                compact: true;
+                enabled: root.can-edit;
+                clicked => { root.reset-dark-group("bg_all"); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 96px;
+                height: 56px;
+                clip: true;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                background: Theme.bg-rail;
+                Image { width: parent.width; height: parent.height; source: root.checkerboard-image; horizontal-tiling: ImageTiling.repeat; vertical-tiling: ImageTiling.repeat; }
+                if root.bg-has-thumb: Image { width: parent.width; height: parent.height; source: root.bg-thumb-image; image-fit: ImageFit.contain; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                alignment: center;
+                Text { text: root.bg-asset-label != "" ? root.bg-asset-label : L10n.skin-no-asset; color: Theme.fg-primary; font-size: 12px; overflow: elide; }
+                Text { text: root.bg-asset-width > 0 ? (root.bg-asset-width + " × " + root.bg-asset-height + " px") : ""; color: Theme.fg-secondary; font-family: Theme.font-mono; font-size: 12px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                HareSecondaryButton { text: L10n.btn-clear; compact: true; enabled: root.can-edit && root.bg-asset-label != ""; clicked => { root.bg-clear(); } }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            HareRadioOption { label: L10n.lbl-mode-stretch; selected: root.bg-mode == 0; enabled: root.can-edit; clicked => { root.bg-mode-changed(0); } }
+            HareRadioOption { label: L10n.lbl-mode-nineslice; selected: root.bg-mode == 1; enabled: root.can-edit; clicked => { root.bg-mode-changed(1); } }
+        }
+
+        if root.bg-mode == 1: VerticalLayout {
+            spacing: 8px;
+
+            // Interactive 9-slice visual inspector with draggable cut handles
+            inspector := Rectangle {
+                height: 112px;
+                clip: true;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: root.slice-invalid ? Theme.status-error : Theme.border-strong;
+                background: Theme.bg-rail;
+
+                Image { width: parent.width; height: parent.height; source: root.checkerboard-image; horizontal-tiling: ImageTiling.repeat; vertical-tiling: ImageTiling.repeat; }
+                if root.bg-has-thumb: Image { width: parent.width; height: parent.height; source: root.bg-thumb-image; image-fit: ImageFit.fill; }
+
+                // Left cut handle
+                Rectangle {
+                    x: parent.width * min(0.95, max(0.0, root.bg-slice-l.to-float() / max(1, root.bg-asset-width))) - 4px;
+                    y: 0px;
+                    width: 8px;
+                    height: parent.height;
+                    Rectangle { x: 3px; width: 2px; height: parent.height; background: Theme.accent-primary; }
+                    TouchArea {
+                        enabled: root.can-edit && root.bg-asset-width > 0;
+                        mouse-cursor: col-resize;
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.up) {
+                                root.bg-slice-edited(
+                                    max(0, min(root.bg-asset-width, Math.round((parent.x + self.mouse-x) / max(1px, inspector.width) * root.bg-asset-width))),
+                                    root.bg-slice-t.to-float(),
+                                    root.bg-slice-r.to-float(),
+                                    root.bg-slice-b.to-float()
+                                );
+                            }
+                        }
+                    }
+                }
+                // Right cut handle
+                Rectangle {
+                    x: parent.width * max(0.05, min(1.0, 1.0 - root.bg-slice-r.to-float() / max(1, root.bg-asset-width))) - 4px;
+                    y: 0px;
+                    width: 8px;
+                    height: parent.height;
+                    Rectangle { x: 3px; width: 2px; height: parent.height; background: Theme.accent-primary; }
+                    TouchArea {
+                        enabled: root.can-edit && root.bg-asset-width > 0;
+                        mouse-cursor: col-resize;
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.up) {
+                                root.bg-slice-edited(
+                                    root.bg-slice-l.to-float(),
+                                    root.bg-slice-t.to-float(),
+                                    max(0, min(root.bg-asset-width, Math.round((inspector.width - (parent.x + self.mouse-x)) / max(1px, inspector.width) * root.bg-asset-width))),
+                                    root.bg-slice-b.to-float()
+                                );
+                            }
+                        }
+                    }
+                }
+                // Top cut handle
+                Rectangle {
+                    x: 0px;
+                    y: parent.height * min(0.95, max(0.0, root.bg-slice-t.to-float() / max(1, root.bg-asset-height))) - 4px;
+                    width: parent.width;
+                    height: 8px;
+                    Rectangle { y: 3px; width: parent.width; height: 2px; background: Theme.status-warn; }
+                    TouchArea {
+                        enabled: root.can-edit && root.bg-asset-height > 0;
+                        mouse-cursor: row-resize;
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.up) {
+                                root.bg-slice-edited(
+                                    root.bg-slice-l.to-float(),
+                                    max(0, min(root.bg-asset-height, Math.round((parent.y + self.mouse-y) / max(1px, inspector.height) * root.bg-asset-height))),
+                                    root.bg-slice-r.to-float(),
+                                    root.bg-slice-b.to-float()
+                                );
+                            }
+                        }
+                    }
+                }
+                // Bottom cut handle
+                Rectangle {
+                    x: 0px;
+                    y: parent.height * max(0.05, min(1.0, 1.0 - root.bg-slice-b.to-float() / max(1, root.bg-asset-height))) - 4px;
+                    width: parent.width;
+                    height: 8px;
+                    Rectangle { y: 3px; width: parent.width; height: 2px; background: Theme.status-warn; }
+                    TouchArea {
+                        enabled: root.can-edit && root.bg-asset-height > 0;
+                        mouse-cursor: row-resize;
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.up) {
+                                root.bg-slice-edited(
+                                    root.bg-slice-l.to-float(),
+                                    root.bg-slice-t.to-float(),
+                                    root.bg-slice-r.to-float(),
+                                    max(0, min(root.bg-asset-height, Math.round((inspector.height - (parent.y + self.mouse-y)) / max(1px, inspector.height) * root.bg-asset-height)))
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.slice-invalid: HareBanner {
+                severity: "error";
+                message: root.slice-error-text;
+                enabled: root.interactive;
+            }
+
+            Text { text: L10n.lbl-slice-insets; color: Theme.fg-secondary; font-size: 12px; }
+            HorizontalLayout {
+                min-width: 0px;
+                spacing: 8px;
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-left; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-slice-l; enabled: root.can-edit; accessible-label: L10n.lbl-slice-insets + " " + L10n.lbl-left; edited(_) => { root.bg-slice-edited(root.bg-slice-l.to-float(), root.bg-slice-t.to-float(), root.bg-slice-r.to-float(), root.bg-slice-b.to-float()); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-top; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-slice-t; enabled: root.can-edit; accessible-label: L10n.lbl-slice-insets + " " + L10n.lbl-top; edited(_) => { root.bg-slice-edited(root.bg-slice-l.to-float(), root.bg-slice-t.to-float(), root.bg-slice-r.to-float(), root.bg-slice-b.to-float()); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-right; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-slice-r; enabled: root.can-edit; accessible-label: L10n.lbl-slice-insets + " " + L10n.lbl-right; edited(_) => { root.bg-slice-edited(root.bg-slice-l.to-float(), root.bg-slice-t.to-float(), root.bg-slice-r.to-float(), root.bg-slice-b.to-float()); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-bottom; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-slice-b; enabled: root.can-edit; accessible-label: L10n.lbl-slice-insets + " " + L10n.lbl-bottom; edited(_) => { root.bg-slice-edited(root.bg-slice-l.to-float(), root.bg-slice-t.to-float(), root.bg-slice-r.to-float(), root.bg-slice-b.to-float()); } } }
+            }
+        }
+
+        HorizontalLayout {
+            min-width: 0px;
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                Text { text: L10n.lbl-repeat-x; font-size: 12px; color: Theme.fg-secondary; }
+                SyncedComboBox { min-width: 0px; height: Theme.control-h; model: root.repeat-labels; authoritative-index: root.bg-repeat-x; sync-generation: root.sync-generation; enabled: root.can-edit; accessible-label: L10n.lbl-repeat-x; selected(_) => { root.bg-repeat-changed(self.current-index, root.bg-repeat-y); } }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                Text { text: L10n.lbl-repeat-y; font-size: 12px; color: Theme.fg-secondary; }
+                SyncedComboBox { min-width: 0px; height: Theme.control-h; model: root.repeat-labels; authoritative-index: root.bg-repeat-y; sync-generation: root.sync-generation; enabled: root.can-edit; accessible-label: L10n.lbl-repeat-y; selected(_) => { root.bg-repeat-changed(root.bg-repeat-x, self.current-index); } }
+            }
+        }
+
+        Text { text: L10n.lbl-content-padding; color: Theme.fg-secondary; font-size: 12px; }
+        HorizontalLayout {
+            min-width: 0px;
+            spacing: 8px;
+            VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-left; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-pad-l; enabled: root.can-edit; accessible-label: L10n.lbl-content-padding + " " + L10n.lbl-left; edited(_) => { root.bg-pad-edited(root.bg-pad-l.to-float(), root.bg-pad-t.to-float(), root.bg-pad-r.to-float(), root.bg-pad-b.to-float()); } } }
+            VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-top; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-pad-t; enabled: root.can-edit; accessible-label: L10n.lbl-content-padding + " " + L10n.lbl-top; edited(_) => { root.bg-pad-edited(root.bg-pad-l.to-float(), root.bg-pad-t.to-float(), root.bg-pad-r.to-float(), root.bg-pad-b.to-float()); } } }
+            VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-right; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-pad-r; enabled: root.can-edit; accessible-label: L10n.lbl-content-padding + " " + L10n.lbl-right; edited(_) => { root.bg-pad-edited(root.bg-pad-l.to-float(), root.bg-pad-t.to-float(), root.bg-pad-r.to-float(), root.bg-pad-b.to-float()); } } }
+            VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-bottom; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.bg-pad-b; enabled: root.can-edit; accessible-label: L10n.lbl-content-padding + " " + L10n.lbl-bottom; edited(_) => { root.bg-pad-edited(root.bg-pad-l.to-float(), root.bg-pad-t.to-float(), root.bg-pad-r.to-float(), root.bg-pad-b.to-float()); } } }
+        }
+    }
+}
+
+component SkinSpritesCard inherits HareCard {
+    in property <bool> interactive: true;
+    in property <bool> can-edit: true;
+    in property <bool> editing-dark: false;
+    in property <bool> sp-dark-overridden: false;
+    in property <[SkinSpriteSlotItem]> sprite-slots: [];
+    in property <int> selected-sprite-index: 0;
+    in property <string> sp-asset-label: "";
+    in property <int> sp-anchor: 2;
+    in property <int> sp-pivot: 6;
+    in-out property <string> sp-offset-x: "0";
+    in-out property <string> sp-offset-y: "0";
+    in property <int> sp-scale-thousandths: 1000;
+    in property <int> sp-z-order: 0;
+
+    callback reset-dark-group(string);
+    callback sprite-add();
+    callback sprite-select(int);
+    callback sprite-remove(int);
+    callback sprite-clear();
+    callback sprite-anchor-picked(int);
+    callback sprite-pivot-picked(int);
+    callback sprite-offset-edited(int, int);
+    callback sprite-offset-zero();
+    callback sprite-scale-changed(int);
+    callback sprite-z-changed(int);
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: L10n.skin-sprites-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                if root.editing-dark: HareBadge {
+                    text: root.sp-dark-overridden ? L10n.badge-dark-override : L10n.badge-inherit-light;
+                    tone: root.sp-dark-overridden ? "accent" : "neutral";
+                }
+            }
+            if root.editing-dark && root.sp-dark-overridden: HareSecondaryButton {
+                text: L10n.btn-reset-inherit;
+                compact: true;
+                enabled: root.can-edit;
+                clicked => { root.reset-dark-group("sprites"); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for slot in root.sprite-slots: HareChip {
+                label: slot.label;
+                selected: root.selected-sprite-index == slot.index;
+                enabled: root.interactive;
+                clicked => { root.sprite-select(slot.index); }
+            }
+            if root.sprite-slots.length < 4: HareSecondaryButton {
+                text: L10n.btn-add-slot;
+                compact: true;
+                enabled: root.can-edit;
+                clicked => { root.sprite-add(); }
+            }
+        }
+
+        if root.sprite-slots.length > 0: VerticalLayout {
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: root.sp-asset-label != "" ? root.sp-asset-label : L10n.skin-no-asset; color: Theme.fg-primary; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    HareSecondaryButton { text: L10n.btn-clear; compact: true; enabled: root.can-edit && root.sp-asset-label != ""; clicked => { root.sprite-clear(); } }
+                    HareSecondaryButton { text: L10n.btn-remove; compact: true; enabled: root.can-edit; clicked => { root.sprite-remove(root.selected-sprite-index); } }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 24px;
+                AnchorMatrix3x3 { title: L10n.lbl-anchor; selected-index: root.sp-anchor; enabled: root.can-edit; picked(i) => { root.sprite-anchor-picked(i); } }
+                AnchorMatrix3x3 { title: L10n.lbl-pivot; selected-index: root.sp-pivot; enabled: root.can-edit; picked(i) => { root.sprite-pivot-picked(i); } }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: L10n.lbl-offset-x; font-size: 12px; color: Theme.fg-secondary; vertical-alignment: center; }
+                LineEdit { width: 64px; height: Theme.control-h-compact; text <=> root.sp-offset-x; enabled: root.can-edit; accessible-label: L10n.lbl-offset-x; edited(_) => { root.sprite-offset-edited(root.sp-offset-x.to-float(), root.sp-offset-y.to-float()); } }
+                Text { text: L10n.lbl-offset-y; font-size: 12px; color: Theme.fg-secondary; vertical-alignment: center; }
+                LineEdit { width: 64px; height: Theme.control-h-compact; text <=> root.sp-offset-y; enabled: root.can-edit; accessible-label: L10n.lbl-offset-y; edited(_) => { root.sprite-offset-edited(root.sp-offset-x.to-float(), root.sp-offset-y.to-float()); } }
+                HareSecondaryButton { text: L10n.btn-zero; compact: true; enabled: root.can-edit; clicked => { root.sprite-offset-zero(); } }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: L10n.lbl-scale; font-size: 12px; color: Theme.fg-secondary; vertical-alignment: center; }
+                HareSlider {
+                    horizontal-stretch: 1;
+                    minimum: 100;
+                    maximum: 4000;
+                    step: 50;
+                    value: root.sp-scale-thousandths;
+                    enabled: root.can-edit;
+                    accessible-name: L10n.a11y-slider-scale;
+                    value-changed(v) => { root.sprite-scale-changed(Math.round(v)); }
+                }
+                Text { text: Math.round(root.sp-scale-thousandths / 10) + "%"; font-family: Theme.font-mono; font-size: 12px; color: Theme.fg-primary; vertical-alignment: center; }
+                HareSecondaryButton { text: "1.0"; compact: true; enabled: root.can-edit; clicked => { root.sprite-scale-changed(1000); } }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                Text { text: L10n.lbl-zorder; font-size: 12px; color: Theme.fg-secondary; vertical-alignment: center; }
+                HareRadioOption { label: L10n.lbl-z-behind; selected: root.sp-z-order == 0; enabled: root.can-edit; clicked => { root.sprite-z-changed(0); } }
+                HareRadioOption { label: L10n.lbl-z-above; selected: root.sp-z-order == 1; enabled: root.can-edit; clicked => { root.sprite-z-changed(1); } }
+            }
+
+            if root.sp-z-order == 1: HareBanner {
+                severity: "warn";
+                message: L10n.skin-fg-overlay-warn;
+                enabled: root.interactive;
+            }
+        }
+    }
+}
+
+component SkinAssetsCard inherits HareCard {
+    in property <bool> can-edit: true;
+    in property <[SkinAssetItem]> assets: [];
+    callback import-asset-clicked();
+    callback asset-assign-bg(string);
+    callback asset-assign-sprite(string);
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: L10n.skin-assets-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+            HareSecondaryButton { text: L10n.btn-import-more-img; compact: true; enabled: root.can-edit; clicked => { root.import-asset-clicked(); } }
+        }
+        ScrollView {
+            height: 136px;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            HorizontalLayout {
+                spacing: 8px;
+                padding-bottom: 4px;
+                alignment: start;
+                for a in root.assets: Rectangle {
+                    width: 112px;
+                    height: 116px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    background: Theme.bg-rail;
+                    clip: true;
+
+                    VerticalLayout {
+                        padding: 4px;
+                        spacing: 4px;
+                        Rectangle {
+                            height: 36px;
+                            TouchArea {
+                                enabled: root.can-edit;
+                                mouse-cursor: pointer;
+                                clicked => { root.asset-assign-bg(a.asset-id); }
+                            }
+                            if a.has-thumb: Image { width: parent.width; height: parent.height; source: a.thumb-image; image-fit: ImageFit.contain; }
+                        }
+                        Text { text: a.dims; color: Theme.fg-secondary; font-family: Theme.font-mono; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+                        Text { text: a.is-animated ? L10n.badge-apng : a.label; color: a.is-animated ? Theme.accent-primary : Theme.fg-primary; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: center;
+                            HareSecondaryButton { text: L10n.skin-asset-tag-bg; accessible-name: L10n.skin-asset-tag-bg + " " + a.label; compact: true; min-btn-width: 48px; enabled: root.can-edit; clicked => { root.asset-assign-bg(a.asset-id); } }
+                            HareSecondaryButton { text: L10n.skin-asset-tag-sprite; accessible-name: L10n.skin-asset-tag-sprite + " " + a.label; compact: true; min-btn-width: 48px; enabled: root.can-edit; clicked => { root.asset-assign-sprite(a.asset-id); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component SkinBasicCard inherits HareCard {
+    in property <bool> can-edit: true;
+    in property <string> skin-id: "";
+    in-out property <string> skin-name: "";
+    in-out property <string> skin-author: "";
+    callback name-edited(string);
+    callback author-edited(string);
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+        Text { text: L10n.skin-basic-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Text { text: L10n.lbl-skin-name; color: Theme.fg-secondary; font-size: 12px; }
+                LineEdit { height: Theme.control-h; text <=> root.skin-name; enabled: root.can-edit; accessible-label: L10n.lbl-skin-name; edited(t) => { root.name-edited(t); } }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Text { text: L10n.lbl-skin-author; color: Theme.fg-secondary; font-size: 12px; }
+                LineEdit { height: Theme.control-h; text <=> root.skin-author; enabled: root.can-edit; accessible-label: L10n.lbl-skin-author; edited(t) => { root.author-edited(t); } }
+            }
+        }
+        Text { text: L10n.lbl-skin-id + root.skin-id; color: Theme.fg-secondary; font-family: Theme.font-mono; font-size: 12px; }
+    }
+}
+
+component SkinLayoutCard inherits HareCard {
+    in property <bool> interactive: true;
+    in property <bool> can-edit: true;
+    in property <bool> editing-dark: false;
+    in property <bool> layout-dark-overridden: false;
+    in-out property <bool> layout-expanded: false;
+    in-out property <bool> layout-inline-preedit: false;
+    in-out property <bool> layout-horizontal: false;
+    in-out property <string> layout-font-face: "";
+    in-out property <string> layout-font-point: "";
+    in-out property <string> layout-spacing: "";
+    in-out property <string> layout-cand-spacing: "";
+    in-out property <string> layout-label-format: "";
+    in-out property <string> layout-min-width: "";
+    in-out property <string> layout-min-height: "";
+    in-out property <string> layout-border: "";
+    in-out property <string> layout-round-corner: "";
+    in-out property <string> layout-shadow: "";
+
+    callback reset-dark-group(string);
+    callback layout-bool-changed(string, bool);
+    callback layout-text-changed(string, string);
+    callback layout-reset();
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 8px;
+                HareSecondaryButton {
+                    text: root.layout-expanded ? L10n.skin-layout-collapse : L10n.skin-layout-expand;
+                    compact: true;
+                    enabled: root.interactive;
+                    clicked => { root.layout-expanded = !root.layout-expanded; }
+                }
+                if root.editing-dark: HareBadge {
+                    text: root.layout-dark-overridden ? L10n.badge-dark-override : L10n.badge-inherit-light;
+                    tone: root.layout-dark-overridden ? "accent" : "neutral";
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                if root.editing-dark && root.layout-dark-overridden: HareSecondaryButton {
+                    text: L10n.btn-reset-inherit;
+                    compact: true;
+                    enabled: root.can-edit;
+                    clicked => { root.reset-dark-group("layout"); }
+                }
+                if root.layout-expanded: HareSecondaryButton {
+                    text: L10n.btn-reset-layout;
+                    compact: true;
+                    enabled: root.can-edit;
+                    clicked => { root.layout-reset(); }
+                }
+            }
+        }
+
+        if root.layout-expanded: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 16px;
+                HareCheckBox { text: L10n.lbl-inline-preedit; checked <=> root.layout-inline-preedit; enabled: root.can-edit; toggled => { root.layout-bool-changed("inline_preedit", self.checked); } }
+                HareCheckBox { text: L10n.lbl-horizontal; checked <=> root.layout-horizontal; enabled: root.can-edit; toggled => { root.layout-bool-changed("horizontal", self.checked); } }
+            }
+            HorizontalLayout {
+                min-width: 0px;
+                spacing: 8px;
+                VerticalLayout { horizontal-stretch: 2; min-width: 0px; Text { text: L10n.lbl-font-face; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-font-face; enabled: root.can-edit; accessible-label: L10n.lbl-font-face; edited(t) => { root.layout-text-changed("font_face", t); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-font-point; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-font-point; enabled: root.can-edit; accessible-label: L10n.lbl-font-point; edited(t) => { root.layout-text-changed("font_point", t); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-label-format; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-label-format; enabled: root.can-edit; accessible-label: L10n.lbl-label-format; edited(t) => { root.layout-text-changed("label_format", t); } } }
+            }
+            HorizontalLayout {
+                min-width: 0px;
+                spacing: 8px;
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-spacing; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-spacing; enabled: root.can-edit; accessible-label: L10n.lbl-spacing; edited(t) => { root.layout-text-changed("spacing", t); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-cand-spacing; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-cand-spacing; enabled: root.can-edit; accessible-label: L10n.lbl-cand-spacing; edited(t) => { root.layout-text-changed("cand_spacing", t); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-min-width; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-min-width; enabled: root.can-edit; accessible-label: L10n.lbl-min-width; edited(t) => { root.layout-text-changed("min_width", t); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-min-height; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-min-height; enabled: root.can-edit; accessible-label: L10n.lbl-min-height; edited(t) => { root.layout-text-changed("min_height", t); } } }
+            }
+            HorizontalLayout {
+                min-width: 0px;
+                spacing: 8px;
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-border-w; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-border; enabled: root.can-edit; accessible-label: L10n.lbl-border-w; edited(t) => { root.layout-text-changed("border", t); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-corner-radius; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-round-corner; enabled: root.can-edit; accessible-label: L10n.lbl-corner-radius; edited(t) => { root.layout-text-changed("round_corner", t); } } }
+                VerticalLayout { horizontal-stretch: 1; min-width: 0px; Text { text: L10n.lbl-shadow-radius; font-size: 12px; color: Theme.fg-secondary; } LineEdit { min-width: 0px; height: Theme.control-h-compact; text <=> root.layout-shadow; enabled: root.can-edit; accessible-label: L10n.lbl-shadow-radius; edited(t) => { root.layout-text-changed("shadow", t); } } }
+            }
+        }
+    }
+}
+
+export component SkinEditorView inherits Rectangle {
+    in property <bool> compact: false;
+    in property <bool> wide: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <int> sync-generation: 0;
+
+    in property <bool> shared-readonly: false;
+    in property <bool> editing-dark: false;
+    in property <bool> leave-guard-open: false;
+    in property <bool> can-save-leave: false;
+    in property <bool> recovery-locked: false;
+    in property <string> recovery-backup-path: "";
+    in property <bool> drift-locked: false;
+    in property <bool> conflict-locked: false;
+    in property <bool> conflict-reload-required: false;
+    in property <string> import-warnings-text: "";
+    in property <length> requested-scroll-y: 0px;
+    in property <int> scroll-request-gen: 0;
+
+    in property <string> skin-id: "";
+    in-out property <string> skin-name: "";
+    in-out property <string> skin-author: "";
+    in property <[SkinAssetItem]> assets: [];
+
+    in property <bool> bg-dark-overridden: false;
+    in property <string> bg-asset-label: "";
+    in property <int> bg-asset-width: 0;
+    in property <int> bg-asset-height: 0;
+    in property <bool> bg-has-thumb: false;
+    in property <image> bg-thumb-image;
+    in property <int> bg-mode: 0;
+    in property <int> bg-repeat-x: 0;
+    in property <int> bg-repeat-y: 0;
+    in-out property <string> bg-slice-l: "0";
+    in-out property <string> bg-slice-t: "0";
+    in-out property <string> bg-slice-r: "0";
+    in-out property <string> bg-slice-b: "0";
+    in property <bool> slice-invalid: false;
+    in property <string> slice-error-text: "";
+    in-out property <string> bg-pad-l: "0";
+    in-out property <string> bg-pad-t: "0";
+    in-out property <string> bg-pad-r: "0";
+    in-out property <string> bg-pad-b: "0";
+
+    in property <bool> sp-dark-overridden: false;
+    in property <[SkinSpriteSlotItem]> sprite-slots: [];
+    in property <int> selected-sprite-index: 0;
+    in property <string> sp-asset-label: "";
+    in property <int> sp-anchor: 2;
+    in property <int> sp-pivot: 6;
+    in-out property <string> sp-offset-x: "0";
+    in-out property <string> sp-offset-y: "0";
+    in property <int> sp-scale-thousandths: 1000;
+    in property <int> sp-z-order: 0;
+
+    in property <bool> layout-dark-overridden: false;
+    in-out property <bool> layout-expanded: false;
+    in-out property <bool> layout-inline-preedit: false;
+    in-out property <bool> layout-horizontal: false;
+    in-out property <string> layout-font-face: "";
+    in-out property <string> layout-font-point: "";
+    in-out property <string> layout-spacing: "";
+    in-out property <string> layout-cand-spacing: "";
+    in-out property <string> layout-label-format: "";
+    in-out property <string> layout-min-width: "";
+    in-out property <string> layout-min-height: "";
+    in-out property <string> layout-border: "";
+    in-out property <string> layout-round-corner: "";
+    in-out property <string> layout-shadow: "";
+
+    in property <bool> preview-dark: false;
+    in property <int> zoom-mode: 0;
+    in property <bool> show-guides: true;
+    in property <int> preview-dpi: 96;
+    in property <bool> preview-has-image: false;
+    in property <image> preview-image;
+    in property <int> preview-px-width: 0;
+    in property <int> preview-px-height: 0;
+    in property <image> checkerboard-image;
+    in property <bool> has-body-guide: false;
+    in property <float> body-gx: 0.0;
+    in property <float> body-gy: 0.0;
+    in property <float> body-gw: 0.0;
+    in property <float> body-gh: 0.0;
+    in property <bool> has-sprite-guide: false;
+    in property <float> sprite-gx: 0.0;
+    in property <float> sprite-gy: 0.0;
+    in property <float> sprite-gw: 0.0;
+    in property <float> sprite-gh: 0.0;
+    in property <bool> apng-animated: false;
+    in property <bool> apng-playing: false;
+    in property <int> apng-frame-index: 0;
+    in property <int> apng-frame-count: 1;
+    in property <int> apng-frame-delay-ms: 0;
+
+    in-out property <bool> drawer-open: true;
+
+    callback copy-to-user();
+    callback leave-stay();
+    callback leave-save();
+    callback leave-discard();
+    callback copy-path(string);
+    callback reload-disk();
+    callback import-asset-clicked();
+    callback asset-assign-bg(string);
+    callback asset-assign-sprite(string);
+    callback name-edited(string);
+    callback author-edited(string);
+    callback bg-clear();
+    callback bg-mode-changed(int);
+    callback bg-repeat-changed(int, int);
+    callback bg-slice-edited(int, int, int, int);
+    callback bg-pad-edited(int, int, int, int);
+    callback reset-dark-group(string);
+    callback sprite-add();
+    callback sprite-select(int);
+    callback sprite-remove(int);
+    callback sprite-clear();
+    callback sprite-anchor-picked(int);
+    callback sprite-pivot-picked(int);
+    callback sprite-offset-edited(int, int);
+    callback sprite-nudge(int, int);
+    callback sprite-offset-zero();
+    callback sprite-scale-changed(int);
+    callback sprite-z-changed(int);
+    callback layout-bool-changed(string, bool);
+    callback layout-text-changed(string, string);
+    callback layout-reset();
+    callback preview-theme-changed(bool);
+    callback preview-zoom-changed(int);
+    callback preview-guides-toggled(bool);
+    callback apng-toggle-play();
+    callback apng-step(int);
+    callback apng-seek(int);
+
+    private property <bool> can-edit: root.interactive && !root.busy && !root.shared-readonly && !root.recovery-locked && !root.drift-locked;
+    private property <length> split-w: root.wide ? min(1040px, root.width - 48px) : (root.width - (root.compact ? 32px : 48px));
+
+    background: transparent;
+
+    // 1280px wide: centered proportional 7/12 scroll form + 5/12 sticky preview console
+    if root.wide: HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        alignment: center;
+
+        ed-wide-sv := ScrollView {
+            width: (root.split-w - 16px) * 7 / 12;
+            horizontal-stretch: 0;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            content-width: self.visible-width;
+
+            property <int> _sr-gen: root.scroll-request-gen;
+            init => {
+                if (root.scroll-request-gen > 0) {
+                    self.content-y = root.requested-scroll-y;
+                }
+            }
+            changed _sr-gen => {
+                self.content-y = root.requested-scroll-y;
+            }
+
+            VerticalLayout {
+                width: max(120px, ed-wide-sv.visible-width - 12px);
+                padding-right: 4px;
+                padding-bottom: 16px;
+                spacing: 16px;
+                alignment: start;
+
+                if root.leave-guard-open: HareActionBanner {
+                    severity: "warn";
+                    message: L10n.skin-leave-guard-title;
+                    detail: L10n.skin-leave-guard-body;
+                    enabled: root.interactive;
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        HarePrimaryButton { text: L10n.btn-continue-editing; compact: true; enabled: root.interactive && !root.busy; clicked => { root.leave-stay(); } }
+                        HareSecondaryButton { text: L10n.btn-save-and-back; compact: true; enabled: root.can-save-leave; clicked => { root.leave-save(); } }
+                        HareDangerButton { text: L10n.btn-discard-and-back; compact: true; enabled: root.interactive && !root.busy; clicked => { root.leave-discard(); } }
+                    }
+                }
+                if root.recovery-locked: HareActionBanner {
+                    severity: "recovery";
+                    message: L10n.recovery-banner-msg;
+                    detail: root.recovery-backup-path;
+                    show-copy: root.recovery-backup-path != "";
+                    copy-value: root.recovery-backup-path;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                    HorizontalLayout { alignment: start; HareSecondaryButton { text: L10n.btn-reload-disk; compact: true; enabled: root.interactive && !root.busy; clicked => { root.reload-disk(); } } }
+                }
+                if root.drift-locked: HareBanner { severity: "error"; message: L10n.drift-banner-msg; enabled: root.interactive; }
+                if root.conflict-reload-required && !root.recovery-locked: HareActionBanner {
+                    severity: "warn";
+                    message: L10n.conflict-reload-banner-msg;
+                    enabled: root.interactive;
+                    HorizontalLayout { alignment: start; HareSecondaryButton { text: L10n.btn-reload-disk; compact: true; enabled: root.interactive && !root.busy; clicked => { root.reload-disk(); } } }
+                }
+                if root.editing-dark: HareBanner { severity: "info"; message: L10n.skin-dark-info; enabled: root.interactive; }
+                if root.shared-readonly: HareActionBanner {
+                    severity: "warn";
+                    message: L10n.skin-shared-ro-warn;
+                    enabled: root.interactive;
+                    HorizontalLayout { alignment: start; HarePrimaryButton { text: L10n.btn-copy-to-user; compact: true; enabled: root.interactive && !root.busy; clicked => { root.copy-to-user(); } } }
+                }
+                if root.import-warnings-text != "": HareBanner { severity: "warn"; message: root.import-warnings-text; enabled: root.interactive; }
+
+                SkinAssetsCard { can-edit: root.can-edit; assets: root.assets; import-asset-clicked => { root.import-asset-clicked(); } asset-assign-bg(id) => { root.asset-assign-bg(id); } asset-assign-sprite(id) => { root.asset-assign-sprite(id); } }
+                SkinBasicCard { can-edit: root.can-edit; skin-id: root.skin-id; skin-name <=> root.skin-name; skin-author <=> root.skin-author; name-edited(t) => { root.name-edited(t); } author-edited(t) => { root.author-edited(t); } }
+                SkinBgCard {
+                    interactive: root.interactive; can-edit: root.can-edit; editing-dark: root.editing-dark; sync-generation: root.sync-generation;
+                    bg-dark-overridden: root.bg-dark-overridden; bg-asset-label: root.bg-asset-label; bg-asset-width: root.bg-asset-width; bg-asset-height: root.bg-asset-height;
+                    bg-has-thumb: root.bg-has-thumb; bg-thumb-image: root.bg-thumb-image; checkerboard-image: root.checkerboard-image;
+                    bg-mode: root.bg-mode; bg-repeat-x: root.bg-repeat-x; bg-repeat-y: root.bg-repeat-y;
+                    bg-slice-l <=> root.bg-slice-l; bg-slice-t <=> root.bg-slice-t; bg-slice-r <=> root.bg-slice-r; bg-slice-b <=> root.bg-slice-b;
+                    slice-invalid: root.slice-invalid; slice-error-text: root.slice-error-text;
+                    bg-pad-l <=> root.bg-pad-l; bg-pad-t <=> root.bg-pad-t; bg-pad-r <=> root.bg-pad-r; bg-pad-b <=> root.bg-pad-b;
+                    bg-clear => { root.bg-clear(); } bg-mode-changed(m) => { root.bg-mode-changed(m); } bg-repeat-changed(rx, ry) => { root.bg-repeat-changed(rx, ry); }
+                    bg-slice-edited(l, t, r, b) => { root.bg-slice-edited(l, t, r, b); } bg-pad-edited(l, t, r, b) => { root.bg-pad-edited(l, t, r, b); }
+                    reset-dark-group(g) => { root.reset-dark-group(g); }
+                }
+                SkinSpritesCard {
+                    interactive: root.interactive; can-edit: root.can-edit; editing-dark: root.editing-dark; sp-dark-overridden: root.sp-dark-overridden;
+                    sprite-slots: root.sprite-slots; selected-sprite-index: root.selected-sprite-index; sp-asset-label: root.sp-asset-label;
+                    sp-anchor: root.sp-anchor; sp-pivot: root.sp-pivot; sp-offset-x <=> root.sp-offset-x; sp-offset-y <=> root.sp-offset-y;
+                    sp-scale-thousandths: root.sp-scale-thousandths; sp-z-order: root.sp-z-order;
+                    reset-dark-group(g) => { root.reset-dark-group(g); } sprite-add => { root.sprite-add(); } sprite-select(i) => { root.sprite-select(i); }
+                    sprite-remove(i) => { root.sprite-remove(i); } sprite-clear => { root.sprite-clear(); }
+                    sprite-anchor-picked(a) => { root.sprite-anchor-picked(a); } sprite-pivot-picked(p) => { root.sprite-pivot-picked(p); }
+                    sprite-offset-edited(x, y) => { root.sprite-offset-edited(x, y); } sprite-offset-zero => { root.sprite-offset-zero(); }
+                    sprite-scale-changed(s) => { root.sprite-scale-changed(s); } sprite-z-changed(z) => { root.sprite-z-changed(z); }
+                }
+                SkinLayoutCard {
+                    interactive: root.interactive; can-edit: root.can-edit; editing-dark: root.editing-dark; layout-dark-overridden: root.layout-dark-overridden;
+                    layout-expanded <=> root.layout-expanded; layout-inline-preedit <=> root.layout-inline-preedit; layout-horizontal <=> root.layout-horizontal;
+                    layout-font-face <=> root.layout-font-face; layout-font-point <=> root.layout-font-point; layout-spacing <=> root.layout-spacing;
+                    layout-cand-spacing <=> root.layout-cand-spacing; layout-label-format <=> root.layout-label-format;
+                    layout-min-width <=> root.layout-min-width; layout-min-height <=> root.layout-min-height;
+                    layout-border <=> root.layout-border; layout-round-corner <=> root.layout-round-corner; layout-shadow <=> root.layout-shadow;
+                    reset-dark-group(g) => { root.reset-dark-group(g); } layout-bool-changed(k, b) => { root.layout-bool-changed(k, b); }
+                    layout-text-changed(k, t) => { root.layout-text-changed(k, t); } layout-reset => { root.layout-reset(); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            width: (root.split-w - 16px) * 5 / 12;
+            horizontal-stretch: 0;
+            alignment: start;
+
+            SkinPreviewConsole {
+                compact: false;
+                wide: true;
+                interactive: root.interactive;
+                preview-dark: root.preview-dark;
+                zoom-mode: root.zoom-mode;
+                show-guides: root.show-guides;
+                preview-dpi: root.preview-dpi;
+                preview-has-image: root.preview-has-image;
+                preview-image: root.preview-image;
+                preview-px-width: root.preview-px-width;
+                preview-px-height: root.preview-px-height;
+                checkerboard-image: root.checkerboard-image;
+                has-body-guide: root.has-body-guide;
+                body-gx: root.body-gx; body-gy: root.body-gy; body-gw: root.body-gw; body-gh: root.body-gh;
+                has-sprite-guide: root.has-sprite-guide;
+                sprite-gx: root.sprite-gx; sprite-gy: root.sprite-gy; sprite-gw: root.sprite-gw; sprite-gh: root.sprite-gh;
+                sprite-offset-x: root.sp-offset-x.to-float(); sprite-offset-y: root.sp-offset-y.to-float();
+                can-drag-sprite: root.can-edit;
+                apng-animated: root.apng-animated; apng-playing: root.apng-playing; apng-frame-index: root.apng-frame-index;
+                apng-frame-count: root.apng-frame-count; apng-frame-delay-ms: root.apng-frame-delay-ms;
+                theme-changed(d) => { root.preview-theme-changed(d); }
+                zoom-changed(m) => { root.preview-zoom-changed(m); }
+                guides-toggled(s) => { root.preview-guides-toggled(s); }
+                apng-toggle-play => { root.apng-toggle-play(); }
+                apng-step(d) => { root.apng-step(d); }
+                apng-seek(i) => { root.apng-seek(i); }
+                sprite-nudge(dx, dy) => { root.sprite-nudge(dx, dy); }
+            }
+        }
+    }
+
+    // 920px & 680px: docked top collapsible preview + full feature form below
+    if !root.wide: VerticalLayout {
+        padding-left: root.compact ? 16px : 24px;
+        padding-right: root.compact ? 16px : 24px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        SkinPreviewConsole {
+            compact: root.compact;
+            wide: false;
+            interactive: root.interactive;
+            drawer-open: root.drawer-open;
+            preview-dark: root.preview-dark;
+            zoom-mode: root.zoom-mode;
+            show-guides: root.show-guides;
+            preview-dpi: root.preview-dpi;
+            preview-has-image: root.preview-has-image;
+            preview-image: root.preview-image;
+            preview-px-width: root.preview-px-width;
+            preview-px-height: root.preview-px-height;
+            checkerboard-image: root.checkerboard-image;
+            has-body-guide: root.has-body-guide;
+            body-gx: root.body-gx; body-gy: root.body-gy; body-gw: root.body-gw; body-gh: root.body-gh;
+            has-sprite-guide: root.has-sprite-guide;
+            sprite-gx: root.sprite-gx; sprite-gy: root.sprite-gy; sprite-gw: root.sprite-gw; sprite-gh: root.sprite-gh;
+            sprite-offset-x: root.sp-offset-x.to-float(); sprite-offset-y: root.sp-offset-y.to-float();
+            can-drag-sprite: root.can-edit;
+            apng-animated: root.apng-animated; apng-playing: root.apng-playing; apng-frame-index: root.apng-frame-index;
+            apng-frame-count: root.apng-frame-count; apng-frame-delay-ms: root.apng-frame-delay-ms;
+            toggle-drawer => { root.drawer-open = !root.drawer-open; }
+            theme-changed(d) => { root.preview-theme-changed(d); }
+            zoom-changed(m) => { root.preview-zoom-changed(m); }
+            guides-toggled(s) => { root.preview-guides-toggled(s); }
+            apng-toggle-play => { root.apng-toggle-play(); }
+            apng-step(d) => { root.apng-step(d); }
+            apng-seek(i) => { root.apng-seek(i); }
+            sprite-nudge(dx, dy) => { root.sprite-nudge(dx, dy); }
+        }
+
+        ed-narrow-sv := ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            content-width: self.visible-width;
+
+            property <int> _sr-gen: root.scroll-request-gen;
+            init => {
+                if (root.scroll-request-gen > 0) {
+                    self.content-y = root.requested-scroll-y;
+                }
+            }
+            changed _sr-gen => {
+                self.content-y = root.requested-scroll-y;
+            }
+
+            VerticalLayout {
+                width: max(120px, ed-narrow-sv.visible-width - 12px);
+                padding-right: 4px;
+                padding-bottom: 16px;
+                spacing: 12px;
+                alignment: start;
+
+                if root.leave-guard-open: HareActionBanner {
+                    severity: "warn";
+                    message: L10n.skin-leave-guard-title;
+                    detail: L10n.skin-leave-guard-body;
+                    enabled: root.interactive;
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        HarePrimaryButton { text: L10n.btn-continue-editing; compact: true; enabled: root.interactive && !root.busy; clicked => { root.leave-stay(); } }
+                        HareSecondaryButton { text: L10n.btn-save-and-back; compact: true; enabled: root.can-save-leave; clicked => { root.leave-save(); } }
+                        HareDangerButton { text: L10n.btn-discard-and-back; compact: true; enabled: root.interactive && !root.busy; clicked => { root.leave-discard(); } }
+                    }
+                }
+                if root.recovery-locked: HareActionBanner {
+                    severity: "recovery";
+                    message: L10n.recovery-banner-msg;
+                    detail: root.recovery-backup-path;
+                    show-copy: root.recovery-backup-path != "";
+                    copy-value: root.recovery-backup-path;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                    HorizontalLayout { alignment: start; HareSecondaryButton { text: L10n.btn-reload-disk; compact: true; enabled: root.interactive && !root.busy; clicked => { root.reload-disk(); } } }
+                }
+                if root.drift-locked: HareBanner { severity: "error"; message: L10n.drift-banner-msg; enabled: root.interactive; }
+                if root.conflict-reload-required && !root.recovery-locked: HareActionBanner {
+                    severity: "warn";
+                    message: L10n.conflict-reload-banner-msg;
+                    enabled: root.interactive;
+                    HorizontalLayout { alignment: start; HareSecondaryButton { text: L10n.btn-reload-disk; compact: true; enabled: root.interactive && !root.busy; clicked => { root.reload-disk(); } } }
+                }
+                if root.editing-dark: HareBanner { severity: "info"; message: L10n.skin-dark-info; enabled: root.interactive; }
+                if root.shared-readonly: HareActionBanner {
+                    severity: "warn";
+                    message: L10n.skin-shared-ro-warn;
+                    enabled: root.interactive;
+                    HorizontalLayout { alignment: start; HarePrimaryButton { text: L10n.btn-copy-to-user; compact: true; enabled: root.interactive && !root.busy; clicked => { root.copy-to-user(); } } }
+                }
+                if root.import-warnings-text != "": HareBanner { severity: "warn"; message: root.import-warnings-text; enabled: root.interactive; }
+
+                SkinAssetsCard { can-edit: root.can-edit; assets: root.assets; import-asset-clicked => { root.import-asset-clicked(); } asset-assign-bg(id) => { root.asset-assign-bg(id); } asset-assign-sprite(id) => { root.asset-assign-sprite(id); } }
+                SkinBasicCard { can-edit: root.can-edit; skin-id: root.skin-id; skin-name <=> root.skin-name; skin-author <=> root.skin-author; name-edited(t) => { root.name-edited(t); } author-edited(t) => { root.author-edited(t); } }
+
+                // 920px & 680px: stack Background + Sprites vertically for comfortable editing
+                VerticalLayout {
+                    spacing: 12px;
+                    SkinBgCard {
+                        interactive: root.interactive; can-edit: root.can-edit; editing-dark: root.editing-dark; sync-generation: root.sync-generation;
+                        bg-dark-overridden: root.bg-dark-overridden; bg-asset-label: root.bg-asset-label; bg-asset-width: root.bg-asset-width; bg-asset-height: root.bg-asset-height;
+                        bg-has-thumb: root.bg-has-thumb; bg-thumb-image: root.bg-thumb-image; checkerboard-image: root.checkerboard-image;
+                        bg-mode: root.bg-mode; bg-repeat-x: root.bg-repeat-x; bg-repeat-y: root.bg-repeat-y;
+                        bg-slice-l <=> root.bg-slice-l; bg-slice-t <=> root.bg-slice-t; bg-slice-r <=> root.bg-slice-r; bg-slice-b <=> root.bg-slice-b;
+                        slice-invalid: root.slice-invalid; slice-error-text: root.slice-error-text;
+                        bg-pad-l <=> root.bg-pad-l; bg-pad-t <=> root.bg-pad-t; bg-pad-r <=> root.bg-pad-r; bg-pad-b <=> root.bg-pad-b;
+                        bg-clear => { root.bg-clear(); } bg-mode-changed(m) => { root.bg-mode-changed(m); } bg-repeat-changed(rx, ry) => { root.bg-repeat-changed(rx, ry); }
+                        bg-slice-edited(l, t, r, b) => { root.bg-slice-edited(l, t, r, b); } bg-pad-edited(l, t, r, b) => { root.bg-pad-edited(l, t, r, b); }
+                        reset-dark-group(g) => { root.reset-dark-group(g); }
+                    }
+                    SkinSpritesCard {
+                        interactive: root.interactive; can-edit: root.can-edit; editing-dark: root.editing-dark; sp-dark-overridden: root.sp-dark-overridden;
+                        sprite-slots: root.sprite-slots; selected-sprite-index: root.selected-sprite-index; sp-asset-label: root.sp-asset-label;
+                        sp-anchor: root.sp-anchor; sp-pivot: root.sp-pivot; sp-offset-x <=> root.sp-offset-x; sp-offset-y <=> root.sp-offset-y;
+                        sp-scale-thousandths: root.sp-scale-thousandths; sp-z-order: root.sp-z-order;
+                        reset-dark-group(g) => { root.reset-dark-group(g); } sprite-add => { root.sprite-add(); } sprite-select(i) => { root.sprite-select(i); }
+                        sprite-remove(i) => { root.sprite-remove(i); } sprite-clear => { root.sprite-clear(); }
+                        sprite-anchor-picked(a) => { root.sprite-anchor-picked(a); } sprite-pivot-picked(p) => { root.sprite-pivot-picked(p); }
+                        sprite-offset-edited(x, y) => { root.sprite-offset-edited(x, y); } sprite-offset-zero => { root.sprite-offset-zero(); }
+                        sprite-scale-changed(s) => { root.sprite-scale-changed(s); } sprite-z-changed(z) => { root.sprite-z-changed(z); }
+                    }
+                }
+
+                SkinLayoutCard {
+                    interactive: root.interactive; can-edit: root.can-edit; editing-dark: root.editing-dark; layout-dark-overridden: root.layout-dark-overridden;
+                    layout-expanded <=> root.layout-expanded; layout-inline-preedit <=> root.layout-inline-preedit; layout-horizontal <=> root.layout-horizontal;
+                    layout-font-face <=> root.layout-font-face; layout-font-point <=> root.layout-font-point; layout-spacing <=> root.layout-spacing;
+                    layout-cand-spacing <=> root.layout-cand-spacing; layout-label-format <=> root.layout-label-format;
+                    layout-min-width <=> root.layout-min-width; layout-min-height <=> root.layout-min-height;
+                    layout-border <=> root.layout-border; layout-round-corner <=> root.layout-round-corner; layout-shadow <=> root.layout-shadow;
+                    reset-dark-group(g) => { root.reset-dark-group(g); } layout-bool-changed(k, b) => { root.layout-bool-changed(k, b); }
+                    layout-text-changed(k, t) => { root.layout-text-changed(k, t); } layout-reset => { root.layout-reset(); }
+                }
+            }
+        }
+    }
+}

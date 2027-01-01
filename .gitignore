@@ -7,6 +7,10 @@ compile_commands.json
 /output/Win32/*.exe
 /output/Win32/rime.dll
 /output/Win32/*.pdb
+/output/slint_cpp.dll
+/output/VCRUNTIME140.dll
+/output/Win32/slint_cpp.dll
+/output/Win32/VCRUNTIME140.dll
 /lib*/rime.lib
 /lib*/*.dll
 /lib*/*.pdb

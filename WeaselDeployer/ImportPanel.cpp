@@ -627,8 +627,8 @@ void ImportPanelController::HandlePick(uint64_t request_id) {
     }
   };
 
-  // Post picker onto UI thread after WebView2 WebMessageReceived returns
-  // (SPEC 4.2 / WebView2 threading model).
+  // Post picker onto UI thread after message dispatch returns so modal dialog
+  // execution does not re-enter message handling.
   if (callbacks_.synchronous_workers_for_test || !callbacks_.post_ui_task) {
     run_picker();
   } else if (!callbacks_.post_ui_task(std::move(run_picker))) {

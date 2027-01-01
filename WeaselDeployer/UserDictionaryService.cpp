@@ -114,8 +114,13 @@ bool ListUserDicts(RimeLeversApi* api,
 
   RimeUserDictIterator iter = {0};
   if (!api->user_dict_iterator_init(&iter)) {
-    SetDiag(out_diag, "Failed to enumerate user dictionaries.");
-    return false;
+    if (iter.ptr != nullptr) {
+      api->user_dict_iterator_destroy(&iter);
+      SetDiag(out_diag, "Failed to enumerate user dictionaries.");
+      return false;
+    }
+    // librime returns False with iter.ptr == nullptr when no user dicts exist.
+    return true;
   }
   UserDictIteratorGuard guard{api, &iter, true};
   while (const char* dict = api->next_user_dict(&iter)) {

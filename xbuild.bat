@@ -96,10 +96,10 @@ if %build_commands% == 0 (
   set build_weasel=1
 ))))))
 rem 
-rem quit WeaselServer.exe before building
+rem quit HareServer.exe before building
 cd /d %WEASEL_ROOT%
-if exist output\weaselserver.exe (
-  output\weaselserver.exe /q
+if exist output\HareServer.exe (
+  output\HareServer.exe /q
 )
 
 rem build booost
@@ -173,15 +173,11 @@ if %build_arm64% == 1 (
   if errorlevel 1 goto error
   popd
 
-  copy arm64x_wrapper\weaselARM64X.dll output
+  copy arm64x_wrapper\hareARM64X.dll output
   if errorlevel 1 goto error
 )
 if %build_installer% == 1 (
-  "%ProgramFiles(x86)%"\NSIS\Bin\makensis.exe ^
-  /DWEASEL_VERSION=%WEASEL_VERSION% ^
-  /DWEASEL_BUILD=%WEASEL_BUILD% ^
-  /DPRODUCT_VERSION=%PRODUCT_VERSION% ^
-  output\install.nsi
+  call "%~dp0build.bat" installer-only
   if errorlevel 1 goto error
 )
 goto end

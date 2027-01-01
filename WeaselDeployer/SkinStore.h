@@ -6,6 +6,7 @@
 #include "SkinCatalog.h"
 
 #include <rime_api.h>
+#include <WeaselIPCData.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -175,3 +176,17 @@ SkinDeployResult ExecuteSkinDeployTransaction(
     const SkinStoreFaultInjector* faults = nullptr);
 
 }  // namespace weasel
+
+namespace hare {
+
+// Maps SkinImporter / SkinDeployer error details to stable UI status codes.
+const wchar_t* MapSkinImportErrorCode(const std::string& importer_error_code);
+const wchar_t* MapSkinDeployStatusCode(weasel::SkinDeployStatus status,
+                                       bool is_clear,
+                                       const wchar_t** out_level);
+
+// Canonical preview sample context & status shared with the skin editor.
+weasel::Context MakeCanonicalSkinPreviewContext();
+weasel::Status MakeCanonicalSkinPreviewStatus();
+
+}  // namespace hare

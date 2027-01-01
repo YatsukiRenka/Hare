@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { TextEdit } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    HareActionBanner,
+    HareBadge,
+    HareCard,
+    HareCheckBox,
+    HareDangerButton,
+    HarePathWell,
+    HarePrimaryButton,
+    HareSecondaryButton,
+    SyncedComboBox,
+} from "Components.slint";
+
+export component AdvancedEditorView inherits Rectangle {
+    in property <bool> compact: false;
+    in property <bool> wide: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+
+    in property <[string]> target-labels: [];
+    in property <int> target-index: 0;
+    in property <int> sync-generation: 0;
+
+    in property <string> filename: "";
+    in property <string> eol-badge: "UTF-8 · CRLF";
+    in property <string> size-badge: "0 B · 1 lines";
+    in property <bool> dirty: false;
+    in property <bool> loading: false;
+    in property <bool> editable: false;
+    in property <bool> oversized-readonly: false;
+    in property <string> readonly-diagnostic: "";
+    in property <bool> has-managed-regions: false;
+    in property <bool> mixed-eol: false;
+    in property <bool> confirm-mixed-eol: false;
+    in property <bool> empty-confirm-open: false;
+
+    in property <int> guard-kind: 0;  // 0=none, 1=switch, 2=reload
+    in property <bool> drift-locked: false;
+    in property <bool> recovery-locked: false;
+    in property <string> recovery-backup-path: "";
+    in property <bool> conflict-locked: false;
+    in property <string> conflict-owner-label: "";
+    in property <bool> conflict-reload-required: false;
+    in property <bool> reload-pending: false;
+    in property <bool> reload-failed: false;
+
+    in property <string> editor-text: "";
+    in property <int> text-sync-gen: 0;
+    in property <string> gutter-text: "1";
+    in property <int> error-line: 0;
+    in property <int> error-column: 0;
+    in property <int> error-byte-offset: 0;
+    in property <string> error-diagnostic: "";
+    in property <string> error-summary: "";
+    in property <int> jump-error-gen: 0;
+    in property <int> focus-editor-gen: 0;
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    callback focus-handled(string, bool);
+    callback target-selected(int);
+    callback text-edited(string);
+    callback mixed-eol-toggled(bool);
+    callback guard-save-continue();
+    callback guard-discard-continue();
+    callback guard-cancel();
+    callback empty-confirm-cancel();
+    callback empty-confirm-execute();
+    callback reload-disk();
+    callback copy-path(string);
+
+    private property <length> side-pad: root.compact ? 16px : 24px;
+    private property <length> col-w: root.wide ? min(1040px, root.width - 48px) : (root.width - self.side-pad * 2);
+    private property <length> line-h: max(14px, line-probe.preferred-height);
+
+    changed text-sync-gen => {
+        code-edit.text = root.editor-text;
+    }
+
+    changed jump-error-gen => {
+        if (root.error-line > 0) {
+            code-edit.set-selection-offsets(root.error-byte-offset, root.error-byte-offset);
+            code-edit.content-y = min(0px, -max(0, root.error-line - 3) * root.line-h);
+            code-edit.focus();
+        }
+    }
+
+    init => {
+        if (root.focus-editor-gen > 0 || root.focus-target == "adv-editor") {
+            code-edit.focus();
+            if (root.focus-target == "adv-editor") {
+                root.focus-handled("adv-editor", code-edit.has-focus);
+            }
+        }
+    }
+
+    changed focus-editor-gen => {
+        code-edit.focus();
+    }
+
+    changed focus-gen => {
+        if (root.focus-target == "adv-editor") {
+            code-edit.focus();
+            root.focus-handled("adv-editor", code-edit.has-focus);
+        }
+    }
+
+    line-probe := Text {
+        visible: false;
+        text: "1";
+        font-family: Theme.font-mono;
+        font-size: Theme.type-mono;
+    }
+
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding-left: root.side-pad;
+        padding-right: root.side-pad;
+        padding-bottom: 12px;
+        alignment: root.wide ? center : stretch;
+
+        VerticalLayout {
+            width: root.col-w;
+            spacing: 8px;
+
+            // Toolbar: target selector + badges
+            HareCard {
+                vertical-stretch: 0;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 12px;
+                    alignment: space-between;
+
+                    if !root.compact: HorizontalLayout {
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: L10n.adv-lbl-target;
+                            color: Theme.fg-secondary;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        SyncedComboBox {
+                            horizontal-stretch: 1;
+                            min-width: 180px;
+                            max-width: 390px;
+                            height: Theme.control-h;
+                            model: root.target-labels;
+                            authoritative-index: root.target-index;
+                            sync-generation: root.sync-generation;
+                            enabled: !root.busy && !root.loading && root.interactive && root.target-labels.length > 0;
+                            accessible-label: L10n.adv-lbl-target;
+                            selected(_) => { root.target-selected(self.current-index); }
+                        }
+                    }
+
+                    if root.compact: VerticalLayout {
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        SyncedComboBox {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            height: Theme.control-h;
+                            model: root.target-labels;
+                            authoritative-index: root.target-index;
+                            sync-generation: root.sync-generation;
+                            enabled: !root.busy && !root.loading && root.interactive && root.target-labels.length > 0;
+                            accessible-label: L10n.adv-lbl-target;
+                            selected(_) => { root.target-selected(self.current-index); }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: start;
+                            HareBadge { text: root.eol-badge; tone: root.mixed-eol ? "warn" : "neutral"; }
+                            HareBadge { text: root.size-badge; tone: "neutral"; }
+                            if root.oversized-readonly || root.readonly-diagnostic != "": HareBadge { text: L10n.adv-readonly-badge; tone: "error"; }
+                            if root.dirty: HareBadge { text: L10n.dirty-badge; tone: "warn"; }
+                        }
+                    }
+
+                    if !root.compact: HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+                        VerticalLayout { alignment: center; HareBadge { text: root.eol-badge; tone: root.mixed-eol ? "warn" : "neutral"; } }
+                        VerticalLayout { alignment: center; HareBadge { text: root.size-badge; tone: "neutral"; } }
+                        if root.oversized-readonly || root.readonly-diagnostic != "": VerticalLayout { alignment: center; HareBadge { text: L10n.adv-readonly-badge; tone: "error"; } }
+                        if root.dirty: VerticalLayout { alignment: center; HareBadge { text: L10n.dirty-badge; tone: "warn"; } }
+                    }
+                }
+            }
+
+            // Constant backup note
+            HareActionBanner {
+                severity: "info";
+                message: L10n.adv-info-backup;
+                enabled: root.interactive;
+            }
+
+            // Dirty target-switch / reload guard
+            if root.guard-kind != 0: HareActionBanner {
+                severity: "warn";
+                message: root.guard-kind == 1 ? L10n.adv-guard-switch-msg : L10n.adv-guard-reload-msg;
+                enabled: root.interactive;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    HareSecondaryButton {
+                        text: L10n.adv-btn-cancel;
+                        compact: true;
+                        enabled: !root.busy && !root.loading && root.interactive;
+                        clicked => { root.guard-cancel(); }
+                    }
+                    HareDangerButton {
+                        text: L10n.adv-btn-discard-continue;
+                        compact: true;
+                        enabled: !root.busy && !root.loading && root.interactive;
+                        clicked => { root.guard-discard-continue(); }
+                    }
+                    HarePrimaryButton {
+                        text: L10n.adv-btn-save-continue;
+                        compact: true;
+                        enabled: !root.busy && !root.loading && root.interactive && root.editable;
+                        clicked => { root.guard-save-continue(); }
+                    }
+                }
+            }
+
+            if root.drift-locked: HareActionBanner {
+                severity: "error";
+                message: L10n.drift-banner-msg;
+                enabled: root.interactive;
+            }
+
+            if root.recovery-locked: HareActionBanner {
+                severity: "recovery";
+                message: L10n.recovery-banner-msg;
+                enabled: root.interactive;
+                if root.recovery-backup-path != "": HarePathWell {
+                    path-text: root.recovery-backup-path;
+                    enabled: root.interactive;
+                    copy-clicked(v) => { root.copy-path(v); }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    HareSecondaryButton {
+                        text: L10n.btn-reload-disk;
+                        compact: true;
+                        enabled: !root.busy && !root.loading && root.interactive;
+                        clicked => { root.reload-disk(); }
+                    }
+                }
+            }
+
+            if root.conflict-reload-required: HareActionBanner {
+                severity: "warn";
+                message: L10n.conflict-reload-banner-msg;
+                enabled: root.interactive;
+                HorizontalLayout {
+                    alignment: end;
+                    HareSecondaryButton {
+                        text: L10n.btn-reload-disk;
+                        compact: true;
+                        enabled: !root.busy && !root.loading && root.interactive;
+                        clicked => { root.reload-disk(); }
+                    }
+                }
+            }
+
+            if root.conflict-locked: HareActionBanner {
+                severity: "warn";
+                message: L10n.conflict-banner-msg + (root.conflict-owner-label != "" ? (" (" + root.conflict-owner-label + ")") : "");
+                enabled: root.interactive;
+            }
+
+            if root.oversized-readonly: HareActionBanner {
+                severity: "error";
+                message: L10n.adv-oversized-msg;
+                enabled: root.interactive;
+            }
+
+            if !root.oversized-readonly && root.readonly-diagnostic != "": HareActionBanner {
+                severity: "error";
+                message: root.readonly-diagnostic;
+                enabled: root.interactive;
+            }
+
+            if root.has-managed-regions: HareActionBanner {
+                severity: "warn";
+                message: L10n.adv-managed-msg;
+                enabled: root.interactive;
+            }
+
+            if root.mixed-eol && !root.oversized-readonly && root.readonly-diagnostic == "": HareActionBanner {
+                severity: "warn";
+                message: L10n.adv-mixed-eol-msg;
+                enabled: root.interactive;
+                HareCheckBox {
+                    text: L10n.adv-mixed-eol-check;
+                    checked: root.confirm-mixed-eol;
+                    enabled: root.interactive && !root.busy && !root.loading;
+                    toggled => { root.mixed-eol-toggled(!root.confirm-mixed-eol); }
+                }
+            }
+
+            if root.reload-pending: HareActionBanner {
+                severity: "warn";
+                message: L10n.dict-reload-pending;
+                enabled: root.interactive;
+            }
+
+            if root.reload-failed: HareActionBanner {
+                severity: "error";
+                message: L10n.dict-reload-failed;
+                enabled: root.interactive;
+            }
+
+            // Native Code Editor: 48px synced line-number gutter + TextEdit
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 220px;
+                clip: true;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: root.error-line > 0 ? Theme.status-error : Theme.border-subtle;
+                background: Theme.bg-surface;
+
+                HorizontalLayout {
+                    width: parent.width;
+                    height: parent.height;
+                    spacing: 0px;
+
+                    // Line number gutter (48px)
+                    Rectangle {
+                        width: 48px;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        background: Theme.bg-rail;
+
+                        Text {
+                            x: 0px;
+                            y: 12px + code-edit.content-y;
+                            width: parent.width - 8px;
+                            text: root.gutter-text;
+                            color: Theme.fg-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.type-mono;
+                            horizontal-alignment: right;
+                        }
+
+                        if root.error-line > 0: Rectangle {
+                            x: 0px;
+                            y: 12px + code-edit.content-y + (root.error-line - 1) * root.line-h;
+                            width: parent.width;
+                            height: root.line-h;
+                            background: Theme.status-error-bg;
+
+                            Text {
+                                x: 0px;
+                                width: parent.width - 8px;
+                                height: parent.height;
+                                text: root.error-line + "!";
+                                color: Theme.status-error;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.type-mono;
+                                font-weight: 700;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            x: parent.width - 1px;
+                            width: 1px;
+                            height: parent.height;
+                            background: Theme.border-subtle;
+                        }
+                    }
+
+                    // Native Slint TextEdit (direct bounded text, zero Base64URL)
+                    code-edit := TextEdit {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        min-width: 0px;
+                        wrap: TextWrap.no-wrap;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.type-mono;
+                        read-only: !root.editable || root.busy || root.loading || !root.interactive;
+                        text: root.editor-text;
+                        accessible-label: L10n.adv-a11y-editor;
+                        edited(t) => { root.text-edited(t); }
+                    }
+                }
+            }
+
+            // Structured 1-based syntax error diagnostic strip
+            if root.error-line > 0: HareActionBanner {
+                severity: "error";
+                message: root.error-summary != "" ? root.error-summary : root.error-diagnostic;
+                enabled: root.interactive;
+                HorizontalLayout {
+                    alignment: end;
+                    HareSecondaryButton {
+                        text: L10n.adv-btn-locate-error;
+                        compact: true;
+                        enabled: root.interactive;
+                        clicked => {
+                            code-edit.set-selection-offsets(root.error-byte-offset, root.error-byte-offset);
+                            code-edit.content-y = min(0px, -max(0, root.error-line - 3) * root.line-h);
+                            code-edit.focus();
+                        }
+                    }
+                }
+            }
+
+            // Inline empty-document confirmation gate
+            if root.empty-confirm-open: HareActionBanner {
+                severity: "warn";
+                message: L10n.adv-empty-confirm-title;
+                detail: L10n.adv-empty-confirm-body;
+                enabled: root.interactive;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    HareSecondaryButton {
+                        text: L10n.adv-btn-cancel;
+                        compact: true;
+                        enabled: !root.busy && !root.loading && root.interactive;
+                        clicked => { root.empty-confirm-cancel(); }
+                    }
+                    HareDangerButton {
+                        text: L10n.adv-btn-confirm-empty;
+                        compact: true;
+                        enabled: !root.busy && !root.loading && root.interactive && (!root.mixed-eol || root.confirm-mixed-eol);
+                        clicked => { root.empty-confirm-execute(); }
+                    }
+                }
+            }
+        }
+    }
+}

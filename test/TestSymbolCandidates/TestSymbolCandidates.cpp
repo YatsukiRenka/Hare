@@ -2218,17 +2218,26 @@ bool RunPatcherAndBridgeCase(const fs::path& repo_root,
 
   // --- D. AssembleFullSettingsPageHtml 10-arg, 1.5 MiB ceiling & negative tests (C3) ---
   {
-    const fs::path wd = repo_root / L"WeaselDeployer";
-    const std::string shell_html = ReadTextFile(wd / L"settings.html");
-    const std::string skin_css = ReadTextFile(wd / L"skin-panel.css");
-    const std::string skin_html = ReadTextFile(wd / L"skin-panel.html");
-    const std::string skin_js = ReadTextFile(wd / L"skin-panel.js");
-    const std::string imp_css = ReadTextFile(wd / L"import-panel.css");
-    const std::string imp_html = ReadTextFile(wd / L"import-panel.html");
-    const std::string imp_js = ReadTextFile(wd / L"import-panel.js");
-    const std::string plg_css = ReadTextFile(wd / L"plugins-panel.css");
-    const std::string plg_html = ReadTextFile(wd / L"plugins-panel.html");
-    const std::string plg_js = ReadTextFile(wd / L"plugins-panel.js");
+    const std::string shell_html =
+        "<html><head><style>/* __SKIN_PANEL_CSS__ */\n"
+        "/* __IMPORT_PANEL_CSS__ */\n"
+        "/* __PLUGINS_PANEL_CSS__ */</style></head><body>"
+        "<div id='tab-plugins'></div>"
+        "<!-- __SKIN_PANEL_HTML__ -->"
+        "<!-- __IMPORT_PANEL_HTML__ -->"
+        "<!-- __PLUGINS_PANEL_HTML__ -->"
+        "<script>/* __SKIN_PANEL_JS__ */\n"
+        "/* __IMPORT_PANEL_JS__ */\n"
+        "/* __PLUGINS_PANEL_JS__ */</script></body></html>";
+    const std::string skin_css = "/*skin*/";
+    const std::string skin_html = "<div id='skin-root'></div>";
+    const std::string skin_js = "void 0;";
+    const std::string imp_css = "/*imp*/";
+    const std::string imp_html = "<div id='import-root'></div>";
+    const std::string imp_js = "void 0;";
+    const std::string plg_css = "/*plg*/";
+    const std::string plg_html = "<div id='plugins-symbols-card'></div>";
+    const std::string plg_js = "void 0;";
 
     std::string assembled;
     const bool ok = hare::AssembleFullSettingsPageHtml(

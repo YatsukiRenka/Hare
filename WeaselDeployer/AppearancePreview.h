@@ -90,7 +90,8 @@ weasel::PreviewResult RenderAppearancePreview(
     UINT dpi = 96,
     RECT work_area = {0, 0, 1920, 1080},
     bool include_pixels = false,
-    weasel::ISkinAssetProvider* asset_provider = nullptr);
+    weasel::ISkinAssetProvider* asset_provider = nullptr,
+    bool include_png = true);
 
 // Builds `appearance.frame` and chunked `appearance.frame_part` Base64URL
 // messages using the same 256 KiB inline / 192 KiB chunk / 8 MiB encoded cap

@@ -3,7 +3,7 @@
 
 #include "AdvancedSettings.h"
 
-#include "SkinPanel.h"
+#include "ConfigurationPanel.h"
 
 #include <windows.h>
 

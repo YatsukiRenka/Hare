@@ -1,0 +1,1638 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    FocusableLineEdit,
+    FocusScrollView,
+    HareActionBanner,
+    HareBadge,
+    HareBanner,
+    HareCard,
+    HareCheckBox,
+    HareChip,
+    HarePrimaryButton,
+    HareSecondaryButton,
+    SyncedComboBox,
+} from "Components.slint";
+
+export struct AppearanceFontItem {
+    token: string,
+    display-name: string,
+    english-name: string,
+}
+
+component MetricInputField inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value;
+    in property <string> error-text: "";
+    in property <bool> enabled: true;
+    in property <bool> mono: false;
+    callback committed(string);
+
+    min-width: 0px;
+    spacing: 4px;
+
+    Text {
+        text: root.label;
+        color: root.error-text != "" ? Theme.status-error : Theme.fg-secondary;
+        font-size: 12px;
+        overflow: elide;
+    }
+
+    LineEdit {
+        min-width: 0px;
+        height: Theme.control-h;
+        text <=> root.value;
+        enabled: root.enabled;
+        font-family: root.mono ? Theme.font-mono : Theme.font-sans;
+        accessible-label: root.label;
+        edited(t) => { root.committed(t); }
+    }
+
+    if root.error-text != "": Text {
+        text: root.error-text;
+        color: Theme.status-error;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+}
+
+component PreviewPanel inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> narrow-controls: false;
+    in property <bool> interactive: true;
+    in property <bool> busy: false;
+    in property <bool> preview-drawer-open: true;
+    in property <int> preview-theme-index: 0; // 0=Light, 1=Dark
+    in property <int> preview-mode-index: 0;  // 0=ActiveSkin, 1=Plain
+    in property <int> preview-scope-index: 0; // 0=Base, 1=EffectiveSchema
+    in property <int> preview-dpi: 96;
+    in property <string> resolved-scheme-id: "";
+    in property <bool> dark-fallback-to-light: false;
+    in property <bool> skin-fallback-warning: false;
+    in property <bool> preview-loading: false;
+    in property <bool> preview-has-image: false;
+    in property <image> preview-image;
+    in property <int> preview-px-width: 0;
+    in property <int> preview-px-height: 0;
+    in property <image> checkerboard-image;
+    in property <bool> has-active-skin: false;
+    in property <string> active-skin-id: "";
+    in property <bool> schema-override-applied: false;
+    in property <string> schema-override-name: "";
+
+    callback toggle-drawer();
+    callback theme-changed(int);
+    callback mode-changed(int);
+    callback scope-changed(int);
+    callback clear-skin-clicked();
+    callback edit-skin-clicked();
+
+    spacing: 12px;
+
+    HareCard {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 8px;
+
+                Text {
+                    text: L10n.ap-preview-title;
+                    color: Theme.fg-primary;
+                    font-size: Theme.type-section-title;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                if root.compact: HareSecondaryButton {
+                    text: root.preview-drawer-open ? L10n.ap-preview-collapse : L10n.ap-preview-expand;
+                    compact: true;
+                    enabled: root.interactive;
+                    clicked => { root.toggle-drawer(); }
+                }
+            }
+
+            if !root.compact || root.preview-drawer-open: VerticalLayout {
+                spacing: 12px;
+
+                if !root.narrow-controls: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        HareChip {
+                            label: L10n.ap-preview-theme-light;
+                            selected: root.preview-theme-index == 0;
+                            enabled: root.interactive;
+                            clicked => { root.theme-changed(0); }
+                        }
+                        HareChip {
+                            label: L10n.ap-preview-theme-dark;
+                            selected: root.preview-theme-index == 1;
+                            enabled: root.interactive;
+                            clicked => { root.theme-changed(1); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        HareChip {
+                            label: L10n.ap-preview-mode-skin;
+                            selected: root.preview-mode-index == 0;
+                            enabled: root.interactive;
+                            clicked => { root.mode-changed(0); }
+                        }
+                        HareChip {
+                            label: L10n.ap-preview-mode-plain;
+                            selected: root.preview-mode-index == 1;
+                            enabled: root.interactive;
+                            clicked => { root.mode-changed(1); }
+                        }
+                    }
+                }
+
+                if root.narrow-controls: VerticalLayout {
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        HareChip {
+                            label: L10n.ap-preview-theme-light;
+                            selected: root.preview-theme-index == 0;
+                            enabled: root.interactive;
+                            clicked => { root.theme-changed(0); }
+                        }
+                        HareChip {
+                            label: L10n.ap-preview-theme-dark;
+                            selected: root.preview-theme-index == 1;
+                            enabled: root.interactive;
+                            clicked => { root.theme-changed(1); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        HareChip {
+                            label: L10n.ap-preview-mode-skin;
+                            selected: root.preview-mode-index == 0;
+                            enabled: root.interactive;
+                            clicked => { root.mode-changed(0); }
+                        }
+                        HareChip {
+                            label: L10n.ap-preview-mode-plain;
+                            selected: root.preview-mode-index == 1;
+                            enabled: root.interactive;
+                            clicked => { root.mode-changed(1); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    HareBadge {
+                        text: root.preview-dpi + " DPI (" + Math.round(root.preview-dpi * 100 / 96) + "%)";
+                        tone: "neutral";
+                    }
+
+                    if root.resolved-scheme-id != "": HareBadge {
+                        text: root.resolved-scheme-id;
+                        tone: "accent";
+                    }
+
+                    if root.dark-fallback-to-light && root.preview-theme-index == 1: HareBadge {
+                        text: L10n.ap-dark-fallback-note;
+                        tone: "warn";
+                    }
+                }
+
+                if root.skin-fallback-warning: HareBanner {
+                    severity: "warn";
+                    message: L10n.ap-skin-fallback-warn;
+                    enabled: root.interactive;
+                }
+
+                // Direct2D preview stage with tiled checkerboard
+                Rectangle {
+                    height: root.compact ? 140px : 240px;
+                    clip: true;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    background: Theme.bg-rail;
+
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.checkerboard-image;
+                        horizontal-tiling: ImageTiling.repeat;
+                        vertical-tiling: ImageTiling.repeat;
+                    }
+
+                    if root.preview-has-image && root.preview-px-width > 0 && root.preview-px-height > 0: Image {
+                        private property <length> max-w: parent.width - 24px;
+                        private property <length> max-h: parent.height - 24px;
+                        private property <length> nat-w: root.preview-px-width * 96px / max(48, root.preview-dpi);
+                        private property <length> nat-h: root.preview-px-height * 96px / max(48, root.preview-dpi);
+                        private property <float> fit-scale: min(1.0, min(self.max-w / max(1px, self.nat-w), self.max-h / max(1px, self.nat-h)));
+                        width: self.nat-w * self.fit-scale;
+                        height: self.nat-h * self.fit-scale;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: root.preview-image;
+                        image-fit: ImageFit.contain;
+                    }
+
+                    if !root.preview-has-image: Text {
+                        width: parent.width - 24px;
+                        x: 12px;
+                        y: (parent.height - self.height) / 2;
+                        text: L10n.ap-preview-loading;
+                        color: Theme.fg-secondary;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+
+    if !root.compact && root.has-active-skin: HareCard {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            Text {
+                text: L10n.ap-active-skin-card;
+                color: Theme.fg-primary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            if root.active-skin-id != "": Text {
+                text: root.active-skin-id;
+                color: Theme.fg-secondary;
+                font-family: Theme.font-mono;
+                font-size: 12px;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                HareSecondaryButton {
+                    text: L10n.btn-use-plain-clear;
+                    compact: true;
+                    enabled: root.interactive && !root.busy;
+                    clicked => { root.clear-skin-clicked(); }
+                }
+                HareSecondaryButton {
+                    text: L10n.btn-edit-skin;
+                    compact: true;
+                    enabled: root.interactive && !root.busy;
+                    clicked => { root.edit-skin-clicked(); }
+                }
+            }
+        }
+    }
+
+    if !root.compact && root.schema-override-applied: HareCard {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            Text {
+                text: L10n.ap-schema-override-card + (root.schema-override-name != "" ? (" (" + root.schema-override-name + ")") : "");
+                color: Theme.fg-primary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                HareChip {
+                    label: L10n.ap-preview-scope-base;
+                    selected: root.preview-scope-index == 0;
+                    enabled: root.interactive;
+                    clicked => { root.scope-changed(0); }
+                }
+                HareChip {
+                    label: L10n.ap-preview-scope-schema;
+                    selected: root.preview-scope-index == 1;
+                    enabled: root.interactive;
+                    clicked => { root.scope-changed(1); }
+                }
+            }
+        }
+    }
+}
+
+component AppearanceFormBody inherits VerticalLayout {
+    in property <bool> compact: false;
+    in property <bool> narrow: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <bool> form-enabled: true;
+    in property <int> sync-generation: 0;
+
+    in property <bool> recovery-locked: false;
+    in property <string> recovery-backup-path: "";
+    in property <bool> drift-locked: false;
+    in property <bool> conflict-locked: false;
+    in property <bool> conflict-reload-required: false;
+    in property <bool> reload-pending: false;
+    in property <bool> reload-failed: false;
+
+    in-out property <string> scheme-filter: "";
+    in property <int> scheme-count: 0;
+    in property <[string]> light-scheme-labels: [];
+    in-out property <int> light-scheme-index: 0;
+    in property <[string]> dark-scheme-labels: [];
+    in-out property <int> dark-scheme-index: 0;
+    in property <bool> light-scheme-missing: false;
+    in property <bool> dark-scheme-missing: false;
+
+    in property <string> primary-font-label: "";
+    in-out property <string> primary-font-point: "14";
+    in property <string> label-font-label: "";
+    in-out property <string> label-font-point: "";
+    in property <string> comment-font-label: "";
+    in-out property <string> comment-font-point: "";
+    in-out property <string> raw-font-face: "";
+    in-out property <string> raw-label-font-face: "";
+    in-out property <string> raw-comment-font-face: "";
+
+    in property <int> font-picker-target: 0;
+    in-out property <string> font-query: "";
+    in property <[AppearanceFontItem]> fonts: [];
+    in property <bool> font-loading: false;
+
+    in property <[string]> layout-type-labels: [];
+    in-out property <int> layout-type-index: 0;
+    in property <[string]> align-type-labels: [];
+    in-out property <int> align-type-index: 1;
+    in property <[string]> preedit-type-labels: [];
+    in-out property <int> preedit-type-index: 0;
+    in-out property <bool> inline-preedit: false;
+    in-out property <bool> vertical-auto-reverse: false;
+
+    in-out property <string> corner-radius: "4";
+    in-out property <string> hilited-corner-radius: "4";
+    in-out property <string> style-border-width: "3";
+    in-out property <string> margin-x: "12";
+    in-out property <string> margin-y: "12";
+    in-out property <string> candidate-spacing: "5";
+    in-out property <string> spacing-val: "10";
+    in-out property <string> hilite-spacing: "4";
+    in-out property <string> shadow-radius: "0";
+    in-out property <string> hilite-padding-x: "2";
+    in-out property <string> hilite-padding-y: "2";
+    in-out property <string> shadow-offset-x: "4";
+    in-out property <string> shadow-offset-y: "4";
+    in-out property <string> style-min-width: "160";
+    in-out property <string> style-min-height: "0";
+    in-out property <string> style-max-width: "0";
+    in-out property <string> style-max-height: "0";
+    in-out property <string> label-format: "%s.";
+    in-out property <string> mark-text: "";
+
+    in property <string> err-font-point: "";
+    in property <string> err-corner-radius: "";
+    in property <string> err-border-width: "";
+
+    in property <bool> has-active-skin: false;
+    in property <string> active-skin-id: "";
+    in property <bool> schema-override-applied: false;
+    in property <string> schema-override-name: "";
+    in property <int> preview-scope-index: 0;
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    in-out property <bool> raw-fonts-expanded: false;
+    in-out property <bool> more-metrics-expanded: false;
+
+    callback focus-handled(string, bool);
+
+    callback reload-disk();
+    callback copy-path(string);
+    callback goto-skins();
+    callback edit-active-skin();
+    callback clear-skin-clicked();
+    callback preview-scope-changed(int);
+    callback scheme-filter-edited(string);
+    callback light-scheme-selected(int);
+    callback dark-scheme-selected(int);
+    callback open-font-picker(int);
+    callback close-font-picker();
+    callback font-query-edited(string);
+    callback font-refresh-clicked();
+    callback font-picked(string);
+    callback inherit-font(int);
+    callback field-edited(string, string);
+    callback layout-type-selected(int);
+    callback align-type-selected(int);
+    callback preedit-type-selected(int);
+    callback bool-toggled(string, bool);
+
+    padding-right: root.compact ? 4px : 8px;
+    padding-bottom: 16px;
+    spacing: root.compact ? 12px : 16px;
+    alignment: start;
+
+    if root.recovery-locked: HareActionBanner {
+        severity: "recovery";
+        message: L10n.recovery-banner-msg;
+        detail: root.recovery-backup-path;
+        show-copy: root.recovery-backup-path != "";
+        copy-value: root.recovery-backup-path;
+        enabled: root.interactive;
+        copy-clicked(v) => { root.copy-path(v); }
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if root.drift-locked: HareBanner {
+        severity: "error";
+        message: L10n.drift-banner-msg;
+        enabled: root.interactive;
+    }
+
+    if root.conflict-locked && !root.recovery-locked: HareActionBanner {
+        severity: "warn";
+        message: L10n.ap-conflict-by-skins;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-goto-skins;
+                compact: true;
+                enabled: root.interactive;
+                clicked => { root.goto-skins(); }
+            }
+        }
+    }
+
+    if root.conflict-reload-required && !root.recovery-locked: HareActionBanner {
+        severity: "warn";
+        message: L10n.conflict-reload-banner-msg;
+        enabled: root.interactive;
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-reload-disk;
+                compact: true;
+                enabled: root.interactive && !root.busy;
+                clicked => { root.reload-disk(); }
+            }
+        }
+    }
+
+    if root.reload-pending: HareBanner {
+        severity: "warn";
+        message: L10n.dict-reload-pending;
+        enabled: root.interactive;
+    }
+
+    if root.reload-failed: HareBanner {
+        severity: "error";
+        message: L10n.dict-reload-failed;
+        enabled: root.interactive;
+    }
+
+    // Color schemes card
+    HareCard {
+        VerticalLayout {
+            padding: root.compact ? 12px : 16px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: L10n.ap-schemes-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; }
+                HareBadge { text: root.scheme-count + ""; tone: "neutral"; }
+            }
+
+            LineEdit {
+                height: Theme.control-h;
+                placeholder-text: L10n.ap-schemes-filter-ph;
+                text <=> root.scheme-filter;
+                enabled: root.form-enabled;
+                accessible-label: L10n.ap-schemes-filter-ph;
+                edited(t) => { root.scheme-filter-edited(t); }
+            }
+
+            if !root.narrow: HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 4px;
+                    Text { text: L10n.lbl-scheme-light; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                    SyncedComboBox {
+                        min-width: 0px;
+                        height: Theme.control-h;
+                        model: root.light-scheme-labels;
+                        authoritative-index: root.light-scheme-index;
+                        sync-generation: root.sync-generation;
+                        enabled: root.form-enabled && root.light-scheme-labels.length > 0;
+                        accessible-label: L10n.lbl-scheme-light;
+                        focus-id: "ap-color-scheme";
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        selected(_) => { root.light-scheme-selected(self.current-index); }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 4px;
+                    Text { text: L10n.lbl-scheme-dark; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                    SyncedComboBox {
+                        min-width: 0px;
+                        height: Theme.control-h;
+                        model: root.dark-scheme-labels;
+                        authoritative-index: root.dark-scheme-index;
+                        sync-generation: root.sync-generation;
+                        enabled: root.form-enabled && root.dark-scheme-labels.length > 0;
+                        accessible-label: L10n.lbl-scheme-dark;
+                        selected(_) => { root.dark-scheme-selected(self.current-index); }
+                    }
+                }
+            }
+
+            if root.narrow: VerticalLayout {
+                spacing: 8px;
+                Text { text: L10n.lbl-scheme-light; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                SyncedComboBox {
+                    min-width: 0px;
+                    height: Theme.control-h;
+                    model: root.light-scheme-labels;
+                    authoritative-index: root.light-scheme-index;
+                    sync-generation: root.sync-generation;
+                    enabled: root.form-enabled && root.light-scheme-labels.length > 0;
+                    accessible-label: L10n.lbl-scheme-light;
+                    focus-id: "ap-color-scheme";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    selected(_) => { root.light-scheme-selected(self.current-index); }
+                }
+                Text { text: L10n.lbl-scheme-dark; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                SyncedComboBox {
+                    min-width: 0px;
+                    height: Theme.control-h;
+                    model: root.dark-scheme-labels;
+                    authoritative-index: root.dark-scheme-index;
+                    sync-generation: root.sync-generation;
+                    enabled: root.form-enabled && root.dark-scheme-labels.length > 0;
+                    accessible-label: L10n.lbl-scheme-dark;
+                    selected(_) => { root.dark-scheme-selected(self.current-index); }
+                }
+            }
+
+            if root.light-scheme-missing || root.dark-scheme-missing: HareBanner {
+                severity: "warn";
+                message: L10n.ap-scheme-missing;
+                enabled: root.interactive;
+            }
+        }
+    }
+
+    // Fonts card (DirectWrite)
+    HareCard {
+        VerticalLayout {
+            padding: root.compact ? 12px : 16px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: space-between;
+                Text { horizontal-stretch: 1; text: L10n.ap-fonts-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                if !root.narrow: HareSecondaryButton {
+                    text: L10n.btn-pick-font;
+                    compact: true;
+                    enabled: root.form-enabled;
+                    clicked => { root.open-font-picker(1); }
+                }
+            }
+
+            // Primary font row
+            if !root.narrow: HorizontalLayout {
+                spacing: 8px;
+                Text { width: 72px; text: L10n.lbl-font-primary; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                HareSecondaryButton {
+                    horizontal-stretch: 1;
+                    min-btn-width: 0px;
+                    text: root.primary-font-label + " · " + L10n.btn-change;
+                    compact: true;
+                    enabled: root.form-enabled;
+                    focus-id: "ap-font-face";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    clicked => { root.open-font-picker(1); }
+                }
+                FocusableLineEdit {
+                    width: 56px;
+                    height: Theme.control-h-compact;
+                    text <=> root.primary-font-point;
+                    enabled: root.form-enabled;
+                    accessible-label: L10n.lbl-font-primary;
+                    focus-id: "ap-font-point";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    edited(t) => { root.field-edited("font_point", t); }
+                }
+                Text { text: L10n.lbl-unit-pt; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+            }
+            if root.narrow: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { horizontal-stretch: 1; text: L10n.lbl-font-primary; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                    FocusableLineEdit {
+                        width: 64px;
+                        height: Theme.control-h-compact;
+                        text <=> root.primary-font-point;
+                        enabled: root.form-enabled;
+                        accessible-label: L10n.lbl-font-primary;
+                        focus-id: "ap-font-point";
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        edited(t) => { root.field-edited("font_point", t); }
+                    }
+                    Text { text: L10n.lbl-unit-pt; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                }
+                HareSecondaryButton {
+                    text: root.primary-font-label + " · " + L10n.btn-change;
+                    compact: true;
+                    enabled: root.form-enabled;
+                    focus-id: "ap-font-face";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    clicked => { root.open-font-picker(1); }
+                }
+            }
+
+            // Label font row
+            if !root.narrow: HorizontalLayout {
+                spacing: 8px;
+                Text { width: 72px; text: L10n.lbl-font-label; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                HareSecondaryButton {
+                    horizontal-stretch: 1;
+                    min-btn-width: 0px;
+                    text: (root.label-font-label == "" ? L10n.lbl-inherit : root.label-font-label) + " · " + L10n.btn-change;
+                    compact: true;
+                    enabled: root.form-enabled;
+                    clicked => { root.open-font-picker(2); }
+                }
+                FocusableLineEdit {
+                    width: 56px;
+                    height: Theme.control-h-compact;
+                    text <=> root.label-font-point;
+                    placeholder-text: L10n.lbl-inherit;
+                    enabled: root.form-enabled;
+                    accessible-label: L10n.lbl-font-label;
+                    focus-id: "ap-label-font-point";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    edited(t) => { root.field-edited("label_font_point", t); }
+                }
+                Text { text: L10n.lbl-unit-pt; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                HareSecondaryButton {
+                    text: L10n.btn-reset;
+                    compact: true;
+                    min-btn-width: 48px;
+                    enabled: root.form-enabled;
+                    clicked => { root.inherit-font(2); }
+                }
+            }
+            if root.narrow: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { horizontal-stretch: 1; text: L10n.lbl-font-label; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                    FocusableLineEdit {
+                        width: 56px;
+                        height: Theme.control-h-compact;
+                        text <=> root.label-font-point;
+                        placeholder-text: L10n.lbl-inherit;
+                        enabled: root.form-enabled;
+                        accessible-label: L10n.lbl-font-label;
+                        focus-id: "ap-label-font-point";
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        edited(t) => { root.field-edited("label_font_point", t); }
+                    }
+                    Text { text: L10n.lbl-unit-pt; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                    HareSecondaryButton {
+                        text: L10n.btn-reset;
+                        compact: true;
+                        min-btn-width: 48px;
+                        enabled: root.form-enabled;
+                        clicked => { root.inherit-font(2); }
+                    }
+                }
+                HareSecondaryButton {
+                    text: (root.label-font-label == "" ? L10n.lbl-inherit : root.label-font-label) + " · " + L10n.btn-change;
+                    compact: true;
+                    enabled: root.form-enabled;
+                    clicked => { root.open-font-picker(2); }
+                }
+            }
+
+            // Comment font row
+            if !root.narrow: HorizontalLayout {
+                spacing: 8px;
+                Text { width: 72px; text: L10n.lbl-font-comment; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                HareSecondaryButton {
+                    horizontal-stretch: 1;
+                    min-btn-width: 0px;
+                    text: (root.comment-font-label == "" ? L10n.lbl-inherit : root.comment-font-label) + " · " + L10n.btn-change;
+                    compact: true;
+                    enabled: root.form-enabled;
+                    clicked => { root.open-font-picker(3); }
+                }
+                FocusableLineEdit {
+                    width: 56px;
+                    height: Theme.control-h-compact;
+                    text <=> root.comment-font-point;
+                    placeholder-text: L10n.lbl-inherit;
+                    enabled: root.form-enabled;
+                    accessible-label: L10n.lbl-font-comment;
+                    focus-id: "ap-comment-font-point";
+                    focus-target: root.focus-target;
+                    focus-gen: root.focus-gen;
+                    focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                    edited(t) => { root.field-edited("comment_font_point", t); }
+                }
+                Text { text: L10n.lbl-unit-pt; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                HareSecondaryButton {
+                    text: L10n.btn-reset;
+                    compact: true;
+                    min-btn-width: 48px;
+                    enabled: root.form-enabled;
+                    clicked => { root.inherit-font(3); }
+                }
+            }
+            if root.narrow: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { horizontal-stretch: 1; text: L10n.lbl-font-comment; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                    FocusableLineEdit {
+                        width: 56px;
+                        height: Theme.control-h-compact;
+                        text <=> root.comment-font-point;
+                        placeholder-text: L10n.lbl-inherit;
+                        enabled: root.form-enabled;
+                        accessible-label: L10n.lbl-font-comment;
+                        focus-id: "ap-comment-font-point";
+                        focus-target: root.focus-target;
+                        focus-gen: root.focus-gen;
+                        focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                        edited(t) => { root.field-edited("comment_font_point", t); }
+                    }
+                    Text { text: L10n.lbl-unit-pt; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                    HareSecondaryButton {
+                        text: L10n.btn-reset;
+                        compact: true;
+                        min-btn-width: 48px;
+                        enabled: root.form-enabled;
+                        clicked => { root.inherit-font(3); }
+                    }
+                }
+                HareSecondaryButton {
+                    text: (root.comment-font-label == "" ? L10n.lbl-inherit : root.comment-font-label) + " · " + L10n.btn-change;
+                    compact: true;
+                    enabled: root.form-enabled;
+                    clicked => { root.open-font-picker(3); }
+                }
+            }
+
+            if root.err-font-point != "": Text { text: root.err-font-point; color: Theme.status-error; font-size: 12px; }
+
+            // Inline DirectWrite Font Picker
+            if root.font-picker-target != 0: Rectangle {
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                background: Theme.bg-rail;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    if !root.narrow: HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            height: Theme.control-h;
+                            placeholder-text: L10n.ap-font-search-ph;
+                            text <=> root.font-query;
+                            enabled: root.form-enabled;
+                            accessible-label: L10n.ap-font-search-ph;
+                            edited(t) => { root.font-query-edited(t); }
+                        }
+                        if root.font-picker-target != 1: HareSecondaryButton {
+                            text: L10n.btn-inherit-primary;
+                            compact: true;
+                            enabled: root.form-enabled;
+                            clicked => { root.font-picked("__inherit__"); }
+                        }
+                        HareSecondaryButton {
+                            text: L10n.btn-refresh-fonts;
+                            compact: true;
+                            enabled: root.form-enabled;
+                            clicked => { root.font-refresh-clicked(); }
+                        }
+                        HareSecondaryButton {
+                            text: L10n.btn-collapse;
+                            compact: true;
+                            enabled: root.interactive;
+                            clicked => { root.close-font-picker(); }
+                        }
+                    }
+                    if root.narrow: VerticalLayout {
+                        spacing: 8px;
+                        LineEdit {
+                            height: Theme.control-h;
+                            placeholder-text: L10n.ap-font-search-ph;
+                            text <=> root.font-query;
+                            enabled: root.form-enabled;
+                            accessible-label: L10n.ap-font-search-ph;
+                            edited(t) => { root.font-query-edited(t); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            if root.font-picker-target != 1: HareSecondaryButton {
+                                text: L10n.btn-inherit-primary;
+                                compact: true;
+                                enabled: root.form-enabled;
+                                clicked => { root.font-picked("__inherit__"); }
+                            }
+                            HareSecondaryButton {
+                                text: L10n.btn-refresh-fonts;
+                                compact: true;
+                                enabled: root.form-enabled;
+                                clicked => { root.font-refresh-clicked(); }
+                            }
+                            HareSecondaryButton {
+                                text: L10n.btn-collapse;
+                                compact: true;
+                                enabled: root.interactive;
+                                clicked => { root.close-font-picker(); }
+                            }
+                        }
+                    }
+
+                    ListView {
+                        height: 200px;
+                        for item in root.fonts: Rectangle {
+                            height: 36px;
+                            background: ft.has-hover ? Theme.bg-hover : transparent;
+                            border-radius: Theme.radius-sm;
+                            border-width: ff.has-focus ? 2px : 0px;
+                            border-color: Theme.accent-primary;
+                            accessible-role: button;
+                            accessible-label: item.display-name;
+                            ff := FocusScope {
+                                enabled: root.form-enabled;
+                                key-pressed(event) => {
+                                    if (event.text == " " || event.text == "\n") {
+                                        root.font-picked(item.english-name != "" ? item.english-name : item.display-name);
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                            ft := TouchArea {
+                                enabled: root.form-enabled;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    ff.focus();
+                                    root.font-picked(item.english-name != "" ? item.english-name : item.display-name);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: space-between;
+                                Text { text: item.display-name; color: Theme.fg-primary; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                                if item.english-name != "" && item.english-name != item.display-name: Text {
+                                    text: item.english-name;
+                                    color: Theme.fg-secondary;
+                                    font-family: Theme.font-mono;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.fonts.length == 0 && !root.font-loading: Text {
+                        text: L10n.ap-font-empty;
+                        color: Theme.fg-secondary;
+                        font-size: 12px;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                HareSecondaryButton {
+                    text: root.raw-fonts-expanded ? L10n.ap-font-raw-collapse : L10n.ap-font-raw-expand;
+                    compact: true;
+                    enabled: root.interactive;
+                    clicked => { root.raw-fonts-expanded = !root.raw-fonts-expanded; }
+                }
+            }
+
+            if root.raw-fonts-expanded: VerticalLayout {
+                spacing: 8px;
+                MetricInputField { label: "style/font_face"; value <=> root.raw-font-face; mono: true; enabled: root.form-enabled; committed(v) => { root.field-edited("font_face", v); } }
+                MetricInputField { label: "style/label_font_face"; value <=> root.raw-label-font-face; mono: true; enabled: root.form-enabled; committed(v) => { root.field-edited("label_font_face", v); } }
+                MetricInputField { label: "style/comment_font_face"; value <=> root.raw-comment-font-face; mono: true; enabled: root.form-enabled; committed(v) => { root.field-edited("comment_font_face", v); } }
+            }
+        }
+    }
+
+    // Basic layout & metrics card
+    HareCard {
+        VerticalLayout {
+            padding: root.compact ? 12px : 16px;
+            spacing: 12px;
+
+            Text { text: L10n.ap-layout-title; color: Theme.fg-primary; font-size: Theme.type-section-title; font-weight: 600; }
+
+            if !root.narrow: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-layout-type; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                        SyncedComboBox {
+                            min-width: 0px;
+                            height: Theme.control-h;
+                            model: root.layout-type-labels;
+                            authoritative-index: root.layout-type-index;
+                            sync-generation: root.sync-generation;
+                            enabled: root.form-enabled;
+                            accessible-label: L10n.lbl-layout-type;
+                            focus-id: "ap-layout-type";
+                            focus-target: root.focus-target;
+                            focus-gen: root.focus-gen;
+                            focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                            selected(_) => { root.layout-type-selected(self.current-index); }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 4px;
+                        Text { text: L10n.lbl-align-type; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                        SyncedComboBox {
+                            min-width: 0px;
+                            height: Theme.control-h;
+                            model: root.align-type-labels;
+                            authoritative-index: root.align-type-index;
+                            sync-generation: root.sync-generation;
+                            enabled: root.form-enabled;
+                            accessible-label: L10n.lbl-align-type;
+                            selected(_) => { root.align-type-selected(self.current-index); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    min-width: 0px;
+                    spacing: 4px;
+                    Text { text: L10n.lbl-preedit-type; color: Theme.fg-secondary; font-size: 12px; overflow: elide; }
+                    SyncedComboBox {
+                        min-width: 0px;
+                        height: Theme.control-h;
+                        model: root.preedit-type-labels;
+                        authoritative-index: root.preedit-type-index;
+                        sync-generation: root.sync-generation;
+                        enabled: root.form-enabled;
+                        accessible-label: L10n.lbl-preedit-type;
+                        selected(_) => { root.preedit-type-selected(self.current-index); }
+                    }
+                }
+            }
+
+            if root.narrow: VerticalLayout {
+                spacing: 8px;
+                Text { text: L10n.lbl-layout-type; color: Theme.fg-secondary; font-size: 12px; }
+                SyncedComboBox { height: Theme.control-h; model: root.layout-type-labels; authoritative-index: root.layout-type-index; sync-generation: root.sync-generation; enabled: root.form-enabled; accessible-label: L10n.lbl-layout-type; focus-id: "ap-layout-type"; focus-target: root.focus-target; focus-gen: root.focus-gen; focus-handled(id, ok) => { root.focus-handled(id, ok); } selected(_) => { root.layout-type-selected(self.current-index); } }
+                Text { text: L10n.lbl-align-type; color: Theme.fg-secondary; font-size: 12px; }
+                SyncedComboBox { height: Theme.control-h; model: root.align-type-labels; authoritative-index: root.align-type-index; sync-generation: root.sync-generation; enabled: root.form-enabled; accessible-label: L10n.lbl-align-type; selected(_) => { root.align-type-selected(self.current-index); } }
+                Text { text: L10n.lbl-preedit-type; color: Theme.fg-secondary; font-size: 12px; }
+                SyncedComboBox { height: Theme.control-h; model: root.preedit-type-labels; authoritative-index: root.preedit-type-index; sync-generation: root.sync-generation; enabled: root.form-enabled; accessible-label: L10n.lbl-preedit-type; selected(_) => { root.preedit-type-selected(self.current-index); } }
+            }
+
+            if !root.narrow: HorizontalLayout {
+                spacing: 16px;
+                HareCheckBox {
+                    text: L10n.lbl-inline-preedit;
+                    checked <=> root.inline-preedit;
+                    enabled: root.form-enabled;
+                    toggled => { root.bool-toggled("inline_preedit", self.checked); }
+                }
+                HareCheckBox {
+                    text: L10n.lbl-vertical-reverse;
+                    checked <=> root.vertical-auto-reverse;
+                    enabled: root.form-enabled;
+                    toggled => { root.bool-toggled("vertical_auto_reverse", self.checked); }
+                }
+            }
+            if root.narrow: VerticalLayout {
+                spacing: 8px;
+                HareCheckBox {
+                    text: L10n.lbl-inline-preedit;
+                    checked <=> root.inline-preedit;
+                    enabled: root.form-enabled;
+                    toggled => { root.bool-toggled("inline_preedit", self.checked); }
+                }
+                HareCheckBox {
+                    text: L10n.lbl-vertical-reverse;
+                    checked <=> root.vertical-auto-reverse;
+                    enabled: root.form-enabled;
+                    toggled => { root.bool-toggled("vertical_auto_reverse", self.checked); }
+                }
+            }
+
+            // 3x3 core metrics grid (1280 wide)
+            if !root.narrow: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-corner-radius; value <=> root.corner-radius; error-text: root.err-corner-radius; enabled: root.form-enabled; committed(v) => { root.field-edited("corner_radius", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-hilited-radius; value <=> root.hilited-corner-radius; enabled: root.form-enabled; committed(v) => { root.field-edited("hilited_corner_radius", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-border-w; value <=> root.style-border-width; error-text: root.err-border-width; enabled: root.form-enabled; committed(v) => { root.field-edited("border", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-margin-x; value <=> root.margin-x; enabled: root.form-enabled; committed(v) => { root.field-edited("margin_x", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-margin-y; value <=> root.margin-y; enabled: root.form-enabled; committed(v) => { root.field-edited("margin_y", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-cand-spacing; value <=> root.candidate-spacing; enabled: root.form-enabled; committed(v) => { root.field-edited("candidate_spacing", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-spacing; value <=> root.spacing-val; enabled: root.form-enabled; committed(v) => { root.field-edited("spacing", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-hilite-spacing; value <=> root.hilite-spacing; enabled: root.form-enabled; committed(v) => { root.field-edited("hilite_spacing", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-shadow-radius; value <=> root.shadow-radius; enabled: root.form-enabled; committed(v) => { root.field-edited("shadow_radius", v); } }
+                }
+            }
+
+            // 2x5 core metrics grid (920 split / 680 compact)
+            if root.narrow: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-corner-radius; value <=> root.corner-radius; error-text: root.err-corner-radius; enabled: root.form-enabled; committed(v) => { root.field-edited("corner_radius", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-hilited-radius; value <=> root.hilited-corner-radius; enabled: root.form-enabled; committed(v) => { root.field-edited("hilited_corner_radius", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-border-w; value <=> root.style-border-width; error-text: root.err-border-width; enabled: root.form-enabled; committed(v) => { root.field-edited("border", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-margin-x; value <=> root.margin-x; enabled: root.form-enabled; committed(v) => { root.field-edited("margin_x", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-margin-y; value <=> root.margin-y; enabled: root.form-enabled; committed(v) => { root.field-edited("margin_y", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-cand-spacing; value <=> root.candidate-spacing; enabled: root.form-enabled; committed(v) => { root.field-edited("candidate_spacing", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-spacing; value <=> root.spacing-val; enabled: root.form-enabled; committed(v) => { root.field-edited("spacing", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-hilite-spacing; value <=> root.hilite-spacing; enabled: root.form-enabled; committed(v) => { root.field-edited("hilite_spacing", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-shadow-radius; value <=> root.shadow-radius; enabled: root.form-enabled; committed(v) => { root.field-edited("shadow_radius", v); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                HareSecondaryButton {
+                    text: root.more-metrics-expanded ? L10n.ap-more-collapse : L10n.ap-more-expand;
+                    compact: true;
+                    enabled: root.interactive;
+                    clicked => { root.more-metrics-expanded = !root.more-metrics-expanded; }
+                }
+            }
+
+            if root.more-metrics-expanded: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-hilite-pad-x; value <=> root.hilite-padding-x; enabled: root.form-enabled; committed(v) => { root.field-edited("hilite_padding_x", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-hilite-pad-y; value <=> root.hilite-padding-y; enabled: root.form-enabled; committed(v) => { root.field-edited("hilite_padding_y", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-shadow-off-x; value <=> root.shadow-offset-x; enabled: root.form-enabled; committed(v) => { root.field-edited("shadow_offset_x", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-shadow-off-y; value <=> root.shadow-offset-y; enabled: root.form-enabled; committed(v) => { root.field-edited("shadow_offset_y", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-min-width; value <=> root.style-min-width; enabled: root.form-enabled; committed(v) => { root.field-edited("min_width", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-min-height; value <=> root.style-min-height; enabled: root.form-enabled; committed(v) => { root.field-edited("min_height", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-max-width; value <=> root.style-max-width; enabled: root.form-enabled; committed(v) => { root.field-edited("max_width", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-max-height; value <=> root.style-max-height; enabled: root.form-enabled; committed(v) => { root.field-edited("max_height", v); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-label-format; value <=> root.label-format; mono: true; enabled: root.form-enabled; committed(v) => { root.field-edited("label_format", v); } }
+                    MetricInputField { horizontal-stretch: 1; label: L10n.lbl-mark-text; value <=> root.mark-text; enabled: root.form-enabled; committed(v) => { root.field-edited("mark_text", v); } }
+                }
+            }
+        }
+    }
+
+    if root.compact && root.has-active-skin: HareCard {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text { text: L10n.ap-active-skin-card; color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+            if root.active-skin-id != "": Text { text: root.active-skin-id; color: Theme.fg-secondary; font-family: Theme.font-mono; font-size: 12px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                HareSecondaryButton { text: L10n.btn-use-plain-clear; compact: true; enabled: root.interactive && !root.busy; clicked => { root.clear-skin-clicked(); } }
+                HareSecondaryButton { text: L10n.btn-edit-skin; compact: true; enabled: root.interactive && !root.busy; clicked => { root.edit-active-skin(); } }
+            }
+        }
+    }
+
+    if root.compact && root.schema-override-applied: HareCard {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text { text: L10n.ap-schema-override-card + (root.schema-override-name != "" ? (" (" + root.schema-override-name + ")") : ""); color: Theme.fg-primary; font-size: 12px; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                HareChip { label: L10n.ap-preview-scope-base; selected: root.preview-scope-index == 0; enabled: root.interactive; clicked => { root.preview-scope-changed(0); } }
+                HareChip { label: L10n.ap-preview-scope-schema; selected: root.preview-scope-index == 1; enabled: root.interactive; clicked => { root.preview-scope-changed(1); } }
+            }
+        }
+    }
+}
+
+export component AppearanceStyleView inherits Rectangle {
+    in property <bool> compact: false;
+    in property <bool> wide: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <int> sync-generation: 0;
+
+    in property <bool> recovery-locked: false;
+    in property <string> recovery-backup-path: "";
+    in property <bool> drift-locked: false;
+    in property <bool> conflict-locked: false;
+    in property <string> conflict-owner: "";
+    in property <bool> conflict-reload-required: false;
+    in property <bool> reload-pending: false;
+    in property <bool> reload-failed: false;
+
+    in-out property <string> scheme-filter: "";
+    in property <int> scheme-count: 0;
+    in property <[string]> light-scheme-labels: [];
+    in-out property <int> light-scheme-index: 0;
+    in property <[string]> dark-scheme-labels: [];
+    in-out property <int> dark-scheme-index: 0;
+    in property <bool> light-scheme-missing: false;
+    in property <bool> dark-scheme-missing: false;
+
+    in property <string> primary-font-label: "";
+    in-out property <string> primary-font-point: "14";
+    in property <string> label-font-label: "";
+    in-out property <string> label-font-point: "";
+    in property <string> comment-font-label: "";
+    in-out property <string> comment-font-point: "";
+    in-out property <string> raw-font-face: "";
+    in-out property <string> raw-label-font-face: "";
+    in-out property <string> raw-comment-font-face: "";
+
+    in property <int> font-picker-target: 0;
+    in-out property <string> font-query: "";
+    in property <[AppearanceFontItem]> fonts: [];
+    in property <bool> font-loading: false;
+
+    in property <[string]> layout-type-labels: [];
+    in-out property <int> layout-type-index: 0;
+    in property <[string]> align-type-labels: [];
+    in-out property <int> align-type-index: 1;
+    in property <[string]> preedit-type-labels: [];
+    in-out property <int> preedit-type-index: 0;
+    in-out property <bool> inline-preedit: false;
+    in-out property <bool> vertical-auto-reverse: false;
+
+    in-out property <string> corner-radius: "4";
+    in-out property <string> hilited-corner-radius: "4";
+    in-out property <string> style-border-width: "3";
+    in-out property <string> margin-x: "12";
+    in-out property <string> margin-y: "12";
+    in-out property <string> candidate-spacing: "5";
+    in-out property <string> spacing: "10";
+    in-out property <string> hilite-spacing: "4";
+    in-out property <string> shadow-radius: "0";
+    in-out property <string> hilite-padding-x: "2";
+    in-out property <string> hilite-padding-y: "2";
+    in-out property <string> shadow-offset-x: "4";
+    in-out property <string> shadow-offset-y: "4";
+    in-out property <string> style-min-width: "160";
+    in-out property <string> style-min-height: "0";
+    in-out property <string> style-max-width: "0";
+    in-out property <string> style-max-height: "0";
+    in-out property <string> label-format: "%s.";
+    in-out property <string> mark-text: "";
+
+    in property <string> err-font-point: "";
+    in property <string> err-corner-radius: "";
+    in property <string> err-border-width: "";
+
+    in property <int> preview-theme-index: 0;
+    in property <int> preview-mode-index: 0;
+    in property <int> preview-scope-index: 0;
+    in property <int> preview-dpi: 96;
+    in property <string> resolved-scheme-id: "";
+    in property <bool> dark-fallback-to-light: false;
+    in property <bool> skin-fallback-warning: false;
+    in property <bool> preview-loading: false;
+    in property <bool> preview-has-image: false;
+    in property <image> preview-image;
+    in property <int> preview-px-width: 0;
+    in property <int> preview-px-height: 0;
+    in property <image> checkerboard-image;
+    in property <bool> has-active-skin: false;
+    in property <string> active-skin-id: "";
+    in property <bool> schema-override-applied: false;
+    in property <string> schema-override-name: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+
+    in-out property <bool> raw-fonts-expanded: false;
+    in-out property <bool> more-metrics-expanded: false;
+    in-out property <bool> preview-drawer-open: true;
+
+    callback focus-handled(string, bool);
+
+    callback reload-disk();
+    callback copy-path(string);
+    callback goto-skins();
+    callback edit-active-skin();
+    callback clear-skin-clicked();
+
+    callback scheme-filter-edited(string);
+    callback light-scheme-selected(int);
+    callback dark-scheme-selected(int);
+
+    callback open-font-picker(int);
+    callback close-font-picker();
+    callback font-query-edited(string);
+    callback font-refresh-clicked();
+    callback font-picked(string);
+    callback inherit-font(int);
+    callback field-edited(string, string);
+    callback layout-type-selected(int);
+    callback align-type-selected(int);
+    callback preedit-type-selected(int);
+    callback bool-toggled(string, bool);
+
+    callback preview-theme-changed(int);
+    callback preview-mode-changed(int);
+    callback preview-scope-changed(int);
+
+    private property <bool> form-enabled: root.interactive && !root.busy && !root.recovery-locked && !root.drift-locked && !root.conflict-locked && !root.conflict-reload-required;
+    private property <length> split-w: root.wide ? min(1040px, root.width - 48px) : (root.width - (root.compact ? 32px : 48px));
+    private property <length> scroll-for-target:
+        (root.focus-target == "ap-font-point" || root.focus-target == "ap-label-font-point" ||
+         root.focus-target == "ap-comment-font-point" || root.focus-target == "ap-font-face") ? -200px :
+        root.focus-target == "ap-layout-type" ? -460px : 0px;
+
+    background: transparent;
+
+    // 920 / 1280: centered proportional 7/12 scroll form + 5/12 sticky preview column
+    if !root.compact: HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        alignment: root.wide ? center : stretch;
+
+        ap-split-sv := FocusScrollView {
+            width: (root.split-w - 16px) * 7 / 12;
+            horizontal-stretch: 0;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            content-width: self.visible-width;
+            requested-scroll-y: root.scroll-for-target;
+            scroll-gen: root.focus-gen;
+
+            AppearanceFormBody {
+                width: max(120px, ap-split-sv.visible-width - 16px);
+                compact: false;
+                narrow: !root.wide;
+                busy: root.busy;
+                interactive: root.interactive;
+                form-enabled: root.form-enabled;
+                sync-generation: root.sync-generation;
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                recovery-locked: root.recovery-locked;
+                recovery-backup-path: root.recovery-backup-path;
+                drift-locked: root.drift-locked;
+                conflict-locked: root.conflict-locked;
+                conflict-reload-required: root.conflict-reload-required;
+                reload-pending: root.reload-pending;
+                reload-failed: root.reload-failed;
+                scheme-filter <=> root.scheme-filter;
+                scheme-count: root.scheme-count;
+                light-scheme-labels: root.light-scheme-labels;
+                light-scheme-index <=> root.light-scheme-index;
+                dark-scheme-labels: root.dark-scheme-labels;
+                dark-scheme-index <=> root.dark-scheme-index;
+                light-scheme-missing: root.light-scheme-missing;
+                dark-scheme-missing: root.dark-scheme-missing;
+                primary-font-label: root.primary-font-label;
+                primary-font-point <=> root.primary-font-point;
+                label-font-label: root.label-font-label;
+                label-font-point <=> root.label-font-point;
+                comment-font-label: root.comment-font-label;
+                comment-font-point <=> root.comment-font-point;
+                raw-font-face <=> root.raw-font-face;
+                raw-label-font-face <=> root.raw-label-font-face;
+                raw-comment-font-face <=> root.raw-comment-font-face;
+                font-picker-target: root.font-picker-target;
+                font-query <=> root.font-query;
+                fonts: root.fonts;
+                font-loading: root.font-loading;
+                layout-type-labels: root.layout-type-labels;
+                layout-type-index <=> root.layout-type-index;
+                align-type-labels: root.align-type-labels;
+                align-type-index <=> root.align-type-index;
+                preedit-type-labels: root.preedit-type-labels;
+                preedit-type-index <=> root.preedit-type-index;
+                inline-preedit <=> root.inline-preedit;
+                vertical-auto-reverse <=> root.vertical-auto-reverse;
+                corner-radius <=> root.corner-radius;
+                hilited-corner-radius <=> root.hilited-corner-radius;
+                style-border-width <=> root.style-border-width;
+                margin-x <=> root.margin-x;
+                margin-y <=> root.margin-y;
+                candidate-spacing <=> root.candidate-spacing;
+                spacing-val <=> root.spacing;
+                hilite-spacing <=> root.hilite-spacing;
+                shadow-radius <=> root.shadow-radius;
+                hilite-padding-x <=> root.hilite-padding-x;
+                hilite-padding-y <=> root.hilite-padding-y;
+                shadow-offset-x <=> root.shadow-offset-x;
+                shadow-offset-y <=> root.shadow-offset-y;
+                style-min-width <=> root.style-min-width;
+                style-min-height <=> root.style-min-height;
+                style-max-width <=> root.style-max-width;
+                style-max-height <=> root.style-max-height;
+                label-format <=> root.label-format;
+                mark-text <=> root.mark-text;
+                err-font-point: root.err-font-point;
+                err-corner-radius: root.err-corner-radius;
+                err-border-width: root.err-border-width;
+                has-active-skin: root.has-active-skin;
+                active-skin-id: root.active-skin-id;
+                schema-override-applied: root.schema-override-applied;
+                schema-override-name: root.schema-override-name;
+                preview-scope-index: root.preview-scope-index;
+                raw-fonts-expanded <=> root.raw-fonts-expanded;
+                more-metrics-expanded <=> root.more-metrics-expanded;
+                reload-disk => { root.reload-disk(); }
+                copy-path(v) => { root.copy-path(v); }
+                goto-skins => { root.goto-skins(); }
+                edit-active-skin => { root.edit-active-skin(); }
+                clear-skin-clicked => { root.clear-skin-clicked(); }
+                preview-scope-changed(i) => { root.preview-scope-changed(i); }
+                scheme-filter-edited(q) => { root.scheme-filter-edited(q); }
+                light-scheme-selected(i) => { root.light-scheme-selected(i); }
+                dark-scheme-selected(i) => { root.dark-scheme-selected(i); }
+                open-font-picker(t) => { root.open-font-picker(t); }
+                close-font-picker => { root.close-font-picker(); }
+                font-query-edited(q) => { root.font-query-edited(q); }
+                font-refresh-clicked => { root.font-refresh-clicked(); }
+                font-picked(f) => { root.font-picked(f); }
+                inherit-font(t) => { root.inherit-font(t); }
+                field-edited(id, v) => { root.field-edited(id, v); }
+                layout-type-selected(i) => { root.layout-type-selected(i); }
+                align-type-selected(i) => { root.align-type-selected(i); }
+                preedit-type-selected(i) => { root.preedit-type-selected(i); }
+                bool-toggled(id, b) => { root.bool-toggled(id, b); }
+            }
+        }
+
+        // Right sticky Direct2D preview column
+        VerticalLayout {
+            width: (root.split-w - 16px) * 5 / 12;
+            horizontal-stretch: 0;
+            alignment: start;
+
+            PreviewPanel {
+                compact: false;
+                narrow-controls: !root.wide;
+                interactive: root.interactive;
+                busy: root.busy;
+                preview-theme-index: root.preview-theme-index;
+                preview-mode-index: root.preview-mode-index;
+                preview-scope-index: root.preview-scope-index;
+                preview-dpi: root.preview-dpi;
+                resolved-scheme-id: root.resolved-scheme-id;
+                dark-fallback-to-light: root.dark-fallback-to-light;
+                skin-fallback-warning: root.skin-fallback-warning;
+                preview-loading: root.preview-loading;
+                preview-has-image: root.preview-has-image;
+                preview-image: root.preview-image;
+                preview-px-width: root.preview-px-width;
+                preview-px-height: root.preview-px-height;
+                checkerboard-image: root.checkerboard-image;
+                has-active-skin: root.has-active-skin;
+                active-skin-id: root.active-skin-id;
+                schema-override-applied: root.schema-override-applied;
+                schema-override-name: root.schema-override-name;
+                theme-changed(i) => { root.preview-theme-changed(i); }
+                mode-changed(i) => { root.preview-mode-changed(i); }
+                scope-changed(i) => { root.preview-scope-changed(i); }
+                clear-skin-clicked => { root.clear-skin-clicked(); }
+                edit-skin-clicked => { root.edit-active-skin(); }
+            }
+        }
+    }
+
+    // 680px compact: collapsible top preview drawer + full feature single-column scroll form
+    if root.compact: VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        PreviewPanel {
+            compact: true;
+            narrow-controls: true;
+            interactive: root.interactive;
+            busy: root.busy;
+            preview-drawer-open: root.preview-drawer-open;
+            preview-theme-index: root.preview-theme-index;
+            preview-mode-index: root.preview-mode-index;
+            preview-scope-index: root.preview-scope-index;
+            preview-dpi: root.preview-dpi;
+            resolved-scheme-id: root.resolved-scheme-id;
+            dark-fallback-to-light: root.dark-fallback-to-light;
+            skin-fallback-warning: root.skin-fallback-warning;
+            preview-loading: root.preview-loading;
+            preview-has-image: root.preview-has-image;
+            preview-image: root.preview-image;
+            preview-px-width: root.preview-px-width;
+            preview-px-height: root.preview-px-height;
+            checkerboard-image: root.checkerboard-image;
+            has-active-skin: root.has-active-skin;
+            active-skin-id: root.active-skin-id;
+            schema-override-applied: root.schema-override-applied;
+            schema-override-name: root.schema-override-name;
+            toggle-drawer => { root.preview-drawer-open = !root.preview-drawer-open; }
+            theme-changed(i) => { root.preview-theme-changed(i); }
+            mode-changed(i) => { root.preview-mode-changed(i); }
+            scope-changed(i) => { root.preview-scope-changed(i); }
+            clear-skin-clicked => { root.clear-skin-clicked(); }
+            edit-skin-clicked => { root.edit-active-skin(); }
+        }
+
+        ap-compact-sv := FocusScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            content-width: self.visible-width;
+            requested-scroll-y: root.scroll-for-target;
+            scroll-gen: root.focus-gen;
+
+            AppearanceFormBody {
+                width: max(120px, ap-compact-sv.visible-width - 12px);
+                compact: true;
+                narrow: true;
+                busy: root.busy;
+                interactive: root.interactive;
+                form-enabled: root.form-enabled;
+                sync-generation: root.sync-generation;
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                recovery-locked: root.recovery-locked;
+                recovery-backup-path: root.recovery-backup-path;
+                drift-locked: root.drift-locked;
+                conflict-locked: root.conflict-locked;
+                conflict-reload-required: root.conflict-reload-required;
+                reload-pending: root.reload-pending;
+                reload-failed: root.reload-failed;
+                scheme-filter <=> root.scheme-filter;
+                scheme-count: root.scheme-count;
+                light-scheme-labels: root.light-scheme-labels;
+                light-scheme-index <=> root.light-scheme-index;
+                dark-scheme-labels: root.dark-scheme-labels;
+                dark-scheme-index <=> root.dark-scheme-index;
+                light-scheme-missing: root.light-scheme-missing;
+                dark-scheme-missing: root.dark-scheme-missing;
+                primary-font-label: root.primary-font-label;
+                primary-font-point <=> root.primary-font-point;
+                label-font-label: root.label-font-label;
+                label-font-point <=> root.label-font-point;
+                comment-font-label: root.comment-font-label;
+                comment-font-point <=> root.comment-font-point;
+                raw-font-face <=> root.raw-font-face;
+                raw-label-font-face <=> root.raw-label-font-face;
+                raw-comment-font-face <=> root.raw-comment-font-face;
+                font-picker-target: root.font-picker-target;
+                font-query <=> root.font-query;
+                fonts: root.fonts;
+                font-loading: root.font-loading;
+                layout-type-labels: root.layout-type-labels;
+                layout-type-index <=> root.layout-type-index;
+                align-type-labels: root.align-type-labels;
+                align-type-index <=> root.align-type-index;
+                preedit-type-labels: root.preedit-type-labels;
+                preedit-type-index <=> root.preedit-type-index;
+                inline-preedit <=> root.inline-preedit;
+                vertical-auto-reverse <=> root.vertical-auto-reverse;
+                corner-radius <=> root.corner-radius;
+                hilited-corner-radius <=> root.hilited-corner-radius;
+                style-border-width <=> root.style-border-width;
+                margin-x <=> root.margin-x;
+                margin-y <=> root.margin-y;
+                candidate-spacing <=> root.candidate-spacing;
+                spacing-val <=> root.spacing;
+                hilite-spacing <=> root.hilite-spacing;
+                shadow-radius <=> root.shadow-radius;
+                hilite-padding-x <=> root.hilite-padding-x;
+                hilite-padding-y <=> root.hilite-padding-y;
+                shadow-offset-x <=> root.shadow-offset-x;
+                shadow-offset-y <=> root.shadow-offset-y;
+                style-min-width <=> root.style-min-width;
+                style-min-height <=> root.style-min-height;
+                style-max-width <=> root.style-max-width;
+                style-max-height <=> root.style-max-height;
+                label-format <=> root.label-format;
+                mark-text <=> root.mark-text;
+                err-font-point: root.err-font-point;
+                err-corner-radius: root.err-corner-radius;
+                err-border-width: root.err-border-width;
+                has-active-skin: root.has-active-skin;
+                active-skin-id: root.active-skin-id;
+                schema-override-applied: root.schema-override-applied;
+                schema-override-name: root.schema-override-name;
+                preview-scope-index: root.preview-scope-index;
+                raw-fonts-expanded <=> root.raw-fonts-expanded;
+                more-metrics-expanded <=> root.more-metrics-expanded;
+                reload-disk => { root.reload-disk(); }
+                copy-path(v) => { root.copy-path(v); }
+                goto-skins => { root.goto-skins(); }
+                edit-active-skin => { root.edit-active-skin(); }
+                clear-skin-clicked => { root.clear-skin-clicked(); }
+                preview-scope-changed(i) => { root.preview-scope-changed(i); }
+                scheme-filter-edited(q) => { root.scheme-filter-edited(q); }
+                light-scheme-selected(i) => { root.light-scheme-selected(i); }
+                dark-scheme-selected(i) => { root.dark-scheme-selected(i); }
+                open-font-picker(t) => { root.open-font-picker(t); }
+                close-font-picker => { root.close-font-picker(); }
+                font-query-edited(q) => { root.font-query-edited(q); }
+                font-refresh-clicked => { root.font-refresh-clicked(); }
+                font-picked(f) => { root.font-picked(f); }
+                inherit-font(t) => { root.inherit-font(t); }
+                field-edited(id, v) => { root.field-edited(id, v); }
+                layout-type-selected(i) => { root.layout-type-selected(i); }
+                align-type-selected(i) => { root.align-type-selected(i); }
+                preedit-type-selected(i) => { root.preedit-type-selected(i); }
+                bool-toggled(id, b) => { root.bool-toggled(id, b); }
+            }
+        }
+    }
+}

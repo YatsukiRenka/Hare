@@ -1,0 +1,2254 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Yatsuki Renka
+
+import { ComboBox, Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "Tokens.slint";
+import { L10n } from "L10n.slint";
+import {
+    HareBadge,
+    HareBanner,
+    HareCard,
+    HareChip,
+    HareConfirmModal,
+    HareDangerButton,
+    HarePrimaryButton,
+    HareSecondaryButton,
+} from "Components.slint";
+import { CloudSyncView } from "CloudSyncView.slint";
+import { DictItemData, DictionaryView } from "DictionaryView.slint";
+import {
+    AvailableSchemaRow,
+    EnabledSchemaRow,
+    ExternalToolRow,
+    HotkeyChipData,
+    PageSizeOverrideRow,
+    SchemasView,
+} from "SchemasView.slint";
+import { PluginLuaRow, PluginSwitchRow, PluginsView } from "PluginsView.slint";
+import { AppearanceFontItem, AppearanceStyleView } from "AppearanceStyleView.slint";
+import { SkinCatalogCardData, SkinsCatalogView } from "SkinsCatalogView.slint";
+import { SkinAssetItem, SkinEditorView, SkinSpriteSlotItem } from "SkinEditorView.slint";
+import { GeneralDescriptorRow, GeneralSettingsView } from "GeneralSettingsView.slint";
+import { AdvancedEditorView } from "AdvancedEditorView.slint";
+import { ImportCategoryRow, ImportDetailItem, ImportView } from "ImportView.slint";
+
+export {
+    Theme,
+    L10n,
+    DictItemData,
+    EnabledSchemaRow,
+    AvailableSchemaRow,
+    HotkeyChipData,
+    PageSizeOverrideRow,
+    ExternalToolRow,
+    PluginSwitchRow,
+    PluginLuaRow,
+    AppearanceFontItem,
+    SkinCatalogCardData,
+    SkinAssetItem,
+    SkinSpriteSlotItem,
+    GeneralDescriptorRow,
+    ImportCategoryRow,
+    ImportDetailItem,
+}
+
+component ShellNavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> dirty: false;
+    in property <bool> compact: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: compact ? 32px : 36px;
+    border-radius: Theme.radius-sm;
+    background: active ? Theme.bg-selected : (touch.has-hover && enabled ? Theme.bg-hover : transparent);
+    border-width: focus.has-focus ? 2px : (Theme.high-contrast && active ? 1px : 0px);
+    border-color: focus.has-focus ? Theme.accent-primary : Theme.fg-primary;
+
+    accessible-role: tab;
+    accessible-label: label + (active ? (", " + L10n.a11y-selected) : "") + (dirty ? (", " + L10n.dirty-badge) : "");
+    accessible-enabled: enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: compact ? 8px : 12px;
+        padding-right: compact ? 8px : 12px;
+        spacing: 8px;
+        alignment: start;
+
+        if !compact: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 3px;
+                height: 16px;
+                border-radius: 2px;
+                background: active ? (Theme.high-contrast ? Theme.fg-on-selected : Theme.accent-primary) : transparent;
+            }
+        }
+
+        Text {
+            text: label;
+            color: active ? Theme.fg-on-selected : Theme.fg-secondary;
+            font-size: compact ? 12px : 13px;
+            font-weight: active ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: compact ? 0 : 1;
+        }
+
+        if dirty: Text {
+            text: Theme.high-contrast ? "[*]" : "●";
+            color: active && Theme.high-contrast ? Theme.fg-on-selected : Theme.status-warn;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    if compact && active: Rectangle {
+        x: 8px;
+        y: parent.height - 2px;
+        width: parent.width - 16px;
+        height: 2px;
+        background: Theme.high-contrast ? Theme.fg-on-selected : Theme.accent-primary;
+    }
+}
+
+component ShellSearchButton inherits Rectangle {
+    in property <string> label;
+    in property <string> accessible-text;
+    in property <bool> compact: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.radius-sm;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.accent-primary : (touch.has-hover && enabled ? Theme.border-strong : Theme.border-subtle);
+    background: touch.has-hover && enabled ? Theme.bg-hover : Theme.bg-surface;
+
+    accessible-role: button;
+    accessible-label: accessible-text;
+    accessible-enabled: enabled;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: compact ? 12px : 8px;
+        padding-right: compact ? 12px : 8px;
+        alignment: compact ? center : start;
+
+        Text {
+            text: root.label;
+            color: Theme.fg-secondary;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component SettingsApp inherits Window {
+    // Route: 0=Cloud, 1=Appearance, 2=Schemas, 3=Plugins, 4=General, 5=Import
+    in-out property <int> active-section: 0;
+    // Subview: 0=none/Style, 1=Schemas -> Dict, 2=Appearance -> Skins Catalog, 3=Appearance -> Skin Editor
+    in-out property <int> active-subview: 0;
+
+    in property <bool> dirty-cloud: false;
+    in property <bool> dirty-appearance: false;
+    in property <bool> dirty-schemas: false;
+    in property <bool> dirty-plugins: false;
+    in property <bool> dirty-general: false;
+    in property <bool> dirty-import: false;
+
+    in property <bool> global-busy: false;
+    in property <string> footer-status: "";
+    in property <string> footer-status-level: ""; // "", "busy", "ok", "warn", "error", "recovery"
+
+    // Band 2 conditional banner
+    in property <bool> banner-visible: false;
+    in property <string> banner-severity: "error";
+    in property <string> banner-message: "";
+    in property <string> banner-detail: "";
+
+    // Multi-tab close modal
+    in property <bool> close-modal-visible: false;
+    in property <string> close-modal-dirty-list: "";
+
+    // Cloud Sync properties
+    in-out property <int> cloud-backend-index: 0;
+    in-out property <string> cloud-local-dir: "";
+    in-out property <string> cloud-endpoint: "";
+    in-out property <string> cloud-bucket: "";
+    in-out property <string> cloud-prefix: "hare/";
+    in-out property <string> cloud-access-key: "";
+    in-out property <string> cloud-secret-key: "";
+    in-out property <string> cloud-dav-url: "";
+    in-out property <string> cloud-dav-username: "";
+    in-out property <string> cloud-dav-password: "";
+    in-out property <string> cloud-worker-url: "";
+    in-out property <string> cloud-worker-token: "";
+    in property <bool> cloud-has-access-key: false;
+    in property <bool> cloud-has-secret-key: false;
+    in property <bool> cloud-has-dav-password: false;
+    in property <bool> cloud-has-worker-token: false;
+    in property <bool> cloud-has-data-key: false;
+    in-out property <string> cloud-interval-text: "60";
+    in-out property <bool> cloud-sync-on-startup: true;
+    in property <bool> cloud-interval-error: false;
+    in-out property <string> cloud-password: "";
+    in-out property <string> cloud-password-confirm: "";
+    in property <bool> cloud-password-error: false;
+    in property <string> cloud-password-error-text: "";
+    in property <string> cloud-installation-id: "";
+    in property <string> cloud-sync-dir: "";
+
+    // Dictionary properties
+    in property <[DictItemData]> dict-items: [];
+    in property <int> dict-count: 0;
+    in property <string> dict-selected: "";
+    in property <string> dict-sync-dir: "";
+    in property <bool> dict-loading: false;
+    in property <bool> dict-confirm-visible: false;
+    in property <bool> dict-confirm-is-import: false;
+    in property <string> dict-confirm-title: "";
+    in property <string> dict-confirm-target: "";
+    in property <string> dict-confirm-file-path: "";
+    in property <bool> dict-has-result: false;
+    in property <bool> dict-result-ok: false;
+    in property <string> dict-result-message: "";
+    in property <string> dict-result-path: "";
+    in property <bool> dict-reload-pending: false;
+    in property <bool> dict-reload-failed: false;
+
+    // Schemas & Deployment properties
+    in property <bool> schemas-fix-order: false;
+    in property <bool> schemas-redeploy-guard-open: false;
+    in property <bool> schemas-recovery-locked: false;
+    in property <string> schemas-recovery-backup-path: "";
+    in property <bool> schemas-drift-locked: false;
+    in property <bool> schemas-conflict-locked: false;
+    in property <string> schemas-conflict-owner: "";
+    in property <bool> schemas-conflict-reload-required: false;
+    in property <bool> schemas-reload-pending: false;
+    in property <bool> schemas-reload-failed: false;
+    in property <[EnabledSchemaRow]> schemas-enabled: [];
+    in property <int> schemas-enabled-count: 0;
+    in property <[AvailableSchemaRow]> schemas-available: [];
+    in property <int> schemas-available-count: 0;
+    in-out property <string> schemas-search-query: "";
+    in property <string> schemas-detail-id: "";
+    in property <string> schemas-detail-name: "";
+    in property <string> schemas-detail-version: "";
+    in property <string> schemas-detail-author: "";
+    in property <string> schemas-detail-desc: "";
+    in property <[HotkeyChipData]> schemas-hotkeys: [];
+    in-out property <string> schemas-hotkey-input: "";
+    in property <string> schemas-hotkey-error: "";
+    in-out property <bool> schemas-capturing-hotkey: false;
+    in property <int> schemas-page-size: 5;
+    in property <[PageSizeOverrideRow]> schemas-page-size-overrides: [];
+    in property <string> schemas-hare-user-dir: "";
+    in property <[ExternalToolRow]> schemas-tools: [];
+    in property <bool> schemas-tool-confirm-visible: false;
+    in property <string> schemas-tool-confirm-name: "";
+    in property <string> schemas-tool-confirm-exe: "";
+    in property <string> schemas-tool-confirm-target: "";
+
+    // Plugins & Switches properties
+    in property <[string]> plugins-schema-labels: [];
+    in-out property <int> plugins-schema-index: 0;
+    in property <bool> plugins-switch-guard-open: false;
+    in property <string> plugins-pending-schema-name: "";
+    in property <bool> plugins-recovery-locked: false;
+    in property <string> plugins-recovery-backup-path: "";
+    in property <bool> plugins-conflict-reload-required: false;
+    in property <bool> plugins-drift-locked: false;
+    in property <bool> plugins-reload-pending: false;
+    in property <bool> plugins-reload-failed: false;
+    in property <bool> plugins-symbols-editable: false;
+    in property <bool> plugins-symbols-conflict-locked: false;
+    in property <string> plugins-symbols-conflict-owner: "";
+    in property <bool> plugins-symbols-enabled: false;
+    in-out property <int> plugins-symbols-key-index: 2;
+    in property <string> plugins-symbols-key-label: "F8";
+    in property <string> plugins-symbols-key-conflict: "";
+    in property <string> plugins-symbols-ownership-badge: "";
+    in property <string> plugins-target-filename: "";
+    in property <string> plugins-symbols-diagnostic: "";
+    in-out property <string> plugins-search-query: "";
+    in property <int> plugins-filter-kind: 0;
+    in property <int> plugins-count-all: 0;
+    in property <int> plugins-count-switch: 0;
+    in property <int> plugins-count-p: 0;
+    in property <int> plugins-count-f: 0;
+    in property <int> plugins-count-t: 0;
+    in property <bool> plugins-editable: false;
+    in property <bool> plugins-conflict-locked: false;
+    in property <string> plugins-conflict-owner: "";
+    in property <bool> plugins-paired-warning: false;
+    in property <int> plugins-sync-generation: 0;
+    in property <[PluginSwitchRow]> plugins-switches: [];
+    in property <[PluginLuaRow]> plugins-lua: [];
+
+    // Shared checkerboard image (Light/Dark)
+    in property <image> checkerboard-image;
+
+    // Appearance: Style & Fonts properties
+    in property <bool> ap-recovery-locked: false;
+    in property <string> ap-recovery-backup-path: "";
+    in property <bool> ap-drift-locked: false;
+    in property <bool> ap-conflict-locked: false;
+    in property <string> ap-conflict-owner: "";
+    in property <bool> ap-conflict-reload-required: false;
+    in property <bool> ap-reload-pending: false;
+    in property <bool> ap-reload-failed: false;
+    in property <int> ap-sync-generation: 0;
+    in-out property <string> ap-scheme-filter: "";
+    in property <int> ap-scheme-count: 0;
+    in property <[string]> ap-light-scheme-labels: [];
+    in-out property <int> ap-light-scheme-index: 0;
+    in property <[string]> ap-dark-scheme-labels: [];
+    in-out property <int> ap-dark-scheme-index: 0;
+    in property <bool> ap-light-scheme-missing: false;
+    in property <bool> ap-dark-scheme-missing: false;
+    in property <string> ap-primary-font-label: "";
+    in-out property <string> ap-primary-font-point: "14";
+    in property <string> ap-label-font-label: "";
+    in-out property <string> ap-label-font-point: "";
+    in property <string> ap-comment-font-label: "";
+    in-out property <string> ap-comment-font-point: "";
+    in-out property <string> ap-raw-font-face: "";
+    in-out property <string> ap-raw-label-font-face: "";
+    in-out property <string> ap-raw-comment-font-face: "";
+    in property <int> ap-font-picker-target: 0;
+    in-out property <string> ap-font-query: "";
+    in property <[AppearanceFontItem]> ap-fonts: [];
+    in property <bool> ap-font-loading: false;
+    in property <[string]> ap-layout-type-labels: [];
+    in-out property <int> ap-layout-type-index: 0;
+    in property <[string]> ap-align-type-labels: [];
+    in-out property <int> ap-align-type-index: 1;
+    in property <[string]> ap-preedit-type-labels: [];
+    in-out property <int> ap-preedit-type-index: 0;
+    in-out property <bool> ap-inline-preedit: false;
+    in-out property <bool> ap-vertical-auto-reverse: false;
+    in-out property <string> ap-corner-radius: "4";
+    in-out property <string> ap-hilited-corner-radius: "4";
+    in-out property <string> ap-border-width: "3";
+    in-out property <string> ap-margin-x: "12";
+    in-out property <string> ap-margin-y: "12";
+    in-out property <string> ap-candidate-spacing: "5";
+    in-out property <string> ap-spacing: "10";
+    in-out property <string> ap-hilite-spacing: "4";
+    in-out property <string> ap-shadow-radius: "0";
+    in-out property <string> ap-hilite-padding-x: "2";
+    in-out property <string> ap-hilite-padding-y: "2";
+    in-out property <string> ap-shadow-offset-x: "4";
+    in-out property <string> ap-shadow-offset-y: "4";
+    in-out property <string> ap-min-width: "160";
+    in-out property <string> ap-min-height: "0";
+    in-out property <string> ap-max-width: "0";
+    in-out property <string> ap-max-height: "0";
+    in-out property <string> ap-label-format: "%s.";
+    in-out property <string> ap-mark-text: "";
+    in property <string> ap-err-font-point: "";
+    in property <string> ap-err-corner-radius: "";
+    in property <string> ap-err-border-width: "";
+    in property <int> ap-preview-theme-index: 0;
+    in property <int> ap-preview-mode-index: 0;
+    in property <int> ap-preview-scope-index: 0;
+    in property <int> ap-preview-dpi: 96;
+    in property <string> ap-resolved-scheme-id: "";
+    in property <bool> ap-dark-fallback-to-light: false;
+    in property <bool> ap-skin-fallback-warning: false;
+    in property <bool> ap-preview-loading: false;
+    in property <bool> ap-preview-has-image: false;
+    in property <image> ap-preview-image;
+    in property <int> ap-preview-px-width: 0;
+    in property <int> ap-preview-px-height: 0;
+    in property <bool> ap-has-active-skin: false;
+    in property <string> ap-active-skin-id: "";
+    in property <bool> ap-schema-override-applied: false;
+    in property <string> ap-schema-override-name: "";
+    in-out property <bool> ap-raw-fonts-expanded: false;
+    in-out property <bool> ap-more-metrics-expanded: false;
+    in-out property <bool> ap-preview-drawer-open: true;
+
+    // Skins Catalog & Editor properties
+    in property <bool> skins-recovery-locked: false;
+    in property <string> skins-recovery-backup-path: "";
+    in property <bool> skins-drift-locked: false;
+    in property <bool> skins-conflict-locked: false;
+    in property <bool> skins-conflict-reload-required: false;
+    in property <bool> skins-drop-active: false;
+    in property <string> skins-drop-preview-name: "";
+    in property <bool> skins-clear-confirm-open: false;
+    in property <string> skins-delete-confirm-id: "";
+    in property <string> skins-delete-confirm-name: "";
+    in property <bool> skins-delete-confirm-active: false;
+    in property <[SkinCatalogCardData]> skins-cards: [];
+    in property <bool> skins-has-unsaved-draft: false;
+    in property <string> skins-unsaved-draft-name: "";
+    in property <bool> skins-draft-guard-open: false;
+    in property <bool> skin-ed-dirty: false;
+    in property <bool> skin-ed-leave-guard-open: false;
+    in property <bool> skin-ed-can-save-leave: false;
+    in property <bool> skin-ed-shared-readonly: false;
+    in property <bool> skin-ed-editing-dark: false;
+    in-out property <length> skin-ed-scroll-y: 0px;
+    in-out property <int> skin-ed-scroll-gen: 0;
+    in property <string> skin-ed-import-warnings: "";
+    in property <string> skin-ed-id: "";
+    in-out property <string> skin-ed-name: "";
+    in-out property <string> skin-ed-author: "";
+    in property <[SkinAssetItem]> skin-ed-assets: [];
+    in property <bool> skin-ed-bg-dark-overridden: false;
+    in property <string> skin-ed-bg-asset-label: "";
+    in property <int> skin-ed-bg-asset-width: 0;
+    in property <int> skin-ed-bg-asset-height: 0;
+    in property <bool> skin-ed-bg-has-thumb: false;
+    in property <image> skin-ed-bg-thumb-image;
+    in property <int> skin-ed-bg-mode: 0;
+    in property <int> skin-ed-bg-repeat-x: 0;
+    in property <int> skin-ed-bg-repeat-y: 0;
+    in-out property <string> skin-ed-bg-slice-l: "0";
+    in-out property <string> skin-ed-bg-slice-t: "0";
+    in-out property <string> skin-ed-bg-slice-r: "0";
+    in-out property <string> skin-ed-bg-slice-b: "0";
+    in property <bool> skin-ed-slice-invalid: false;
+    in property <string> skin-ed-slice-error: "";
+    in-out property <string> skin-ed-bg-pad-l: "0";
+    in-out property <string> skin-ed-bg-pad-t: "0";
+    in-out property <string> skin-ed-bg-pad-r: "0";
+    in-out property <string> skin-ed-bg-pad-b: "0";
+    in property <bool> skin-ed-sp-dark-overridden: false;
+    in property <[SkinSpriteSlotItem]> skin-ed-sprite-slots: [];
+    in property <int> skin-ed-selected-sprite: 0;
+    in property <string> skin-ed-sp-asset-label: "";
+    in property <int> skin-ed-sp-anchor: 2;
+    in property <int> skin-ed-sp-pivot: 6;
+    in-out property <string> skin-ed-sp-offset-x: "0";
+    in-out property <string> skin-ed-sp-offset-y: "0";
+    in property <int> skin-ed-sp-scale: 1000;
+    in property <int> skin-ed-sp-z: 0;
+    in property <bool> skin-ed-layout-dark-overridden: false;
+    in-out property <bool> skin-ed-layout-expanded: false;
+    in-out property <bool> skin-ed-layout-inline-preedit: false;
+    in-out property <bool> skin-ed-layout-horizontal: false;
+    in-out property <string> skin-ed-layout-font-face: "";
+    in-out property <string> skin-ed-layout-font-point: "";
+    in-out property <string> skin-ed-layout-spacing: "";
+    in-out property <string> skin-ed-layout-cand-spacing: "";
+    in-out property <string> skin-ed-layout-label-format: "";
+    in-out property <string> skin-ed-layout-min-width: "";
+    in-out property <string> skin-ed-layout-min-height: "";
+    in-out property <string> skin-ed-layout-border: "";
+    in-out property <string> skin-ed-layout-round-corner: "";
+    in-out property <string> skin-ed-layout-shadow: "";
+    in property <bool> skin-ed-preview-dark: false;
+    in property <int> skin-ed-zoom-mode: 0;
+    in property <bool> skin-ed-show-guides: true;
+    in property <int> skin-ed-preview-dpi: 96;
+    in property <bool> skin-ed-preview-has-image: false;
+    in property <image> skin-ed-preview-image;
+    in property <int> skin-ed-preview-px-width: 0;
+    in property <int> skin-ed-preview-px-height: 0;
+    in property <bool> skin-ed-has-body-guide: false;
+    in property <float> skin-ed-body-gx: 0.0;
+    in property <float> skin-ed-body-gy: 0.0;
+    in property <float> skin-ed-body-gw: 0.0;
+    in property <float> skin-ed-body-gh: 0.0;
+    in property <bool> skin-ed-has-sprite-guide: false;
+    in property <float> skin-ed-sprite-gx: 0.0;
+    in property <float> skin-ed-sprite-gy: 0.0;
+    in property <float> skin-ed-sprite-gw: 0.0;
+    in property <float> skin-ed-sprite-gh: 0.0;
+    in property <bool> skin-ed-apng-animated: false;
+    in property <bool> skin-ed-apng-playing: false;
+    in property <int> skin-ed-apng-frame-index: 0;
+    in property <int> skin-ed-apng-frame-count: 1;
+    in property <int> skin-ed-apng-frame-delay-ms: 0;
+    in-out property <bool> skin-ed-drawer-open: true;
+    in property <int> skins-sync-generation: 0;
+
+    // Phase 4: General Settings (Common & Search)
+    in property <int> gen-sync-generation: 0;
+    in-out property <int> gen-focus-search-gen: 0;
+    in-out property <bool> gen-search-focus-pending: false;
+    out property <bool> gen-search-focused: false;
+    in property <string> active-focus-target: "";
+    in property <int> active-focus-gen: 0;
+    in-out property <string> focused-control-id: "";
+    in property <int> plugins-focus-switch-index: -1;
+    callback semantic-focus-applied(string, bool);
+    in property <string> gen-schema-name: "";
+    in-out property <string> gen-search-query: "";
+    in property <string> gen-active-group: "all";
+    in property <bool> gen-loading: false;
+    in property <bool> gen-dirty: false;
+    in property <bool> gen-has-errors: false;
+    in property <bool> gen-drift-locked: false;
+    in property <bool> gen-recovery-locked: false;
+    in property <string> gen-recovery-backup-path: "";
+    in property <bool> gen-conflict-reload-required: false;
+    in property <bool> gen-conflict-locked: false;
+    in property <string> gen-conflict-owner-label: "";
+    in property <string> gen-conflict-target-file: "";
+    in property <bool> gen-contributed-invalid: false;
+    in property <string> gen-contributed-diagnostic: "";
+    in property <bool> gen-reload-pending: false;
+    in property <bool> gen-reload-failed: false;
+    in property <[GeneralDescriptorRow]> gen-rows: [];
+
+    // Phase 4: Direct Bounded Advanced YAML Editor
+    in property <[string]> adv-target-labels: [];
+    in property <int> adv-target-index: 0;
+    in property <int> adv-sync-generation: 0;
+    in property <string> adv-filename: "";
+    in property <string> adv-eol-badge: "UTF-8 · CRLF";
+    in property <string> adv-size-badge: "0 B · 1 lines";
+    in property <bool> adv-dirty: false;
+    in property <bool> adv-loading: false;
+    in property <bool> adv-editable: false;
+    in property <bool> adv-oversized-readonly: false;
+    in property <string> adv-readonly-diagnostic: "";
+    in property <bool> adv-has-managed-regions: false;
+    in property <bool> adv-mixed-eol: false;
+    in property <bool> adv-confirm-mixed-eol: false;
+    in property <bool> adv-empty-confirm-open: false;
+    in property <int> adv-guard-kind: 0;
+    in property <bool> adv-drift-locked: false;
+    in property <bool> adv-recovery-locked: false;
+    in property <string> adv-recovery-backup-path: "";
+    in property <bool> adv-conflict-locked: false;
+    in property <string> adv-conflict-owner-label: "";
+    in property <bool> adv-conflict-reload-required: false;
+    in property <bool> adv-reload-pending: false;
+    in property <bool> adv-reload-failed: false;
+    in property <string> adv-editor-text: "";
+    in property <int> adv-text-sync-gen: 0;
+    in property <string> adv-gutter-text: "1";
+    in property <int> adv-error-line: 0;
+    in property <int> adv-error-column: 0;
+    in property <int> adv-error-byte-offset: 0;
+    in property <string> adv-error-diagnostic: "";
+    in property <string> adv-error-summary: "";
+    in property <int> adv-jump-error-gen: 0;
+    in-out property <int> adv-focus-editor-gen: 0;
+
+    // Phase 4: 5-Stage Local Data Import
+    in property <int> imp-stage: 0;
+    in property <string> imp-target-dir: "";
+    in property <string> imp-weasel-source-dir: "";
+    in property <bool> imp-weasel-source-available: false;
+    in property <int> imp-source-kind: 0;
+    in property <string> imp-custom-source-dir: "";
+    in property <bool> imp-drift-locked: false;
+    in property <bool> imp-shared-dir-blocked: false;
+    in property <bool> imp-unresolved-journal-blocked: false;
+    in property <string> imp-unresolved-journal-dir: "";
+    in property <string> imp-error-message: "";
+    in property <bool> imp-leveldb-only: false;
+    in property <string> imp-stat-selected: "0";
+    in property <string> imp-stat-conflicts: "0";
+    in property <string> imp-stat-excluded: "0";
+    in property <string> imp-stat-space: "0 B";
+    in property <int> imp-conflict-policy: 0;
+    in property <bool> imp-details-expanded: false;
+    in property <[ImportCategoryRow]> imp-categories: [];
+    in property <[ImportDetailItem]> imp-detail-rows: [];
+    in property <string> imp-fact-source: "";
+    in property <string> imp-fact-target: "";
+    in property <string> imp-fact-add-merge: "0";
+    in property <string> imp-fact-replace: "0";
+    in property <string> imp-fact-space: "";
+    in property <string> imp-fact-backup: "";
+    in property <bool> imp-requires-lua-trust: false;
+    in property <bool> imp-trust-lua-confirmed: false;
+    in property <bool> imp-space-sufficient: true;
+    in property <string> imp-dirty-draft-workspaces: "";
+    in property <bool> imp-can-commit: false;
+    in property <int> imp-progress-stage-index: 1;
+    in property <string> imp-progress-phase-label: "";
+    in property <string> imp-progress-count-text: "";
+    in property <float> imp-progress-ratio: 0.0;
+    in property <bool> imp-progress-cancellable: true;
+    in property <string> imp-result-badge-text: "";
+    in property <string> imp-result-badge-tone: "neutral";
+    in property <string> imp-result-summary: "";
+    in property <string> imp-res-published: "0";
+    in property <string> imp-res-backed-up: "0";
+    in property <string> imp-res-skipped: "0";
+    in property <string> imp-res-dict-ok: "0";
+    in property <string> imp-res-dict-fail: "0";
+    in property <string> imp-res-dict-unattempted: "0";
+    in property <string> imp-res-backup-dir: "";
+    in property <string> imp-res-journal-path: "";
+    in property <bool> imp-res-recovery-required: false;
+    in property <bool> imp-res-reload-pending: false;
+    in property <string> imp-res-affected-text: "";
+
+    // Callbacks
+    callback navigate(int, int);
+    callback copy-text(string);
+    callback reveal-path(string);
+
+    callback cloud-backend-changed(int);
+    callback cloud-browse-local-dir();
+    callback cloud-draft-edited();
+    callback cloud-test();
+    callback cloud-set-key();
+    callback cloud-sync();
+    callback cloud-save();
+
+    callback dict-refresh();
+    callback dict-select(string);
+    callback dict-backup();
+    callback dict-export();
+    callback dict-restore();
+    callback dict-import();
+    callback dict-confirm-cancel();
+    callback dict-confirm-execute();
+
+    callback schemas-refresh();
+    callback schemas-reload-disk();
+    callback schemas-discard();
+    callback schemas-apply();
+    callback schemas-redeploy-only();
+    callback schemas-redeploy-save-deploy();
+    callback schemas-redeploy-saved-only();
+    callback schemas-redeploy-cancel();
+    callback schemas-toggle(string, bool);
+    callback schemas-move(string, int);
+    callback schemas-search-edited(string);
+    callback schemas-detail-clicked(string);
+    callback schemas-hotkey-add(string);
+    callback schemas-hotkey-remove(int);
+    callback schemas-hotkey-reset-defaults();
+    callback schemas-hotkey-captured(bool, bool, bool, string);
+    callback schemas-page-size-changed(int);
+    callback schemas-sync-override-toggled(string, bool);
+    callback schemas-refresh-tools();
+    callback schemas-open-directory(string);
+    callback schemas-launch-tool(string);
+    callback schemas-tool-confirm-cancel();
+    callback schemas-tool-confirm-execute();
+
+    callback plugins-schema-selected(int);
+    callback plugins-switch-guard-stay();
+    callback plugins-switch-guard-discard();
+    callback plugins-reload-disk();
+    callback plugins-discard();
+    callback plugins-apply();
+    callback plugins-symbols-enabled-toggled(bool);
+    callback plugins-symbols-key-selected(string);
+    callback plugins-discard-other-edit-symbols();
+    callback plugins-discard-other-edit-plugins();
+    callback plugins-save-other-draft();
+    callback plugins-search-edited(string);
+    callback plugins-filter-changed(int);
+    callback plugins-switch-value-selected(string, int);
+    callback plugins-lua-toggled(string, bool);
+    callback plugins-lua-expand-toggled(string);
+
+    // Appearance callbacks
+    callback ap-reload-disk();
+    callback ap-discard();
+    callback ap-apply();
+    callback ap-edit-active-skin();
+    callback ap-clear-skin-clicked();
+    callback ap-scheme-filter-edited(string);
+    callback ap-light-scheme-selected(int);
+    callback ap-dark-scheme-selected(int);
+    callback ap-open-font-picker(int);
+    callback ap-close-font-picker();
+    callback ap-font-query-edited(string);
+    callback ap-font-refresh-clicked();
+    callback ap-font-picked(string);
+    callback ap-inherit-font(int);
+    callback ap-field-edited(string, string);
+    callback ap-layout-type-selected(int);
+    callback ap-align-type-selected(int);
+    callback ap-preedit-type-selected(int);
+    callback ap-bool-toggled(string, bool);
+    callback ap-preview-theme-changed(int);
+    callback ap-preview-mode-changed(int);
+    callback ap-preview-scope-changed(int);
+
+    // Skins callbacks
+    callback skins-refresh();
+    callback skins-reload-disk();
+    callback skins-new();
+    callback skins-clear-pure();
+    callback skins-import-file();
+    callback skins-edit(string);
+    callback skins-apply-card(string);
+    callback skins-delete(string);
+    callback skins-clear-confirm-cancel();
+    callback skins-clear-confirm-execute();
+    callback skins-delete-confirm-cancel();
+    callback skins-delete-confirm-execute();
+    callback skins-resume-draft();
+    callback skins-discard-draft();
+    callback skins-draft-guard-stay();
+    callback skins-draft-guard-discard();
+    callback skin-ed-back();
+    callback skin-ed-leave-stay();
+    callback skin-ed-leave-save();
+    callback skin-ed-leave-discard();
+    callback skin-ed-variant-changed(bool);
+    callback skin-ed-copy-to-user();
+    callback skin-ed-import-asset();
+    callback skin-ed-asset-assign-bg(string);
+    callback skin-ed-asset-assign-sprite(string);
+    callback skin-ed-name-edited(string);
+    callback skin-ed-author-edited(string);
+    callback skin-ed-bg-clear();
+    callback skin-ed-bg-mode-changed(int);
+    callback skin-ed-bg-repeat-changed(int, int);
+    callback skin-ed-bg-slice-edited(int, int, int, int);
+    callback skin-ed-bg-pad-edited(int, int, int, int);
+    callback skin-ed-reset-dark-group(string);
+    callback skin-ed-sprite-add();
+    callback skin-ed-sprite-select(int);
+    callback skin-ed-sprite-remove(int);
+    callback skin-ed-sprite-clear();
+    callback skin-ed-sprite-anchor-picked(int);
+    callback skin-ed-sprite-pivot-picked(int);
+    callback skin-ed-sprite-offset-edited(int, int);
+    callback skin-ed-sprite-nudge(int, int);
+    callback skin-ed-sprite-offset-zero();
+    callback skin-ed-sprite-scale-changed(int);
+    callback skin-ed-sprite-z-changed(int);
+    callback skin-ed-layout-bool-changed(string, bool);
+    callback skin-ed-layout-text-changed(string, string);
+    callback skin-ed-layout-reset();
+    callback skin-ed-preview-theme-changed(bool);
+    callback skin-ed-preview-zoom-changed(int);
+    callback skin-ed-preview-guides-toggled(bool);
+    callback skin-ed-apng-toggle-play();
+    callback skin-ed-apng-step(int);
+    callback skin-ed-apng-seek(int);
+    callback skin-ed-discard();
+    callback skin-ed-save-only();
+    callback skin-ed-apply-active();
+    callback skin-ed-save-apply();
+
+    // Phase 4 callbacks
+    callback gen-search-edited(string);
+    callback gen-search-cleared();
+    callback gen-group-selected(string);
+    callback gen-bool-edited(string, bool);
+    callback gen-text-edited(string, string);
+    callback gen-enum-selected(string, int);
+    callback gen-reset-clicked(string);
+    callback gen-action-clicked(string);
+    callback gen-reload-disk();
+    callback gen-discard();
+    callback gen-apply();
+
+    callback adv-target-selected(int);
+    callback adv-text-edited(string);
+    callback adv-mixed-eol-toggled(bool);
+    callback adv-guard-save-continue();
+    callback adv-guard-discard-continue();
+    callback adv-guard-cancel();
+    callback adv-empty-confirm-cancel();
+    callback adv-empty-confirm-execute();
+    callback adv-reload-disk();
+    callback adv-validate();
+    callback adv-apply();
+
+    callback imp-redetect();
+    callback imp-source-kind-selected(int);
+    callback imp-pick-folder();
+    callback imp-category-toggled(int, bool);
+    callback imp-conflict-policy-selected(int);
+    callback imp-toggle-details();
+    callback imp-lua-trust-toggled(bool);
+    callback imp-goto-dirty-draft();
+    callback imp-scan();
+    callback imp-commit();
+    callback imp-cancel();
+    callback imp-return-overview();
+
+    callback close-modal-cancel();
+    callback close-modal-discard();
+
+    title: L10n.window-title;
+    preferred-width: 920px;
+    preferred-height: 760px;
+    min-width: 680px;
+    min-height: 560px;
+    default-font-family: Theme.font-sans;
+    default-font-size: Theme.type-body;
+    background: Theme.bg-canvas;
+
+    private property <bool> is-compact: root.width < 800px;
+    private property <bool> is-wide: root.width >= 1160px;
+    private property <bool> in-dict-view: active-section == 2 && active-subview == 1;
+    private property <bool> in-schemas-view: active-section == 2 && active-subview == 0;
+    private property <bool> in-appearance-style: active-section == 1 && active-subview == 0;
+    private property <bool> in-skin-catalog: active-section == 1 && active-subview == 2;
+    private property <bool> in-skin-editor: active-section == 1 && active-subview == 3;
+    private property <bool> in-general-common: active-section == 4 && active-subview == 0;
+    private property <bool> in-general-advanced: active-section == 4 && active-subview == 4;
+    private property <bool> in-import-view: active-section == 5;
+    private property <bool> uses-split-workspace: in-appearance-style || in-skin-editor || in-general-common || in-general-advanced;
+    private property <bool> bg-enabled: !root.close-modal-visible;
+    private property <bool> current-section-dirty:
+        in-dict-view ? false :
+        active-section == 0 ? dirty-cloud :
+        active-section == 1 ? dirty-appearance :
+        active-section == 2 ? dirty-schemas :
+        active-section == 3 ? dirty-plugins :
+        active-section == 4 ? dirty-general : dirty-import;
+    private property <bool> any-dirty: dirty-cloud || dirty-appearance || dirty-schemas || dirty-plugins || dirty-general || dirty-import;
+    private property <bool> can-apply-schemas: root.dirty-schemas && !root.schemas-recovery-locked && !root.schemas-drift-locked && !root.schemas-conflict-locked && !root.schemas-conflict-reload-required && !root.schemas-redeploy-guard-open && !root.global-busy && root.bg-enabled;
+    private property <bool> can-apply-plugins: root.dirty-plugins && !root.plugins-recovery-locked && !root.plugins-drift-locked && !root.plugins-conflict-reload-required && !root.plugins-switch-guard-open && !root.global-busy && root.bg-enabled;
+    private property <bool> can-apply-appearance: root.dirty-appearance && !root.ap-recovery-locked && !root.ap-drift-locked && !root.ap-conflict-locked && !root.ap-conflict-reload-required && !root.global-busy && root.bg-enabled;
+    private property <bool> can-save-skin: !root.skin-ed-shared-readonly && !root.skin-ed-slice-invalid && !root.skins-recovery-locked && !root.skins-drift-locked && !root.global-busy && root.bg-enabled;
+    private property <bool> can-apply-skin-ed: !root.skin-ed-shared-readonly && !root.skin-ed-slice-invalid && !root.skins-recovery-locked && !root.skins-drift-locked && !root.skins-conflict-locked && !root.skins-conflict-reload-required && !root.global-busy && root.bg-enabled;
+    private property <bool> can-apply-general: root.gen-dirty && !root.gen-has-errors && !root.gen-recovery-locked && !root.gen-drift-locked && !root.gen-conflict-reload-required && !root.global-busy && root.bg-enabled;
+    private property <bool> can-apply-advanced: root.adv-editable && !root.adv-loading && !root.adv-oversized-readonly && root.adv-readonly-diagnostic == "" && !root.adv-recovery-locked && !root.adv-drift-locked && !root.adv-conflict-locked && !root.adv-conflict-reload-required && root.adv-guard-kind == 0 && !root.adv-empty-confirm-open && (!root.adv-mixed-eol || root.adv-confirm-mixed-eol) && !root.global-busy && root.bg-enabled;
+    private property <bool> compact-has-actions: active-section == 0 || in-schemas-view || active-section == 3 || in-appearance-style || in-skin-editor || in-general-common || in-general-advanced || in-import-view;
+    private property <bool> compact-footer-has-status: current-section-dirty || root.footer-status != "" || (!current-section-dirty && any-dirty);
+    private property <length> content-col-width: is-wide ? min(1040px, root.width - 268px) : (root.width - (is-compact ? 32px : 268px));
+    private property <length> compact-nav-x: 0px;
+
+    changed active-section => {
+        if (root.active-section <= 1) {
+            root.compact-nav-x = 0px;
+        } else if (root.active-section == 2) {
+            root.compact-nav-x = -80px;
+        } else if (root.active-section == 3) {
+            root.compact-nav-x = -160px;
+        } else {
+            root.compact-nav-x = -280px;
+        }
+    }
+
+    init => {
+        Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function sync-color-scheme(dark: bool) {
+        Theme.dark-mode = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function set-workspace-scroll-y(y: length) {
+        workspace-scroll.content-y = y;
+    }
+
+    public function scroll-workspace-to-bottom() {
+        workspace-scroll.content-y = min(0px, workspace-scroll.visible-height - workspace-scroll.content-height);
+    }
+
+    public function set-skin-editor-scroll-y(y: length) {
+        root.skin-ed-scroll-y = y;
+        root.skin-ed-scroll-gen += 1;
+    }
+
+    public function focus-general-search() {
+        root.gen-search-focus-pending = true;
+        root.gen-focus-search-gen += 1;
+    }
+
+    public function open-general-search() {
+        root.gen-search-focus-pending = true;
+        root.gen-focus-search-gen += 1;
+        root.navigate(4, 0);
+    }
+
+    public function focus-advanced-editor() {
+        root.adv-focus-editor-gen += 1;
+    }
+
+    global-keys := FocusScope {
+        x: 0px;
+        y: 0px;
+
+        key-pressed(event) => {
+            if (event.modifiers.control && !root.close-modal-visible) {
+                if (event.text == "1") { root.navigate(0, 0); return accept; }
+                if (event.text == "2") { root.navigate(1, 0); return accept; }
+                if (event.text == "3") { root.navigate(2, 0); return accept; }
+                if (event.text == "4") { root.navigate(3, 0); return accept; }
+                if (event.text == "5") { root.navigate(4, 0); return accept; }
+                if (event.text == "6") { root.navigate(5, 0); return accept; }
+                if (event.text == "k" || event.text == "K") {
+                    root.open-general-search();
+                    return accept;
+                }
+                if (event.text == "f" || event.text == "F") {
+                    if (root.in-general-advanced) {
+                        return reject;
+                    }
+                    root.open-general-search();
+                    return accept;
+                }
+                if (event.text == "s" || event.text == "S") {
+                    if (!root.global-busy) {
+                        if (root.active-section == 0) { root.cloud-save(); return accept; }
+                        if (root.in-appearance-style && root.can-apply-appearance) { root.ap-apply(); return accept; }
+                        if (root.in-skin-editor && root.can-apply-skin-ed && !root.skin-ed-leave-guard-open) { root.skin-ed-save-apply(); return accept; }
+                        if (root.in-schemas-view && root.can-apply-schemas) { root.schemas-apply(); return accept; }
+                        if (root.active-section == 3 && root.can-apply-plugins) { root.plugins-apply(); return accept; }
+                        if (root.in-general-common && root.can-apply-general) { root.gen-apply(); return accept; }
+                        if (root.in-general-advanced && root.can-apply-advanced) { root.adv-apply(); return accept; }
+                    }
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+
+            // Band 0 (Compact < 800px)
+            if is-compact: Rectangle {
+                height: 48px;
+                background: Theme.bg-rail;
+
+                HorizontalLayout {
+                    width: parent.width;
+                    height: parent.height - 1px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+
+                    if nav-strip.preferred-width > (root.width - 96px): VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 24px;
+                            height: 32px;
+                            border-radius: Theme.radius-sm;
+                            border-width: left-focus.has-focus ? 2px : 1px;
+                            border-color: left-focus.has-focus ? Theme.accent-primary : Theme.border-subtle;
+                            background: left-touch.has-hover && root.bg-enabled ? Theme.bg-hover : Theme.bg-surface;
+                            accessible-role: button;
+                            accessible-label: L10n.a11y-nav-scroll-left;
+                            accessible-enabled: root.bg-enabled;
+                            left-focus := FocusScope {
+                                enabled: root.bg-enabled;
+                                key-pressed(event) => {
+                                    if (event.text == " " || event.text == "\n") {
+                                        root.compact-nav-x = min(0px, nav-scroll.content-x + 160px);
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                            left-touch := TouchArea {
+                                enabled: root.bg-enabled;
+                                mouse-cursor: root.bg-enabled ? pointer : default;
+                                clicked => {
+                                    root.compact-nav-x = min(0px, nav-scroll.content-x + 160px);
+                                }
+                            }
+                            Text { text: "<"; color: Theme.fg-primary; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+
+                    nav-scroll := ScrollView {
+                        horizontal-stretch: 1;
+                        content-width: nav-strip.preferred-width;
+                        content-x: max(min(0px, self.visible-width - nav-strip.preferred-width), min(0px, root.compact-nav-x));
+                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                        mouse-drag-pan-enabled: true;
+
+                        nav-strip := HorizontalLayout {
+                            height: parent.height;
+                            spacing: 4px;
+                            alignment: start;
+                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-cloud; active: active-section == 0; dirty: dirty-cloud; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(0, 0); } } }
+                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-appearance; active: active-section == 1; dirty: dirty-appearance; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(1, 0); } } }
+                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-schemas; active: active-section == 2; dirty: dirty-schemas; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(2, 0); } } }
+                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-plugins; active: active-section == 3; dirty: dirty-plugins; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(3, 0); } } }
+                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-general; active: active-section == 4; dirty: dirty-general; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(4, 0); } } }
+                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-import; active: active-section == 5; dirty: dirty-import; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(5, 0); } } }
+                        }
+                    }
+
+                    if nav-strip.preferred-width > (root.width - 96px): VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 24px;
+                            height: 32px;
+                            border-radius: Theme.radius-sm;
+                            border-width: right-focus.has-focus ? 2px : 1px;
+                            border-color: right-focus.has-focus ? Theme.accent-primary : Theme.border-subtle;
+                            background: right-touch.has-hover && root.bg-enabled ? Theme.bg-hover : Theme.bg-surface;
+                            accessible-role: button;
+                            accessible-label: L10n.a11y-nav-scroll-right;
+                            accessible-enabled: root.bg-enabled;
+                            right-focus := FocusScope {
+                                enabled: root.bg-enabled;
+                                key-pressed(event) => {
+                                    if (event.text == " " || event.text == "\n") {
+                                        root.compact-nav-x = max(min(0px, nav-scroll.visible-width - nav-strip.preferred-width), nav-scroll.content-x - 160px);
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                            }
+                            right-touch := TouchArea {
+                                enabled: root.bg-enabled;
+                                mouse-cursor: root.bg-enabled ? pointer : default;
+                                clicked => {
+                                    root.compact-nav-x = max(min(0px, nav-scroll.visible-width - nav-strip.preferred-width), nav-scroll.content-x - 160px);
+                                }
+                            }
+                            Text { text: ">"; color: Theme.fg-primary; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        ShellSearchButton {
+                            label: L10n.search-short;
+                            accessible-text: L10n.search-placeholder;
+                            compact: true;
+                            enabled: root.bg-enabled;
+                            clicked => { root.open-general-search(); }
+                        }
+                    }
+                }
+
+                Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border-subtle; }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // Band 0 (Default/Wide >= 800px)
+                if !is-compact: Rectangle {
+                    width: 220px;
+                    background: Theme.bg-rail;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        Text { text: L10n.window-title; color: Theme.fg-primary; font-size: 14px; font-weight: 600; height: 28px; vertical-alignment: center; }
+
+                        ShellSearchButton {
+                            label: L10n.search-placeholder;
+                            accessible-text: L10n.search-placeholder;
+                            enabled: root.bg-enabled;
+                            clicked => { root.open-general-search(); }
+                        }
+
+                        Rectangle { height: 8px; }
+
+                        ShellNavItem { label: L10n.nav-cloud; active: active-section == 0; dirty: dirty-cloud; enabled: root.bg-enabled; clicked => { root.navigate(0, 0); } }
+                        ShellNavItem { label: L10n.nav-appearance; active: active-section == 1; dirty: dirty-appearance; enabled: root.bg-enabled; clicked => { root.navigate(1, 0); } }
+                        ShellNavItem { label: L10n.nav-schemas; active: active-section == 2; dirty: dirty-schemas; enabled: root.bg-enabled; clicked => { root.navigate(2, 0); } }
+                        ShellNavItem { label: L10n.nav-plugins; active: active-section == 3; dirty: dirty-plugins; enabled: root.bg-enabled; clicked => { root.navigate(3, 0); } }
+                        ShellNavItem { label: L10n.nav-general; active: active-section == 4; dirty: dirty-general; enabled: root.bg-enabled; clicked => { root.navigate(4, 0); } }
+                        ShellNavItem { label: L10n.nav-import; active: active-section == 5; dirty: dirty-import; enabled: root.bg-enabled; clicked => { root.navigate(5, 0); } }
+                    }
+
+                    Rectangle { x: parent.width - 1px; width: 1px; height: 100%; background: Theme.border-subtle; }
+                }
+
+                // Right workspace column
+                VerticalLayout {
+                    horizontal-stretch: 1;
+
+                    // Band 1: Header
+                    Rectangle {
+                        vertical-stretch: 0;
+                        background: Theme.bg-canvas;
+
+                        HorizontalLayout {
+                            padding-left: is-compact ? 16px : 24px;
+                            padding-right: is-compact ? 16px : 24px;
+                            padding-top: 16px;
+                            padding-bottom: 12px;
+                            alignment: is-wide ? center : stretch;
+
+                            VerticalLayout {
+                                width: root.content-col-width;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: space-between;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 4px;
+
+                                        if in-dict-view: HorizontalLayout {
+                                            alignment: start;
+                                            HareSecondaryButton {
+                                                text: L10n.back-to-schemas;
+                                                compact: true;
+                                                enabled: root.bg-enabled;
+                                                clicked => { root.navigate(2, 0); }
+                                            }
+                                        }
+
+                                        if in-skin-editor: HorizontalLayout {
+                                            alignment: start;
+                                            HareSecondaryButton {
+                                                text: L10n.btn-back-to-skins;
+                                                compact: true;
+                                                enabled: root.bg-enabled && !root.global-busy;
+                                                clicked => { root.skin-ed-back(); }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: in-dict-view ? L10n.dict-title :
+                                                  in-skin-editor ? (L10n.skin-editor-title-prefix + root.skin-ed-name) :
+                                                  active-section == 0 ? L10n.cloud-title :
+                                                  active-section == 1 ? L10n.nav-appearance :
+                                                  active-section == 2 ? L10n.schemas-title :
+                                                  active-section == 3 ? L10n.plugins-title :
+                                                  active-section == 4 ? L10n.nav-general : L10n.nav-import;
+                                            color: Theme.fg-primary;
+                                            font-size: Theme.type-page-title;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: in-dict-view ? L10n.dict-subtitle :
+                                                  in-skin-editor ? root.skin-ed-id :
+                                                  in-skin-catalog ? L10n.skins-subtitle :
+                                                  in-appearance-style ? L10n.ap-subtitle :
+                                                  active-section == 0 ? L10n.cloud-subtitle :
+                                                  active-section == 2 ? L10n.schemas-subtitle :
+                                                  active-section == 3 ? L10n.plugins-subtitle :
+                                                  active-section == 4 ? L10n.gen-subtitle : L10n.imp-subtitle;
+                                            color: Theme.fg-secondary;
+                                            font-size: Theme.type-caption;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    if in-appearance-style || in-skin-catalog: VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            HareChip {
+                                                label: L10n.ap-tab-style;
+                                                selected: in-appearance-style;
+                                                enabled: root.bg-enabled;
+                                                clicked => { root.navigate(1, 0); }
+                                            }
+                                            HareChip {
+                                                label: L10n.ap-tab-skins;
+                                                selected: in-skin-catalog;
+                                                enabled: root.bg-enabled;
+                                                clicked => { root.navigate(1, 2); }
+                                            }
+                                        }
+                                    }
+
+                                    if active-section == 4: VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            HareChip {
+                                                label: L10n.gen-tab-common;
+                                                selected: in-general-common;
+                                                enabled: root.bg-enabled;
+                                                clicked => { root.navigate(4, 0); }
+                                            }
+                                            HareChip {
+                                                label: L10n.gen-tab-advanced;
+                                                selected: in-general-advanced;
+                                                enabled: root.bg-enabled;
+                                                clicked => { root.navigate(4, 4); }
+                                            }
+                                        }
+                                    }
+
+                                    if in-import-view: VerticalLayout {
+                                        alignment: center;
+                                        HareSecondaryButton {
+                                            text: L10n.imp-btn-redetect;
+                                            compact: root.is-compact;
+                                            enabled: !root.global-busy && root.bg-enabled;
+                                            clicked => { root.imp-redetect(); }
+                                        }
+                                    }
+
+                                    if in-skin-editor: VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            HareChip {
+                                                label: L10n.skin-variant-light;
+                                                selected: !root.skin-ed-editing-dark;
+                                                enabled: root.bg-enabled;
+                                                clicked => { root.skin-ed-variant-changed(false); }
+                                            }
+                                            HareChip {
+                                                label: L10n.skin-variant-dark;
+                                                selected: root.skin-ed-editing-dark;
+                                                enabled: root.bg-enabled;
+                                                clicked => { root.skin-ed-variant-changed(true); }
+                                            }
+                                        }
+                                    }
+
+                                    if in-dict-view: VerticalLayout {
+                                        alignment: center;
+                                        HareSecondaryButton {
+                                            text: L10n.btn-dict-refresh;
+                                            enabled: !root.global-busy && root.bg-enabled;
+                                            clicked => { root.dict-refresh(); }
+                                        }
+                                    }
+
+                                    if in-schemas-view: VerticalLayout {
+                                        alignment: center;
+                                        HareSecondaryButton {
+                                            text: L10n.btn-redeploy-only;
+                                            compact: root.is-compact;
+                                            enabled: !root.global-busy && root.bg-enabled;
+                                            clicked => { root.schemas-redeploy-only(); }
+                                        }
+                                    }
+
+                                    if active-section == 3 && !is-compact: VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text { text: L10n.lbl-active-schema; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                                            ComboBox {
+                                                width: 220px;
+                                                height: Theme.control-h;
+                                                enabled: !root.global-busy && root.bg-enabled && root.plugins-schema-labels.length > 0;
+                                                model: root.plugins-schema-labels;
+                                                current-index <=> root.plugins-schema-index;
+                                                accessible-label: L10n.lbl-active-schema;
+                                                selected(_) => { root.plugins-schema-selected(root.plugins-schema-index); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if active-section == 3 && is-compact: HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: L10n.lbl-active-schema; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                                    ComboBox {
+                                        horizontal-stretch: 1;
+                                        height: Theme.control-h;
+                                        enabled: !root.global-busy && root.bg-enabled && root.plugins-schema-labels.length > 0;
+                                        model: root.plugins-schema-labels;
+                                        current-index <=> root.plugins-schema-index;
+                                        accessible-label: L10n.lbl-active-schema;
+                                        selected(_) => { root.plugins-schema-selected(root.plugins-schema-index); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Band 2: Conditional Banner Stack
+                    if banner-visible && banner-message != "": HorizontalLayout {
+                        padding-left: is-compact ? 16px : 24px;
+                        padding-right: is-compact ? 16px : 24px;
+                        padding-bottom: 12px;
+                        alignment: is-wide ? center : stretch;
+
+                        HareBanner {
+                            width: root.content-col-width;
+                            severity: root.banner-severity;
+                            message: root.banner-message;
+                            detail: root.banner-detail;
+                            show-copy: root.banner-severity == "recovery" && root.cloud-sync-dir != "";
+                            copy-value: root.cloud-sync-dir;
+                            enabled: root.bg-enabled;
+                            copy-clicked(v) => { root.copy-text(v); }
+                        }
+                    }
+
+                    // Band 3 (Split sticky preview views — do NOT wrap in outer ScrollView)
+                    if in-appearance-style: AppearanceStyleView {
+                        vertical-stretch: 1;
+                        compact: root.is-compact;
+                        wide: root.is-wide;
+                        busy: root.global-busy;
+                        interactive: root.bg-enabled;
+                        sync-generation: root.ap-sync-generation;
+                        recovery-locked: root.ap-recovery-locked;
+                        recovery-backup-path: root.ap-recovery-backup-path;
+                        drift-locked: root.ap-drift-locked;
+                        conflict-locked: root.ap-conflict-locked;
+                        conflict-owner: root.ap-conflict-owner;
+                        conflict-reload-required: root.ap-conflict-reload-required;
+                        reload-pending: root.ap-reload-pending;
+                        reload-failed: root.ap-reload-failed;
+                        scheme-filter <=> root.ap-scheme-filter;
+                        scheme-count: root.ap-scheme-count;
+                        light-scheme-labels: root.ap-light-scheme-labels;
+                        light-scheme-index <=> root.ap-light-scheme-index;
+                        dark-scheme-labels: root.ap-dark-scheme-labels;
+                        dark-scheme-index <=> root.ap-dark-scheme-index;
+                        light-scheme-missing: root.ap-light-scheme-missing;
+                        dark-scheme-missing: root.ap-dark-scheme-missing;
+                        primary-font-label: root.ap-primary-font-label;
+                        primary-font-point <=> root.ap-primary-font-point;
+                        label-font-label: root.ap-label-font-label;
+                        label-font-point <=> root.ap-label-font-point;
+                        comment-font-label: root.ap-comment-font-label;
+                        comment-font-point <=> root.ap-comment-font-point;
+                        raw-font-face <=> root.ap-raw-font-face;
+                        raw-label-font-face <=> root.ap-raw-label-font-face;
+                        raw-comment-font-face <=> root.ap-raw-comment-font-face;
+                        font-picker-target: root.ap-font-picker-target;
+                        font-query <=> root.ap-font-query;
+                        fonts: root.ap-fonts;
+                        font-loading: root.ap-font-loading;
+                        layout-type-labels: root.ap-layout-type-labels;
+                        layout-type-index <=> root.ap-layout-type-index;
+                        align-type-labels: root.ap-align-type-labels;
+                        align-type-index <=> root.ap-align-type-index;
+                        preedit-type-labels: root.ap-preedit-type-labels;
+                        preedit-type-index <=> root.ap-preedit-type-index;
+                        inline-preedit <=> root.ap-inline-preedit;
+                        vertical-auto-reverse <=> root.ap-vertical-auto-reverse;
+                        corner-radius <=> root.ap-corner-radius;
+                        hilited-corner-radius <=> root.ap-hilited-corner-radius;
+                        style-border-width <=> root.ap-border-width;
+                        margin-x <=> root.ap-margin-x;
+                        margin-y <=> root.ap-margin-y;
+                        candidate-spacing <=> root.ap-candidate-spacing;
+                        spacing <=> root.ap-spacing;
+                        hilite-spacing <=> root.ap-hilite-spacing;
+                        shadow-radius <=> root.ap-shadow-radius;
+                        hilite-padding-x <=> root.ap-hilite-padding-x;
+                        hilite-padding-y <=> root.ap-hilite-padding-y;
+                        shadow-offset-x <=> root.ap-shadow-offset-x;
+                        shadow-offset-y <=> root.ap-shadow-offset-y;
+                        style-min-width <=> root.ap-min-width;
+                        style-min-height <=> root.ap-min-height;
+                        style-max-width <=> root.ap-max-width;
+                        style-max-height <=> root.ap-max-height;
+                        label-format <=> root.ap-label-format;
+                        mark-text <=> root.ap-mark-text;
+                        err-font-point: root.ap-err-font-point;
+                        err-corner-radius: root.ap-err-corner-radius;
+                        err-border-width: root.ap-err-border-width;
+                        preview-theme-index: root.ap-preview-theme-index;
+                        preview-mode-index: root.ap-preview-mode-index;
+                        preview-scope-index: root.ap-preview-scope-index;
+                        preview-dpi: root.ap-preview-dpi;
+                        resolved-scheme-id: root.ap-resolved-scheme-id;
+                        dark-fallback-to-light: root.ap-dark-fallback-to-light;
+                        skin-fallback-warning: root.ap-skin-fallback-warning;
+                        preview-loading: root.ap-preview-loading;
+                        preview-has-image: root.ap-preview-has-image;
+                        preview-image: root.ap-preview-image;
+                        preview-px-width: root.ap-preview-px-width;
+                        preview-px-height: root.ap-preview-px-height;
+                        checkerboard-image: root.checkerboard-image;
+                        has-active-skin: root.ap-has-active-skin;
+                        active-skin-id: root.ap-active-skin-id;
+                        schema-override-applied: root.ap-schema-override-applied;
+                        schema-override-name: root.ap-schema-override-name;
+                        raw-fonts-expanded <=> root.ap-raw-fonts-expanded;
+                        more-metrics-expanded <=> root.ap-more-metrics-expanded;
+                        preview-drawer-open <=> root.ap-preview-drawer-open;
+                        focus-target: root.active-focus-target;
+                        focus-gen: root.active-focus-gen;
+                        focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                        reload-disk => { root.ap-reload-disk(); }
+                        copy-path(v) => { root.copy-text(v); }
+                        goto-skins => { root.navigate(1, 2); }
+                        edit-active-skin => { root.ap-edit-active-skin(); }
+                        clear-skin-clicked => { root.ap-clear-skin-clicked(); }
+                        scheme-filter-edited(q) => { root.ap-scheme-filter-edited(q); }
+                        light-scheme-selected(i) => { root.ap-light-scheme-selected(i); }
+                        dark-scheme-selected(i) => { root.ap-dark-scheme-selected(i); }
+                        open-font-picker(t) => { root.ap-open-font-picker(t); }
+                        close-font-picker => { root.ap-close-font-picker(); }
+                        font-query-edited(q) => { root.ap-font-query-edited(q); }
+                        font-refresh-clicked => { root.ap-font-refresh-clicked(); }
+                        font-picked(f) => { root.ap-font-picked(f); }
+                        inherit-font(t) => { root.ap-inherit-font(t); }
+                        field-edited(id, v) => { root.ap-field-edited(id, v); }
+                        layout-type-selected(i) => { root.ap-layout-type-selected(i); }
+                        align-type-selected(i) => { root.ap-align-type-selected(i); }
+                        preedit-type-selected(i) => { root.ap-preedit-type-selected(i); }
+                        bool-toggled(id, b) => { root.ap-bool-toggled(id, b); }
+                        preview-theme-changed(i) => { root.ap-preview-theme-changed(i); }
+                        preview-mode-changed(i) => { root.ap-preview-mode-changed(i); }
+                        preview-scope-changed(i) => { root.ap-preview-scope-changed(i); }
+                    }
+
+                    if in-skin-editor: SkinEditorView {
+                        vertical-stretch: 1;
+                        compact: root.is-compact;
+                        wide: root.is-wide;
+                        busy: root.global-busy;
+                        interactive: root.bg-enabled;
+                        sync-generation: root.skins-sync-generation;
+                        shared-readonly: root.skin-ed-shared-readonly;
+                        editing-dark: root.skin-ed-editing-dark;
+                        leave-guard-open: root.skin-ed-leave-guard-open;
+                        can-save-leave: root.skin-ed-can-save-leave;
+                        requested-scroll-y: root.skin-ed-scroll-y;
+                        scroll-request-gen: root.skin-ed-scroll-gen;
+                        recovery-locked: root.skins-recovery-locked;
+                        recovery-backup-path: root.skins-recovery-backup-path;
+                        drift-locked: root.skins-drift-locked;
+                        conflict-locked: root.skins-conflict-locked;
+                        conflict-reload-required: root.skins-conflict-reload-required;
+                        import-warnings-text: root.skin-ed-import-warnings;
+                        skin-id: root.skin-ed-id;
+                        skin-name <=> root.skin-ed-name;
+                        skin-author <=> root.skin-ed-author;
+                        assets: root.skin-ed-assets;
+                        bg-dark-overridden: root.skin-ed-bg-dark-overridden;
+                        bg-asset-label: root.skin-ed-bg-asset-label;
+                        bg-asset-width: root.skin-ed-bg-asset-width;
+                        bg-asset-height: root.skin-ed-bg-asset-height;
+                        bg-has-thumb: root.skin-ed-bg-has-thumb;
+                        bg-thumb-image: root.skin-ed-bg-thumb-image;
+                        bg-mode: root.skin-ed-bg-mode;
+                        bg-repeat-x: root.skin-ed-bg-repeat-x;
+                        bg-repeat-y: root.skin-ed-bg-repeat-y;
+                        bg-slice-l <=> root.skin-ed-bg-slice-l;
+                        bg-slice-t <=> root.skin-ed-bg-slice-t;
+                        bg-slice-r <=> root.skin-ed-bg-slice-r;
+                        bg-slice-b <=> root.skin-ed-bg-slice-b;
+                        slice-invalid: root.skin-ed-slice-invalid;
+                        slice-error-text: root.skin-ed-slice-error;
+                        bg-pad-l <=> root.skin-ed-bg-pad-l;
+                        bg-pad-t <=> root.skin-ed-bg-pad-t;
+                        bg-pad-r <=> root.skin-ed-bg-pad-r;
+                        bg-pad-b <=> root.skin-ed-bg-pad-b;
+                        sp-dark-overridden: root.skin-ed-sp-dark-overridden;
+                        sprite-slots: root.skin-ed-sprite-slots;
+                        selected-sprite-index: root.skin-ed-selected-sprite;
+                        sp-asset-label: root.skin-ed-sp-asset-label;
+                        sp-anchor: root.skin-ed-sp-anchor;
+                        sp-pivot: root.skin-ed-sp-pivot;
+                        sp-offset-x <=> root.skin-ed-sp-offset-x;
+                        sp-offset-y <=> root.skin-ed-sp-offset-y;
+                        sp-scale-thousandths: root.skin-ed-sp-scale;
+                        sp-z-order: root.skin-ed-sp-z;
+                        layout-dark-overridden: root.skin-ed-layout-dark-overridden;
+                        layout-expanded <=> root.skin-ed-layout-expanded;
+                        layout-inline-preedit <=> root.skin-ed-layout-inline-preedit;
+                        layout-horizontal <=> root.skin-ed-layout-horizontal;
+                        layout-font-face <=> root.skin-ed-layout-font-face;
+                        layout-font-point <=> root.skin-ed-layout-font-point;
+                        layout-spacing <=> root.skin-ed-layout-spacing;
+                        layout-cand-spacing <=> root.skin-ed-layout-cand-spacing;
+                        layout-label-format <=> root.skin-ed-layout-label-format;
+                        layout-min-width <=> root.skin-ed-layout-min-width;
+                        layout-min-height <=> root.skin-ed-layout-min-height;
+                        layout-border <=> root.skin-ed-layout-border;
+                        layout-round-corner <=> root.skin-ed-layout-round-corner;
+                        layout-shadow <=> root.skin-ed-layout-shadow;
+                        preview-dark: root.skin-ed-preview-dark;
+                        zoom-mode: root.skin-ed-zoom-mode;
+                        show-guides: root.skin-ed-show-guides;
+                        preview-dpi: root.skin-ed-preview-dpi;
+                        preview-has-image: root.skin-ed-preview-has-image;
+                        preview-image: root.skin-ed-preview-image;
+                        preview-px-width: root.skin-ed-preview-px-width;
+                        preview-px-height: root.skin-ed-preview-px-height;
+                        checkerboard-image: root.checkerboard-image;
+                        has-body-guide: root.skin-ed-has-body-guide;
+                        body-gx: root.skin-ed-body-gx;
+                        body-gy: root.skin-ed-body-gy;
+                        body-gw: root.skin-ed-body-gw;
+                        body-gh: root.skin-ed-body-gh;
+                        has-sprite-guide: root.skin-ed-has-sprite-guide;
+                        sprite-gx: root.skin-ed-sprite-gx;
+                        sprite-gy: root.skin-ed-sprite-gy;
+                        sprite-gw: root.skin-ed-sprite-gw;
+                        sprite-gh: root.skin-ed-sprite-gh;
+                        apng-animated: root.skin-ed-apng-animated;
+                        apng-playing: root.skin-ed-apng-playing;
+                        apng-frame-index: root.skin-ed-apng-frame-index;
+                        apng-frame-count: root.skin-ed-apng-frame-count;
+                        apng-frame-delay-ms: root.skin-ed-apng-frame-delay-ms;
+                        drawer-open <=> root.skin-ed-drawer-open;
+                        copy-to-user => { root.skin-ed-copy-to-user(); }
+                        leave-stay => { root.skin-ed-leave-stay(); }
+                        leave-save => { root.skin-ed-leave-save(); }
+                        leave-discard => { root.skin-ed-leave-discard(); }
+                        copy-path(v) => { root.copy-text(v); }
+                        reload-disk => { root.skins-reload-disk(); }
+                        import-asset-clicked => { root.skin-ed-import-asset(); }
+                        asset-assign-bg(id) => { root.skin-ed-asset-assign-bg(id); }
+                        asset-assign-sprite(id) => { root.skin-ed-asset-assign-sprite(id); }
+                        name-edited(t) => { root.skin-ed-name-edited(t); }
+                        author-edited(t) => { root.skin-ed-author-edited(t); }
+                        bg-clear => { root.skin-ed-bg-clear(); }
+                        bg-mode-changed(m) => { root.skin-ed-bg-mode-changed(m); }
+                        bg-repeat-changed(rx, ry) => { root.skin-ed-bg-repeat-changed(rx, ry); }
+                        bg-slice-edited(l, t, r, b) => { root.skin-ed-bg-slice-edited(l, t, r, b); }
+                        bg-pad-edited(l, t, r, b) => { root.skin-ed-bg-pad-edited(l, t, r, b); }
+                        reset-dark-group(g) => { root.skin-ed-reset-dark-group(g); }
+                        sprite-add => { root.skin-ed-sprite-add(); }
+                        sprite-select(i) => { root.skin-ed-sprite-select(i); }
+                        sprite-remove(i) => { root.skin-ed-sprite-remove(i); }
+                        sprite-clear => { root.skin-ed-sprite-clear(); }
+                        sprite-anchor-picked(a) => { root.skin-ed-sprite-anchor-picked(a); }
+                        sprite-pivot-picked(p) => { root.skin-ed-sprite-pivot-picked(p); }
+                        sprite-offset-edited(x, y) => { root.skin-ed-sprite-offset-edited(x, y); }
+                        sprite-nudge(dx, dy) => { root.skin-ed-sprite-nudge(dx, dy); }
+                        sprite-offset-zero => { root.skin-ed-sprite-offset-zero(); }
+                        sprite-scale-changed(s) => { root.skin-ed-sprite-scale-changed(s); }
+                        sprite-z-changed(z) => { root.skin-ed-sprite-z-changed(z); }
+                        layout-bool-changed(k, b) => { root.skin-ed-layout-bool-changed(k, b); }
+                        layout-text-changed(k, t) => { root.skin-ed-layout-text-changed(k, t); }
+                        layout-reset => { root.skin-ed-layout-reset(); }
+                        preview-theme-changed(d) => { root.skin-ed-preview-theme-changed(d); }
+                        preview-zoom-changed(m) => { root.skin-ed-preview-zoom-changed(m); }
+                        preview-guides-toggled(s) => { root.skin-ed-preview-guides-toggled(s); }
+                        apng-toggle-play => { root.skin-ed-apng-toggle-play(); }
+                        apng-step(d) => { root.skin-ed-apng-step(d); }
+                        apng-seek(i) => { root.skin-ed-apng-seek(i); }
+                    }
+
+                    if in-general-common: GeneralSettingsView {
+                        vertical-stretch: 1;
+                        compact: root.is-compact;
+                        wide: root.is-wide;
+                        busy: root.global-busy;
+                        interactive: root.bg-enabled;
+                        sync-generation: root.gen-sync-generation;
+                        focus-search-gen: root.gen-focus-search-gen;
+                        focus-search-pending <=> root.gen-search-focus-pending;
+                        focus-target: root.active-focus-target;
+                        focus-gen: root.active-focus-gen;
+                        focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                        schema-name: root.gen-schema-name;
+                        search-query <=> root.gen-search-query;
+                        active-group: root.gen-active-group;
+                        loading: root.gen-loading;
+                        drift-locked: root.gen-drift-locked;
+                        recovery-locked: root.gen-recovery-locked;
+                        recovery-backup-path: root.gen-recovery-backup-path;
+                        conflict-reload-required: root.gen-conflict-reload-required;
+                        conflict-locked: root.gen-conflict-locked;
+                        conflict-owner-label: root.gen-conflict-owner-label;
+                        conflict-target-file: root.gen-conflict-target-file;
+                        contributed-invalid: root.gen-contributed-invalid;
+                        contributed-diagnostic: root.gen-contributed-diagnostic;
+                        reload-pending: root.gen-reload-pending;
+                        reload-failed: root.gen-reload-failed;
+                        rows: root.gen-rows;
+                        search-edited(q) => { root.gen-search-edited(q); }
+                        search-cleared => { root.gen-search-cleared(); }
+                        group-selected(g) => { root.gen-group-selected(g); }
+                        bool-edited(id, b) => { root.gen-bool-edited(id, b); }
+                        text-edited(id, t) => { root.gen-text-edited(id, t); }
+                        enum-selected(id, idx) => { root.gen-enum-selected(id, idx); }
+                        reset-clicked(id) => { root.gen-reset-clicked(id); }
+                        action-clicked(id) => { root.gen-action-clicked(id); }
+                        reload-disk => { root.gen-reload-disk(); }
+                        goto-advanced => { root.navigate(4, 4); }
+                        copy-path(v) => { root.copy-text(v); }
+                        search-focus-changed(f) => { root.gen-search-focused = f; }
+                    }
+
+                    if in-general-advanced: AdvancedEditorView {
+                        vertical-stretch: 1;
+                        compact: root.is-compact;
+                        wide: root.is-wide;
+                        busy: root.global-busy;
+                        interactive: root.bg-enabled;
+                        target-labels: root.adv-target-labels;
+                        target-index: root.adv-target-index;
+                        sync-generation: root.adv-sync-generation;
+                        filename: root.adv-filename;
+                        eol-badge: root.adv-eol-badge;
+                        size-badge: root.adv-size-badge;
+                        dirty: root.adv-dirty;
+                        loading: root.adv-loading;
+                        editable: root.adv-editable;
+                        oversized-readonly: root.adv-oversized-readonly;
+                        readonly-diagnostic: root.adv-readonly-diagnostic;
+                        has-managed-regions: root.adv-has-managed-regions;
+                        mixed-eol: root.adv-mixed-eol;
+                        confirm-mixed-eol: root.adv-confirm-mixed-eol;
+                        empty-confirm-open: root.adv-empty-confirm-open;
+                        guard-kind: root.adv-guard-kind;
+                        drift-locked: root.adv-drift-locked;
+                        recovery-locked: root.adv-recovery-locked;
+                        recovery-backup-path: root.adv-recovery-backup-path;
+                        conflict-locked: root.adv-conflict-locked;
+                        conflict-owner-label: root.adv-conflict-owner-label;
+                        conflict-reload-required: root.adv-conflict-reload-required;
+                        reload-pending: root.adv-reload-pending;
+                        reload-failed: root.adv-reload-failed;
+                        editor-text: root.adv-editor-text;
+                        text-sync-gen: root.adv-text-sync-gen;
+                        gutter-text: root.adv-gutter-text;
+                        error-line: root.adv-error-line;
+                        error-column: root.adv-error-column;
+                        error-byte-offset: root.adv-error-byte-offset;
+                        error-diagnostic: root.adv-error-diagnostic;
+                        error-summary: root.adv-error-summary;
+                        jump-error-gen: root.adv-jump-error-gen;
+                        focus-editor-gen: root.adv-focus-editor-gen;
+                        focus-target: root.active-focus-target;
+                        focus-gen: root.active-focus-gen;
+                        focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                        target-selected(i) => { root.adv-target-selected(i); }
+                        text-edited(t) => { root.adv-text-edited(t); }
+                        mixed-eol-toggled(b) => { root.adv-mixed-eol-toggled(b); }
+                        guard-save-continue => { root.adv-guard-save-continue(); }
+                        guard-discard-continue => { root.adv-guard-discard-continue(); }
+                        guard-cancel => { root.adv-guard-cancel(); }
+                        empty-confirm-cancel => { root.adv-empty-confirm-cancel(); }
+                        empty-confirm-execute => { root.adv-empty-confirm-execute(); }
+                        reload-disk => { root.adv-reload-disk(); }
+                        copy-path(v) => { root.copy-text(v); }
+                    }
+
+                    // Band 3: Scrollable Workspace
+                    workspace-scroll := ScrollView {
+                        visible: !root.uses-split-workspace;
+                        vertical-stretch: root.uses-split-workspace ? 0 : 1;
+                        min-height: 0px;
+                        max-height: root.uses-split-workspace ? 0px : 100000px;
+
+                        HorizontalLayout {
+                            padding-left: is-compact ? 16px : 24px;
+                            padding-right: is-compact ? 16px : 24px;
+                            padding-top: 4px;
+                            padding-bottom: 20px;
+                            alignment: is-wide ? center : stretch;
+
+                            VerticalLayout {
+                                width: root.content-col-width;
+                                horizontal-stretch: 0;
+                                spacing: 16px;
+                                alignment: start;
+
+                                if active-section == 0: CloudSyncView {
+                                    compact: root.is-compact;
+                                    busy: root.global-busy;
+                                    interactive: root.bg-enabled;
+                                    backend-index <=> root.cloud-backend-index;
+                                    local-dir <=> root.cloud-local-dir;
+                                    endpoint <=> root.cloud-endpoint;
+                                    bucket <=> root.cloud-bucket;
+                                    prefix <=> root.cloud-prefix;
+                                    access-key <=> root.cloud-access-key;
+                                    secret-key <=> root.cloud-secret-key;
+                                    dav-url <=> root.cloud-dav-url;
+                                    dav-username <=> root.cloud-dav-username;
+                                    dav-password <=> root.cloud-dav-password;
+                                    worker-url <=> root.cloud-worker-url;
+                                    worker-token <=> root.cloud-worker-token;
+                                    has-access-key: root.cloud-has-access-key;
+                                    has-secret-key: root.cloud-has-secret-key;
+                                    has-dav-password: root.cloud-has-dav-password;
+                                    has-worker-token: root.cloud-has-worker-token;
+                                    has-data-key: root.cloud-has-data-key;
+                                    interval-text <=> root.cloud-interval-text;
+                                    sync-on-startup <=> root.cloud-sync-on-startup;
+                                    interval-error: root.cloud-interval-error;
+                                    password <=> root.cloud-password;
+                                    password-confirm <=> root.cloud-password-confirm;
+                                    password-error: root.cloud-password-error;
+                                    password-error-text: root.cloud-password-error-text;
+                                    installation-id: root.cloud-installation-id;
+                                    sync-dir: root.cloud-sync-dir;
+                                    focus-target: root.active-focus-target;
+                                    focus-gen: root.active-focus-gen;
+                                    focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                                    backend-changed(idx) => { root.cloud-backend-changed(idx); }
+                                    browse-local-dir => { root.cloud-browse-local-dir(); }
+                                    draft-edited => { root.cloud-draft-edited(); }
+                                    copy-path(v) => { root.copy-text(v); }
+                                }
+
+                                if in-schemas-view: SchemasView {
+                                    compact: root.is-compact;
+                                    wide: root.is-wide;
+                                    busy: root.global-busy;
+                                    interactive: root.bg-enabled;
+                                    dirty: root.dirty-schemas;
+                                    fix-order: root.schemas-fix-order;
+                                    redeploy-guard-open: root.schemas-redeploy-guard-open;
+                                    recovery-locked: root.schemas-recovery-locked;
+                                    recovery-backup-path: root.schemas-recovery-backup-path;
+                                    drift-locked: root.schemas-drift-locked;
+                                    conflict-locked: root.schemas-conflict-locked;
+                                    conflict-owner: root.schemas-conflict-owner;
+                                    conflict-reload-required: root.schemas-conflict-reload-required;
+                                    reload-pending: root.schemas-reload-pending;
+                                    reload-failed: root.schemas-reload-failed;
+                                    enabled-schemas: root.schemas-enabled;
+                                    enabled-count: root.schemas-enabled-count;
+                                    available-schemas: root.schemas-available;
+                                    available-count: root.schemas-available-count;
+                                    search-query <=> root.schemas-search-query;
+                                    detail-schema-id: root.schemas-detail-id;
+                                    detail-schema-name: root.schemas-detail-name;
+                                    detail-schema-version: root.schemas-detail-version;
+                                    detail-schema-author: root.schemas-detail-author;
+                                    detail-schema-desc: root.schemas-detail-desc;
+                                    hotkeys: root.schemas-hotkeys;
+                                    hotkey-input <=> root.schemas-hotkey-input;
+                                    hotkey-error: root.schemas-hotkey-error;
+                                    capturing-hotkey <=> root.schemas-capturing-hotkey;
+                                    page-size: root.schemas-page-size;
+                                    page-size-overrides: root.schemas-page-size-overrides;
+                                    hare-user-dir: root.schemas-hare-user-dir;
+                                    tools: root.schemas-tools;
+                                    tool-confirm-visible: root.schemas-tool-confirm-visible;
+                                    tool-confirm-name: root.schemas-tool-confirm-name;
+                                    tool-confirm-exe: root.schemas-tool-confirm-exe;
+                                    tool-confirm-target: root.schemas-tool-confirm-target;
+                                    focus-target: root.active-focus-target;
+                                    focus-gen: root.active-focus-gen;
+                                    focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                                    redeploy-save-deploy => { root.schemas-redeploy-save-deploy(); }
+                                    redeploy-saved-only => { root.schemas-redeploy-saved-only(); }
+                                    redeploy-cancel => { root.schemas-redeploy-cancel(); }
+                                    reload-disk => { root.schemas-reload-disk(); }
+                                    schema-toggle(id, en) => { root.schemas-toggle(id, en); }
+                                    schema-move(id, d) => { root.schemas-move(id, d); }
+                                    search-edited(q) => { root.schemas-search-edited(q); }
+                                    detail-clicked(id) => { root.schemas-detail-clicked(id); }
+                                    hotkey-add(hk) => { root.schemas-hotkey-add(hk); }
+                                    hotkey-remove(idx) => { root.schemas-hotkey-remove(idx); }
+                                    hotkey-reset-defaults => { root.schemas-hotkey-reset-defaults(); }
+                                    hotkey-captured(c, a, s, t) => { root.schemas-hotkey-captured(c, a, s, t); }
+                                    page-size-changed(v) => { root.schemas-page-size-changed(v); }
+                                    sync-override-toggled(id, en) => { root.schemas-sync-override-toggled(id, en); }
+                                    open-dict-management => { root.navigate(2, 1); }
+                                    refresh-tools => { root.schemas-refresh-tools(); }
+                                    open-directory(k) => { root.schemas-open-directory(k); }
+                                    launch-tool(tok) => { root.schemas-launch-tool(tok); }
+                                    tool-confirm-cancel => { root.schemas-tool-confirm-cancel(); }
+                                    tool-confirm-execute => { root.schemas-tool-confirm-execute(); }
+                                    copy-path(v) => { root.copy-text(v); }
+                                }
+
+                                if in-dict-view: DictionaryView {
+                                    compact: root.is-compact;
+                                    busy: root.global-busy;
+                                    interactive: root.bg-enabled;
+                                    loading: root.dict-loading;
+                                    dictionaries: root.dict-items;
+                                    dict-count: root.dict-count;
+                                    selected-dict: root.dict-selected;
+                                    sync-dir: root.dict-sync-dir;
+                                    confirm-visible: root.dict-confirm-visible;
+                                    confirm-is-import: root.dict-confirm-is-import;
+                                    confirm-title: root.dict-confirm-title;
+                                    confirm-target-dict: root.dict-confirm-target;
+                                    confirm-file-path: root.dict-confirm-file-path;
+                                    has-result: root.dict-has-result;
+                                    result-ok: root.dict-result-ok;
+                                    result-message: root.dict-result-message;
+                                    result-path: root.dict-result-path;
+                                    reload-pending: root.dict-reload-pending;
+                                    reload-failed: root.dict-reload-failed;
+                                    focus-target: root.active-focus-target;
+                                    focus-gen: root.active-focus-gen;
+                                    focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                                    select-dict(name) => { root.dict-select(name); }
+                                    backup-clicked => { root.dict-backup(); }
+                                    export-clicked => { root.dict-export(); }
+                                    restore-clicked => { root.dict-restore(); }
+                                    import-clicked => { root.dict-import(); }
+                                    confirm-cancel => { root.dict-confirm-cancel(); }
+                                    confirm-execute => { root.dict-confirm-execute(); }
+                                    reveal-path(p) => { root.reveal-path(p); }
+                                    copy-path(v) => { root.copy-text(v); }
+                                }
+
+                                if active-section == 3: PluginsView {
+                                    compact: root.is-compact;
+                                    busy: root.global-busy;
+                                    interactive: root.bg-enabled;
+                                    switch-guard-open: root.plugins-switch-guard-open;
+                                    pending-schema-name: root.plugins-pending-schema-name;
+                                    recovery-locked: root.plugins-recovery-locked;
+                                    recovery-backup-path: root.plugins-recovery-backup-path;
+                                    conflict-reload-required: root.plugins-conflict-reload-required;
+                                    drift-locked: root.plugins-drift-locked;
+                                    reload-pending: root.plugins-reload-pending;
+                                    reload-failed: root.plugins-reload-failed;
+                                    symbols-editable: root.plugins-symbols-editable;
+                                    symbols-conflict-locked: root.plugins-symbols-conflict-locked;
+                                    symbols-conflict-owner: root.plugins-symbols-conflict-owner;
+                                    symbols-enabled: root.plugins-symbols-enabled;
+                                    symbols-key-index <=> root.plugins-symbols-key-index;
+                                    symbols-key-label: root.plugins-symbols-key-label;
+                                    symbols-key-conflict: root.plugins-symbols-key-conflict;
+                                    symbols-ownership-badge: root.plugins-symbols-ownership-badge;
+                                    target-filename: root.plugins-target-filename;
+                                    symbols-diagnostic: root.plugins-symbols-diagnostic;
+                                    search-query <=> root.plugins-search-query;
+                                    filter-kind: root.plugins-filter-kind;
+                                    count-all: root.plugins-count-all;
+                                    count-switch: root.plugins-count-switch;
+                                    count-p: root.plugins-count-p;
+                                    count-f: root.plugins-count-f;
+                                    count-t: root.plugins-count-t;
+                                    plugins-editable: root.plugins-editable;
+                                    plugins-conflict-locked: root.plugins-conflict-locked;
+                                    plugins-conflict-owner: root.plugins-conflict-owner;
+                                    paired-warning: root.plugins-paired-warning;
+                                    sync-generation: root.plugins-sync-generation;
+                                    switches: root.plugins-switches;
+                                    lua-components: root.plugins-lua;
+                                    focus-target: root.active-focus-target;
+                                    focus-gen: root.active-focus-gen;
+                                    focus-switch-index: root.plugins-focus-switch-index;
+                                    focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                                    switch-guard-stay => { root.plugins-switch-guard-stay(); }
+                                    switch-guard-discard => { root.plugins-switch-guard-discard(); }
+                                    reload-disk => { root.plugins-reload-disk(); }
+                                    copy-path(v) => { root.copy-text(v); }
+                                    symbols-enabled-toggled(en) => { root.plugins-symbols-enabled-toggled(en); }
+                                    symbols-key-selected(k) => { root.plugins-symbols-key-selected(k); }
+                                    discard-other-edit-symbols => { root.plugins-discard-other-edit-symbols(); }
+                                    discard-other-edit-plugins => { root.plugins-discard-other-edit-plugins(); }
+                                    save-other-draft => { root.plugins-save-other-draft(); }
+                                    search-edited(q) => { root.plugins-search-edited(q); }
+                                    filter-changed(k) => { root.plugins-filter-changed(k); }
+                                    switch-value-selected(id, idx) => { root.plugins-switch-value-selected(id, idx); }
+                                    lua-toggled(id, en) => { root.plugins-lua-toggled(id, en); }
+                                    lua-expand-toggled(id) => { root.plugins-lua-expand-toggled(id); }
+                                }
+
+                                if in-skin-catalog: SkinsCatalogView {
+                                    compact: root.is-compact;
+                                    wide: root.is-wide;
+                                    busy: root.global-busy;
+                                    interactive: root.bg-enabled;
+                                    recovery-locked: root.skins-recovery-locked;
+                                    recovery-backup-path: root.skins-recovery-backup-path;
+                                    drift-locked: root.skins-drift-locked;
+                                    conflict-locked: root.skins-conflict-locked;
+                                    conflict-reload-required: root.skins-conflict-reload-required;
+                                    drop-active: root.skins-drop-active;
+                                    drop-preview-name: root.skins-drop-preview-name;
+                                    has-unsaved-draft: root.skins-has-unsaved-draft;
+                                    unsaved-draft-name: root.skins-unsaved-draft-name;
+                                    draft-guard-open: root.skins-draft-guard-open;
+                                    clear-confirm-open: root.skins-clear-confirm-open;
+                                    delete-confirm-id: root.skins-delete-confirm-id;
+                                    delete-confirm-name: root.skins-delete-confirm-name;
+                                    delete-confirm-active: root.skins-delete-confirm-active;
+                                    checkerboard-image: root.checkerboard-image;
+                                    cards: root.skins-cards;
+                                    focus-target: root.active-focus-target;
+                                    focus-gen: root.active-focus-gen;
+                                    focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                                    reload-disk => { root.skins-reload-disk(); }
+                                    copy-path(v) => { root.copy-text(v); }
+                                    goto-style => { root.navigate(1, 0); }
+                                    resume-draft => { root.skins-resume-draft(); }
+                                    discard-draft => { root.skins-discard-draft(); }
+                                    draft-guard-stay => { root.skins-draft-guard-stay(); }
+                                    draft-guard-discard => { root.skins-draft-guard-discard(); }
+                                    new-skin-clicked => { root.skins-new(); }
+                                    clear-pure-clicked => { root.skins-clear-pure(); }
+                                    import-file-clicked => { root.skins-import-file(); }
+                                    edit-skin(id) => { root.skins-edit(id); }
+                                    apply-skin(id) => { root.skins-apply-card(id); }
+                                    delete-skin(id) => { root.skins-delete(id); }
+                                    clear-confirm-cancel => { root.skins-clear-confirm-cancel(); }
+                                    clear-confirm-execute => { root.skins-clear-confirm-execute(); }
+                                    delete-confirm-cancel => { root.skins-delete-confirm-cancel(); }
+                                    delete-confirm-execute => { root.skins-delete-confirm-execute(); }
+                                }
+
+                                if in-import-view: ImportView {
+                                    compact: root.is-compact;
+                                    busy: root.global-busy;
+                                    interactive: root.bg-enabled;
+                                    stage: root.imp-stage;
+                                    target-dir: root.imp-target-dir;
+                                    weasel-source-dir: root.imp-weasel-source-dir;
+                                    weasel-source-available: root.imp-weasel-source-available;
+                                    source-kind: root.imp-source-kind;
+                                    custom-source-dir: root.imp-custom-source-dir;
+                                    drift-locked: root.imp-drift-locked;
+                                    shared-dir-blocked: root.imp-shared-dir-blocked;
+                                    unresolved-journal-blocked: root.imp-unresolved-journal-blocked;
+                                    unresolved-journal-dir: root.imp-unresolved-journal-dir;
+                                    error-message: root.imp-error-message;
+                                    leveldb-only: root.imp-leveldb-only;
+                                    stat-selected: root.imp-stat-selected;
+                                    stat-conflicts: root.imp-stat-conflicts;
+                                    stat-excluded: root.imp-stat-excluded;
+                                    stat-space: root.imp-stat-space;
+                                    conflict-policy: root.imp-conflict-policy;
+                                    details-expanded: root.imp-details-expanded;
+                                    categories: root.imp-categories;
+                                    detail-rows: root.imp-detail-rows;
+                                    fact-source: root.imp-fact-source;
+                                    fact-target: root.imp-fact-target;
+                                    fact-add-merge: root.imp-fact-add-merge;
+                                    fact-replace: root.imp-fact-replace;
+                                    fact-space: root.imp-fact-space;
+                                    fact-backup: root.imp-fact-backup;
+                                    requires-lua-trust: root.imp-requires-lua-trust;
+                                    trust-lua-confirmed: root.imp-trust-lua-confirmed;
+                                    space-sufficient: root.imp-space-sufficient;
+                                    dirty-draft-workspaces: root.imp-dirty-draft-workspaces;
+                                    progress-stage-index: root.imp-progress-stage-index;
+                                    progress-phase-label: root.imp-progress-phase-label;
+                                    progress-count-text: root.imp-progress-count-text;
+                                    progress-ratio: root.imp-progress-ratio;
+                                    progress-cancellable: root.imp-progress-cancellable;
+                                    result-badge-text: root.imp-result-badge-text;
+                                    result-badge-tone: root.imp-result-badge-tone;
+                                    result-summary: root.imp-result-summary;
+                                    res-published: root.imp-res-published;
+                                    res-backed-up: root.imp-res-backed-up;
+                                    res-skipped: root.imp-res-skipped;
+                                    res-dict-ok: root.imp-res-dict-ok;
+                                    res-dict-fail: root.imp-res-dict-fail;
+                                    res-dict-unattempted: root.imp-res-dict-unattempted;
+                                    res-backup-dir: root.imp-res-backup-dir;
+                                    res-journal-path: root.imp-res-journal-path;
+                                    res-recovery-required: root.imp-res-recovery-required;
+                                    res-reload-pending: root.imp-res-reload-pending;
+                                    res-affected-text: root.imp-res-affected-text;
+                                    focus-target: root.active-focus-target;
+                                    focus-gen: root.active-focus-gen;
+                                    focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                                    source-kind-selected(k) => { root.imp-source-kind-selected(k); }
+                                    pick-folder-clicked => { root.imp-pick-folder(); }
+                                    category-toggled(id, en) => { root.imp-category-toggled(id, en); }
+                                    conflict-policy-selected(p) => { root.imp-conflict-policy-selected(p); }
+                                    toggle-details => { root.imp-toggle-details(); }
+                                    lua-trust-toggled(b) => { root.imp-lua-trust-toggled(b); }
+                                    goto-dirty-draft => { root.imp-goto-dirty-draft(); }
+                                    copy-path(v) => { root.copy-text(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Band 4: Sticky footer
+                    Rectangle {
+                        height: (is-compact && compact-has-actions) ? (compact-footer-has-status ? 80px : 56px) : Theme.footer-h;
+                        background: Theme.bg-canvas;
+
+                        Rectangle { y: 0px; height: 1px; width: 100%; background: Theme.border-subtle; }
+
+                        if !is-compact || !compact-has-actions: HorizontalLayout {
+                            padding-left: is-compact ? 16px : 24px;
+                            padding-right: is-compact ? 16px : 24px;
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 8px;
+                                alignment: start;
+
+                                if current-section-dirty: VerticalLayout {
+                                    alignment: center;
+                                    HareBadge { text: L10n.dirty-badge; tone: "warn"; }
+                                }
+
+                                Text {
+                                    text: root.footer-status != "" ? root.footer-status :
+                                          (!current-section-dirty && any-dirty ? L10n.other-sections-dirty : "");
+                                    color: root.footer-status == "" ? Theme.fg-secondary :
+                                           (root.footer-status-level == "error" || root.footer-status-level == "recovery" ? Theme.status-error :
+                                            root.footer-status-level == "warn" ? Theme.status-warn :
+                                            root.footer-status-level == "ok" ? Theme.status-ok : Theme.fg-secondary);
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+
+                            if active-section == 0: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-cloud-test; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-test(); } } }
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-cloud-key; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-set-key(); } } }
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-cloud-sync; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-sync(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-cloud-save; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-save(); } } }
+                            }
+
+                            if in-schemas-view: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-refresh-state; enabled: !root.global-busy && root.bg-enabled; clicked => { root.schemas-refresh(); } } }
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-discard; enabled: root.dirty-schemas && !root.global-busy && root.bg-enabled; clicked => { root.schemas-discard(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-deploy; enabled: root.can-apply-schemas; clicked => { root.schemas-apply(); } } }
+                            }
+
+                            if in-dict-view: VerticalLayout {
+                                alignment: center;
+                                HareSecondaryButton { text: L10n.btn-return-schemas; enabled: root.bg-enabled; clicked => { root.navigate(2, 0); } }
+                            }
+
+                            if in-appearance-style: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-revert-changes; enabled: root.dirty-appearance && !root.global-busy && root.bg-enabled; clicked => { root.ap-discard(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-deploy; enabled: root.can-apply-appearance; clicked => { root.ap-apply(); } } }
+                            }
+
+                            if in-skin-catalog: VerticalLayout {
+                                alignment: center;
+                                HareSecondaryButton { text: L10n.btn-dict-refresh; enabled: !root.global-busy && root.bg-enabled; clicked => { root.skins-refresh(); } }
+                            }
+
+                            if in-skin-editor: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-discard; enabled: root.skin-ed-dirty && !root.skin-ed-shared-readonly && !root.global-busy && root.bg-enabled; clicked => { root.skin-ed-discard(); } } }
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-save-only; enabled: root.can-save-skin; clicked => { root.skin-ed-save-only(); } } }
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-apply-skin; enabled: root.can-apply-skin-ed && root.skin-ed-id != ""; clicked => { root.skin-ed-apply-active(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-apply; enabled: root.can-apply-skin-ed; clicked => { root.skin-ed-save-apply(); } } }
+                            }
+
+                            if active-section == 3: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-undo; enabled: root.dirty-plugins && !root.global-busy && root.bg-enabled; clicked => { root.plugins-discard(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-deploy; enabled: root.can-apply-plugins; clicked => { root.plugins-apply(); } } }
+                            }
+
+                            if in-general-common: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-undo; enabled: root.gen-dirty && !root.global-busy && root.bg-enabled; clicked => { root.gen-discard(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-deploy; enabled: root.can-apply-general; clicked => { root.gen-apply(); } } }
+                            }
+
+                            if in-general-advanced: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.adv-btn-reload; enabled: !root.global-busy && !root.adv-loading && root.bg-enabled; clicked => { root.adv-reload-disk(); } } }
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.adv-btn-validate; enabled: root.adv-editable && !root.adv-loading && !root.adv-oversized-readonly && root.adv-readonly-diagnostic == "" && !root.global-busy && root.bg-enabled; clicked => { root.adv-validate(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-deploy; enabled: root.can-apply-advanced; clicked => { root.adv-apply(); } } }
+                            }
+
+                            if in-import-view && root.imp-stage == 0: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.imp-btn-pick-folder; enabled: !root.global-busy && root.bg-enabled; clicked => { root.imp-pick-folder(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.imp-btn-scan; enabled: !root.global-busy && root.bg-enabled && !root.imp-drift-locked && !root.imp-shared-dir-blocked && !root.imp-unresolved-journal-blocked && root.imp-dirty-draft-workspaces == ""; clicked => { root.imp-scan(); } } }
+                            }
+
+                            if in-import-view && root.imp-stage == 1: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.imp-btn-pick-folder; enabled: !root.global-busy && root.bg-enabled; clicked => { root.imp-pick-folder(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.imp-btn-rescan; enabled: !root.global-busy && root.bg-enabled && !root.imp-drift-locked && root.imp-dirty-draft-workspaces == ""; clicked => { root.imp-scan(); } } }
+                            }
+
+                            if in-import-view && root.imp-stage == 2: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.imp-btn-rescan; enabled: !root.global-busy && root.bg-enabled && root.imp-dirty-draft-workspaces == ""; clicked => { root.imp-scan(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.imp-btn-start; enabled: root.imp-can-commit && !root.global-busy && root.bg-enabled; clicked => { root.imp-commit(); } } }
+                            }
+
+                            if in-import-view && root.imp-stage == 3: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareDangerButton { text: L10n.imp-btn-cancel; enabled: root.imp-progress-cancellable && root.bg-enabled; clicked => { root.imp-cancel(); } } }
+                            }
+
+                            if in-import-view && root.imp-stage == 4: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.imp-btn-return; enabled: root.bg-enabled; clicked => { root.imp-return-overview(); } } }
+                            }
+                        }
+
+                        if is-compact && compact-has-actions: VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            alignment: center;
+
+                            if compact-footer-has-status: HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                if current-section-dirty: HareBadge { text: L10n.dirty-badge; tone: "warn"; }
+                                Text {
+                                    text: root.footer-status != "" ? root.footer-status :
+                                          (!current-section-dirty && any-dirty ? L10n.other-sections-dirty : "");
+                                    color: root.footer-status == "" ? Theme.fg-secondary :
+                                           (root.footer-status-level == "error" || root.footer-status-level == "recovery" ? Theme.status-error :
+                                            root.footer-status-level == "warn" ? Theme.status-warn :
+                                            root.footer-status-level == "ok" ? Theme.status-ok : Theme.fg-secondary);
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+
+                            if active-section == 0: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.btn-cloud-test; compact: true; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-test(); } }
+                                HareSecondaryButton { text: L10n.btn-cloud-key; compact: true; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-set-key(); } }
+                                HareSecondaryButton { text: L10n.btn-cloud-sync; compact: true; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-sync(); } }
+                                HarePrimaryButton { text: L10n.btn-cloud-save; compact: true; enabled: !root.global-busy && root.bg-enabled; clicked => { root.cloud-save(); } }
+                            }
+
+                            if in-schemas-view: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.btn-refresh-state; compact: true; enabled: !root.global-busy && root.bg-enabled; clicked => { root.schemas-refresh(); } }
+                                HareSecondaryButton { text: L10n.btn-discard; compact: true; enabled: root.dirty-schemas && !root.global-busy && root.bg-enabled; clicked => { root.schemas-discard(); } }
+                                HarePrimaryButton { text: L10n.btn-save-deploy; compact: true; enabled: root.can-apply-schemas; clicked => { root.schemas-apply(); } }
+                            }
+
+                            if in-appearance-style: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.btn-revert-changes; compact: true; enabled: root.dirty-appearance && !root.global-busy && root.bg-enabled; clicked => { root.ap-discard(); } }
+                                HarePrimaryButton { text: L10n.btn-save-deploy; compact: true; enabled: root.can-apply-appearance; clicked => { root.ap-apply(); } }
+                            }
+
+                            if in-skin-editor: HorizontalLayout {
+                                alignment: end;
+                                spacing: 4px;
+                                HareSecondaryButton { text: L10n.btn-discard; compact: true; enabled: root.skin-ed-dirty && !root.skin-ed-shared-readonly && !root.global-busy && root.bg-enabled; clicked => { root.skin-ed-discard(); } }
+                                HareSecondaryButton { text: L10n.btn-save-only; compact: true; enabled: root.can-save-skin; clicked => { root.skin-ed-save-only(); } }
+                                HareSecondaryButton { text: L10n.btn-apply-skin; compact: true; enabled: root.can-apply-skin-ed && root.skin-ed-id != ""; clicked => { root.skin-ed-apply-active(); } }
+                                HarePrimaryButton { text: L10n.btn-save-apply; compact: true; enabled: root.can-apply-skin-ed; clicked => { root.skin-ed-save-apply(); } }
+                            }
+
+                            if active-section == 3: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.btn-undo; compact: true; enabled: root.dirty-plugins && !root.global-busy && root.bg-enabled; clicked => { root.plugins-discard(); } }
+                                HarePrimaryButton { text: L10n.btn-save-deploy; compact: true; enabled: root.can-apply-plugins; clicked => { root.plugins-apply(); } }
+                            }
+
+                            if in-general-common: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.btn-undo; compact: true; enabled: root.gen-dirty && !root.global-busy && root.bg-enabled; clicked => { root.gen-discard(); } }
+                                HarePrimaryButton { text: L10n.btn-save-deploy; compact: true; enabled: root.can-apply-general; clicked => { root.gen-apply(); } }
+                            }
+
+                            if in-general-advanced: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.adv-btn-reload; compact: true; enabled: !root.global-busy && !root.adv-loading && root.bg-enabled; clicked => { root.adv-reload-disk(); } }
+                                HareSecondaryButton { text: L10n.adv-btn-validate; compact: true; enabled: root.adv-editable && !root.adv-loading && !root.adv-oversized-readonly && root.adv-readonly-diagnostic == "" && !root.global-busy && root.bg-enabled; clicked => { root.adv-validate(); } }
+                                HarePrimaryButton { text: L10n.btn-save-deploy; compact: true; enabled: root.can-apply-advanced; clicked => { root.adv-apply(); } }
+                            }
+
+                            if in-import-view && root.imp-stage == 0: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.imp-btn-pick-folder; compact: true; enabled: !root.global-busy && root.bg-enabled; clicked => { root.imp-pick-folder(); } }
+                                HarePrimaryButton { text: L10n.imp-btn-scan; compact: true; enabled: !root.global-busy && root.bg-enabled && !root.imp-drift-locked && !root.imp-shared-dir-blocked && !root.imp-unresolved-journal-blocked && root.imp-dirty-draft-workspaces == ""; clicked => { root.imp-scan(); } }
+                            }
+
+                            if in-import-view && root.imp-stage == 1: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.imp-btn-pick-folder; compact: true; enabled: !root.global-busy && root.bg-enabled; clicked => { root.imp-pick-folder(); } }
+                                HarePrimaryButton { text: L10n.imp-btn-rescan; compact: true; enabled: !root.global-busy && root.bg-enabled && !root.imp-drift-locked && root.imp-dirty-draft-workspaces == ""; clicked => { root.imp-scan(); } }
+                            }
+
+                            if in-import-view && root.imp-stage == 2: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.imp-btn-rescan; compact: true; enabled: !root.global-busy && root.bg-enabled && root.imp-dirty-draft-workspaces == ""; clicked => { root.imp-scan(); } }
+                                HarePrimaryButton { text: L10n.imp-btn-start; compact: true; enabled: root.imp-can-commit && !root.global-busy && root.bg-enabled; clicked => { root.imp-commit(); } }
+                            }
+
+                            if in-import-view && root.imp-stage == 3: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareDangerButton { text: L10n.imp-btn-cancel; compact: true; enabled: root.imp-progress-cancellable && root.bg-enabled; clicked => { root.imp-cancel(); } }
+                            }
+
+                            if in-import-view && root.imp-stage == 4: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HarePrimaryButton { text: L10n.imp-btn-return; compact: true; enabled: root.bg-enabled; clicked => { root.imp-return-overview(); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dirty multi-tab close confirmation modal
+        if root.close-modal-visible: HareConfirmModal {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            title: L10n.close-modal-title;
+            body: L10n.close-modal-body;
+            detail-items: root.close-modal-dirty-list;
+            cancel-text: L10n.btn-close-review;
+            confirm-text: L10n.btn-close-discard;
+            cancel-clicked => { root.close-modal-cancel(); }
+            confirm-clicked => { root.close-modal-discard(); }
+        }
+    }
+}

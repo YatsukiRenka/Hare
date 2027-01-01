@@ -7,13 +7,13 @@ target("WeaselTSF")
   add_cxflags("/GL-", {force = true})
   local fname = ''
   if is_arch("x86") then
-    fname = "weasel.dll"
+    fname = "hare.dll"
   elseif is_arch("x64") then
-    fname = "weaselx64.dll"
+    fname = "harex64.dll"
   elseif is_arch("arm") then
-    fname = "weaselARM.dll"
+    fname = "hareARM.dll"
   elseif is_arch("arm64") then
-    fname = "weaselARM64.dll"
+    fname = "hareARM64.dll"
   end
   set_filename(fname)
 
@@ -28,6 +28,6 @@ target("WeaselTSF")
   end)
 
   after_build(function(target)
-    os.cp(path.join(target:targetdir(), "weasel*.dll"), "$(projectdir)/output")
-    os.cp(path.join(target:targetdir(), "weasel*.pdb"), "$(projectdir)/output")
+    os.cp(path.join(target:targetdir(), "hare*.dll"), "$(projectdir)/output")
+    os.cp(path.join(target:targetdir(), "hare*.pdb"), "$(projectdir)/output")
   end)

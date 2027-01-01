@@ -35,7 +35,7 @@ enum class SettingsSubmitResult {
   kWorkerUnavailable,
 };
 
-// Serialized, single-thread worker owned by a SettingsPanel session.
+// Serialized, single-thread worker owned by a SettingsSession.
 //
 // Design constraints:
 // - One joinable std::thread per panel session; never detached.

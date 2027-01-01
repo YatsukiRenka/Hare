@@ -1277,16 +1277,22 @@ void TestRealLibrimeIntegrationEndToEnd() {
 // 7. Task 7.5 — Resource Assembly & ImportPanelController Bridge Tests
 // ---------------------------------------------------------------------------
 void TestImportPanelBridgeAndAssembly() {
-  // A. AssembleFullSettingsPageHtml with real production resources
+  // A. AssembleFullSettingsPageHtml with synthetic placeholder fixture
   {
-    const fs::path wd = RepoRoot() / L"WeaselDeployer";
-    const std::string shell = ReadBinaryFile(wd / L"settings.html");
-    const std::string skin_css = ReadBinaryFile(wd / L"skin-panel.css");
-    const std::string skin_html = ReadBinaryFile(wd / L"skin-panel.html");
-    const std::string skin_js = ReadBinaryFile(wd / L"skin-panel.js");
-    const std::string imp_css = ReadBinaryFile(wd / L"import-panel.css");
-    const std::string imp_html = ReadBinaryFile(wd / L"import-panel.html");
-    const std::string imp_js = ReadBinaryFile(wd / L"import-panel.js");
+    const std::string shell =
+        "<html><head><style>/* __SKIN_PANEL_CSS__ */\n"
+        "/* __IMPORT_PANEL_CSS__ */</style></head><body>"
+        "<div id='tab-import'></div>"
+        "<!-- __SKIN_PANEL_HTML__ -->"
+        "<!-- __IMPORT_PANEL_HTML__ -->"
+        "<script>/* __SKIN_PANEL_JS__ */\n"
+        "/* __IMPORT_PANEL_JS__ */</script></body></html>";
+    const std::string skin_css = "/*skin*/";
+    const std::string skin_html = "<div id='skin-root'></div>";
+    const std::string skin_js = "void 0;";
+    const std::string imp_css = "/*imp*/";
+    const std::string imp_html = "<div id='import-root'></div>";
+    const std::string imp_js = "void 0;";
 
     std::string assembled;
     BOOST_TEST(AssembleFullSettingsPageHtml(shell, skin_css, skin_html, skin_js,
@@ -1320,9 +1326,9 @@ void TestImportPanelBridgeAndAssembly() {
                                              &out_bad));
 
     // Reject assembled size exceeding max_bytes guard
-    BOOST_TEST(!AssembleFullSettingsPageHtml(shell, skin_css, skin_html,
-                                             skin_js, imp_css, imp_html, imp_js,
-                                             &out_bad, 1024u));
+    BOOST_TEST(!AssembleFullSettingsPageHtml(
+        shell, skin_css, skin_html, skin_js, imp_css, imp_html,
+        std::string(2048u, ' '), &out_bad, 1024u));
   }
 
   // B. ImportPanelController strict bridge validation, tokens, pagination,

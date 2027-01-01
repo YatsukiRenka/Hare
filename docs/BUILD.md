@@ -5,6 +5,7 @@
 ```powershell
 pwsh tools\install-deps.ps1     # 预编译 librime + Boost 源码 + output\data
 cmd  /c tools\build-boost.bat   # 编译 Boost 静态库，约 10 分钟
+cmd  /c tools\build-slint.bat   # 编译并缓存 Slint 1.19.1 C++ SDK（x64 + Win32）
 ```
 
 ## 版本与日常构建
@@ -13,7 +14,7 @@ cmd  /c tools\build-boost.bat   # 编译 Boost 静态库，约 10 分钟
 
 ```powershell
 cmd /c tools\build-hare.bat                 # x64 + Win32 产品目标，Release
-cmd /c tools\build-hare.bat tests           # x64 + Win32 完整解决方案（含全部 7 个 Release 测试工程）
+cmd /c tools\build-hare.bat tests           # x64 + Win32 完整解决方案（含全部 8 个 Release 测试工程）
 cmd /c tools\build-hare.bat rebuild         # 全量重建产品目标
 cmd /c tools\build-hare.bat installer       # 构建产品并打 NSIS 安装包
 cmd /c tools\build-hare.bat installer-only  # 校验已有产物与 Lua 资源并直接打 NSIS 安装包（零 C++ 编译）
@@ -21,7 +22,7 @@ cmd /c tools\build-hare.bat installer-only  # 校验已有产物与 Lua 资源�
 
 可通过环境变量控制单架构与并行度：`HARE_ARCH=x64`（或 `Win32`，留空为双架构）、`HARE_MSBUILD_PROCS`（默认 `2`）、`HARE_CL_MP_COUNT`（默认 `4`）。
 
-产物落在 `output\`：`HareServer.exe`、`HareDeployer.exe`、`HareSetup.exe`、`hare.dll`（Win32 TSF）、`harex64.dll`（x64 TSF），以及安装/卸载语言配置脚本 `WeaselLanguageProfile.ps1`；安装包落在 `output\archives\hare-<PRODUCT_VERSION>-installer.exe`。
+产物落在 `output\`：`HareServer.exe`、`HareDeployer.exe`、`slint_cpp.dll`、`VCRUNTIME140.dll`、`HareSetup.exe`、`hare.dll`（Win32 TSF）、`harex64.dll`（x64 TSF），以及安装/卸载语言配置脚本 `WeaselLanguageProfile.ps1`；32 位可执行文件与对应运行时落在 `output\Win32\`；安装包落在 `output\archives\hare-<PRODUCT_VERSION>-installer.exe`。
 
 **不要直接调用 `build.bat`**，它需要包装脚本准备的环境，见下。
 
@@ -31,15 +32,19 @@ cmd /c tools\build-hare.bat installer-only  # 校验已有产物与 Lua 资源�
 # 日常开发：单次初始化 VS 环境，默认 x64 快速验证
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Changed
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite skins
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite slint
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite stage9 -Case workspace_deployment_exit_codes
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Fast -Suite live
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -InstallerOnly
+
+# 原生 Slint 无头 UI 回归截图 + PE 延迟加载与清单哈希校验
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-settings-slint.ps1 -Arch Both
 
 # 构建后 / 安装后实机冒烟与菜单资源一致性门禁
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-post-install.ps1 -Mode Build
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-post-install.ps1 -Mode Installed
 
-# 发版前门禁：每架构单次 weasel.sln 全图构建 + 全 7 套双架构测试 + 版本脚本测试 + 安装包
+# 发版前门禁：每架构单次 weasel.sln 全图构建 + 全 8 套双架构测试 + PE 校验 + 版本脚本测试 + 安装包
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full
 pwsh -NoProfile -ExecutionPolicy Bypass -File tools\verify-hare.ps1 -Full -Stress
 ```
@@ -62,7 +67,7 @@ cmd /c tools\test-skins.bat
 cmd /c tools\test-skins.bat --stress    # 运行完整 10,000 × 3 帧持续稳定性压测
 ```
 
-依次构建并运行 x64、Win32 的 Release `TestSkinCore` 与 `TestSkinRender`（所有步骤校验精确退出码 `0`）。测试覆盖 `skin.yaml` v1 扩展字段与安全路径隔离、`UIStyle` 与 IPC v1/v2 `skin` 线协议及超限降级一致性、搜狗 `.ssf`（ZIP / Skin v1 / 加密 Skin v3）与 `skin.ini` 语义导入、保注释 `weasel.custom.yaml` 补丁及回滚、WebView2 皮肤面板桥接与变帧时长 APNG 定位、基于 WARP Direct2D 的九宫格拉伸/平铺与立绘排版、纯 C++/WIC APNG 帧合成与跨皮肤 32 MiB 峰值预算、真实 `WeaselPanel` 窗口抓图与离屏预览逐像素一致性，以及持续帧渲染稳定性验证（默认快速模式 200 帧，`--stress` 或 `HARE_TEST_STRESS=1` 为 10,000 帧）。
+依次构建并运行 x64、Win32 的 Release `TestSkinCore` 与 `TestSkinRender`（所有步骤校验精确退出码 `0`）。测试覆盖 `skin.yaml` v1 扩展字段与安全路径隔离、`UIStyle` 与 IPC v1/v2 `skin` 线协议及超限降级一致性、搜狗 `.ssf`（ZIP / Skin v1 / 加密 Skin v3）与 `skin.ini` 语义导入、保注释 `weasel.custom.yaml` 补丁及回滚、皮肤面板控制逻辑与变帧时长 APNG 定位、基于 WARP Direct2D 的九宫格拉伸/平铺与立绘排版、纯 C++/WIC APNG 帧合成与跨皮肤 32 MiB 峰值预算、真实 `WeaselPanel` 窗口抓图与离屏预览逐像素一致性，以及持续帧渲染稳定性验证（默认快速模式 200 帧，`--stress` 或 `HARE_TEST_STRESS=1` 为 10,000 帧）。
 
 ## 设置启动与本地数据导入测试
 
@@ -70,7 +75,7 @@ cmd /c tools\test-skins.bat --stress    # 运行完整 10,000 × 3 帧持续稳�
 cmd /c tools\test-settings-import.bat
 ```
 
-依次构建并运行 x64、Win32 的 Release `TestSettingsCore` 与 `TestUserDataImport`（严格校验精确退出码 `0`）。覆盖 WebView2 主题色/受限显窗状态机、`SettingsWorker` / `SettingsRime` 单线程惰性串行化与关闭清理、`%APPDATA%\Hare` 目录解析与 Plum 批处理隔离、导入扫描硬排除与安全校验、无外部覆盖竞态的文件事务与日志回滚、受检命名管道维护握手、`import.*` 桥接协议，以及隔离多进程真实 `librime 1.19.0` 词库快照恢复与云同步零调用计数校验。脚本直接调用 MSBuild，不调用上游 `build.bat`。
+依次构建并运行 x64、Win32 的 Release `TestSettingsCore` 与 `TestUserDataImport`（严格校验精确退出码 `0`）。覆盖原生亮/暗/高对比度主题映射与 DWM 标题栏属性、`SettingsWorker` / `SettingsRime` 单线程惰性串行化与关闭清理、全部 7 个工作区原生控制器并发与草稿保护、`%APPDATA%\Hare` 目录解析与 Plum 批处理隔离、导入扫描硬排除与安全校验、无外部覆盖竞态的文件事务与日志回滚、受检命名管道维护握手、`import.*` 协议，以及隔离多进程真实 `librime 1.19.0` 词库快照恢复与云同步零调用计数校验。脚本直接调用 MSBuild，不调用上游 `build.bat`。
 
 ## 符号候选实库测试
 
@@ -88,9 +93,9 @@ cmd /c tools\test-stage9.bat
 
 构建并运行 x64、Win32 的 Release `TestStage9Core`，并定向编译两种架构的 Release `HareDeployer`（严格校验精确退出码 `0`）。测试在独立子进程中加载对应架构真实 `librime 1.19.0` + 内嵌 Lua 5.4，覆盖：
 
-- 22 份嵌入式资源装配与 `< 1.5 MiB` UTF-16LE 体积校验、保注释 YAML 补丁（含流式/块级序列、未归属空行注释拒绝与单元素块序列）及 64 KiB 流式 CNG SHA-256 锁句柄原子发布/回滚
+- 原生 Slint UI 模块（`WeaselDeployer/slint/*.slint`）完整性、UTF-8 校验与 6 导航分区 + 词典管理子视图契约、保注释 YAML 补丁（含流式/块级序列、未归属空行注释拒绝与单元素块序列）及 64 KiB 流式 CNG SHA-256 锁句柄原子发布/回滚
 - Lua 模块（`lua_processor`/`lua_filter`/`lua_translator`、星号模块与子组件）与 `switches` 发现、原位索引置空可逆启停及与 Stage 8 混合编辑
-- 基于 `RimeLeversApi` 的方案发现、启用排序、热键/每页候选数、Stage 8 展开键冲突检测（含未编译基础方案叠加与锁内漂移复验）、一键受检重新部署、词典管理 `/dict` 交接与白名单外部工具目录证据分级
+- 基于 `RimeLeversApi` 的方案发现、启用排序、热键/每页候选数、Stage 8 展开键冲突检测（含未编译基础方案叠加与锁内漂移复验）、一键受检重新部署、窗口内原生词典管理互斥锁保持与白名单外部工具目录证据分级
 - DirectWrite 系统字体枚举与复合字体表达式保留、WARP Direct2D 离屏实时预览与部署后样式逐像素一致性（`mismatched_pixels == 0`）
 - 24 项内置通用描述符、`hare-settings.yaml` v1 发现与安全边界校验、跨页统一搜索、3,072 字节分片高级 YAML 编辑器及部署后序列精确顺序回读、单目标恢复解锁与跨方案草稿保护
 - 基于 `librime 1.19.0` 规则的 `config_version` 受保护基础文件冲突判定、`Configurator::UpdateWorkspace` 部署退出码与输入指纹校验，以及多语言任务栏菜单资源一致性
@@ -114,12 +119,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File test\TestHareVersion.ps1
 | Windows SDK | 10.0.26100.0 | |
 | Boost | 1.91.0，静态，`vc145` 标签 | 只编 serialization 与 thread |
 | librime | 预编译，librime 1.19.0 | 不从源码构建 |
-| WebView2 SDK | 1.0.4129.50，`deps\webview2` | 由 `install-deps.ps1` 从 nuget.org 取，只留头文件与静态加载器 |
+| Slint SDK | 1.19.1，`deps\slint\1.19.1` | 由 `tools\build-slint.bat` 从固定源码提交编译并缓存 `host\x64\bin\slint-compiler.exe`、`{x64,Win32}` 头文件/导入库/`slint_cpp.dll`/`redist\VCRUNTIME140.dll` 及 `manifest.json`（仅 `winit` + `software` + `accessibility` + `fluent`） |
 | libyaml | 0.2.7，`third_party\libyaml` | MIT，编入静态库 `HareThirdParty.lib`，用于受限 YAML 解析、行/列诊断与源跨度定位 |
 | miniz | 3.1.2，`third_party\miniz` | MIT 只读 ZIP 子集，编入静态库 `HareThirdParty.lib`，用于 `.ssf` 受限解包 |
 | argon2 | `third_party\argon2` | 编入静态库 `HareThirdParty.lib`，用于云同步口令密钥派生 |
 | `HareThirdParty.lib` | `third_party\HareThirdParty.vcxproj` | 17 个第三方 C 源码（`libyaml` 8 + `miniz` 3 + `argon2` 6），`WPO=false`、`/MT`/`/MTd`、`NotUsing` PCH；仅由 `RimeWithWeasel`、`HareDeployerCore`、`WeaselDeployer` 及相关测试引用，`WeaselTSF` 不引用 |
-| `HareDeployerCore.lib` | `WeaselDeployer\HareDeployerCore.vcxproj` | 无 ATL、无 WebView2 的 Deployer 业务与面板控制器核心（含 `UserDictionaryService`），`WPO=false`、`/MT`/`/MTd`、`NotUsing` PCH；`WeaselDeployer.vcxproj` 保留 `WholeProgramOptimization=true`、`/OPT:REF`、`/OPT:ICF` |
+| `HareDeployerCore.lib` | `WeaselDeployer\HareDeployerCore.vcxproj` | 纯 C++17、无 ATL、无 Slint 的 Deployer 业务与原生控制器核心（含 `UserDictionaryService` 与 `SettingsSession`），`WPO=false`、`/MT`/`/MTd`、`NotUsing` PCH；`WeaselDeployer.vcxproj` 保留 `WholeProgramOptimization=true`、`/OPT:REF`、`/OPT:ICF` 并延迟加载 `slint_cpp.dll` |
 
 VS 组件要求：「使用 C++ 的桌面开发」工作负载 + **C++ ATL** + **C++ MFC**（组件 ID `Microsoft.VisualStudio.Component.VC.ATLMFC`）。ATL 供 C++ 代码使用，MFC 只为资源脚本提供 `afxres.h`。
 
@@ -177,13 +182,23 @@ weasel 直接使用 `boost::serialization`（`text_oarchive` / `text_woarchive`�
 
 上游的 `install_boost.bat` 依赖 `aria2c` 和 `7z`，两者常常缺失，`tools\install-deps.ps1` 改用 curl 下载并自动寻找 7z。
 
-### WebView2 SDK
+### Slint 1.19.1 SDK
 
-`install-deps.ps1` 下载 `Microsoft.Web.WebView2` 的 nupkg（就是个 zip），从中取四样东西：`WebView2.h`、`WebView2EnvironmentOptions.h`，以及 x64 与 x86 的 `WebView2LoaderStatic.lib`。x86 那份落到 `deps\webview2\Win32\`，因为 MSBuild 管 32 位叫 `Win32`，工程于是可以无条件写 `deps\webview2\$(Platform)`。
+`tools\build-slint.bat`（调用 `tools\build-slint.ps1`）使用 Rust MSVC 工具链（`x86_64-pc-windows-msvc` 与 `i686-pc-windows-msvc`）及 VS 自带的 CMake/Ninja，将固定提交的 Slint `v1.19.1` 编译安装至 `deps\slint\1.19.1\`：
 
-**只取静态加载器**：产物旁边不需要多一个 `WebView2Loader.dll`，安装脚本的文件清单也不必跟着改。它与工程的 `/MT` 静态 CRT 直接兼容，无需额外开关。
+- `host\x64\bin\slint-compiler.exe`：构建期 `.slint` → C++ 头文件编译器（随 SDK 缓存，不随安装包分发）。
+- `{x64,Win32}\bin\slint_cpp.dll`、`{x64,Win32}\redist\VCRUNTIME140.dll`：运行时载荷，`WeaselDeployer\Slint.targets` 暂存至 `output\` 与 `output\Win32\`，`build.bat` 打包前校验 PE 机器类型与 `manifest.json` SHA-256。
+- `HareDeployer.exe` 通过 `/DELAYLOAD:slint_cpp.dll` 延迟加载设置界面运行时；`/dict` 等非 `/settings` 命令行子命令不加载 `slint_cpp.dll`。`HareServer.exe`、`hare.dll`、`harex64.dll` 与 `HareSetup.exe` 不依赖 Slint。
 
-运行时（Microsoft Edge WebView2 Runtime）是另一回事，不随本项目分发：Windows 11 自带，Windows 10 上要用户自己装。缺失时 `GetAvailableCoreWebView2BrowserVersionString` 会失败，设置面板据此提示并退出。
+MSBuild 不会在日常构建中调用 Cargo 或联网下载依赖；若缺少缓存的 SDK，会报错并提示运行 `tools\build-slint.bat`。
+
+### 原生 UI 测试（`TestSettingsSlint`）
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File tools\test-settings-slint.ps1 -Arch Both
+```
+
+使用 Slint 无头 `SoftwareRenderer` 离屏渲染全部设置界面与交互状态（输出 41 张 150% DPI PNG 至 `.temp\settings-slint\`），并校验双架构 `HareDeployer.exe` 仅延迟加载 `slint_cpp.dll`、其余产品二进制零 Slint 导入，以及暂存运行时与 `manifest.json` 的 PE 机器类型和 SHA-256 一致。
 
 ### output\data
 

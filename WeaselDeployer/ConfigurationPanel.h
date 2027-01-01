@@ -5,7 +5,7 @@
 
 #include "CustomYamlPatch.h"
 #include "SettingsConfiguration.h"
-#include "SkinPanel.h"
+#include "SkinStore.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +16,10 @@
 #include <vector>
 
 namespace hare {
+
+// Unpadded Base64URL (RFC 4648 Section 5) encoding and decoding.
+std::string EncodeBase64Url(const uint8_t* data, size_t size);
+bool DecodeBase64Url(const std::string& encoded, std::vector<uint8_t>* out);
 
 // Computes 1-based pagination slice [out_start, out_end) and total_pages.
 struct PageSlice {

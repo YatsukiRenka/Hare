@@ -424,6 +424,20 @@ size_t FindColonAfterKey(std::string_view text, size_t key_end) {
 }
 
 // Formats the RHS value of a PatchOp.
+bool LooksLikeBlockMappingRawYaml(std::string_view raw) {
+  size_t pos = 0;
+  while (pos < raw.size() && (raw[pos] == ' ' || raw[pos] == '\t'))
+    ++pos;
+  if (pos >= raw.size())
+    return false;
+  const char first = raw[pos];
+  if (first == '{' || first == '[' || first == '"' || first == '\'')
+    return false;
+  const std::string_view tail = raw.substr(pos);
+  return tail.find(": ") != std::string_view::npos ||
+         tail.find(":\t") != std::string_view::npos || tail.back() == ':';
+}
+
 std::string FormatPatchValueInlineOrBlock(const PatchOp& op,
                                           const std::string& child_indent,
                                           const std::string& eol,
@@ -446,7 +460,8 @@ std::string FormatPatchValueInlineOrBlock(const PatchOp& op,
       const bool starts_block_seq =
           !op.value.empty() && op.value[0] == '-' &&
           (op.value.size() == 1u || op.value[1] == ' ' || op.value[1] == '\t');
-      if ((!has_nl && !starts_block_seq) || is_flow) {
+      const bool starts_block_map = LooksLikeBlockMappingRawYaml(op.value);
+      if ((!has_nl && !starts_block_seq && !starts_block_map) || is_flow) {
         return NormalizeEols(op.value, eol);
       }
       if (out_is_multiline)
@@ -1206,16 +1221,17 @@ PatchResult PatchCustomYaml(std::string_view original_utf8,
               // Replace scalar value token in place, preserving any inline comment!
               edits.push_back(TextEdit{entry.value_span.start_byte,
                                        entry.value_span.end_byte, rhs});
-            } else if (entry.value_node->kind ==
+            } else if (!ml &&
+                       entry.value_node->kind ==
                            weasel::SkinYamlNode::Kind::kSequence &&
                        entry.value_node->is_flow) {
-              // H7: For an existing flow sequence (`[...]`), replace ONLY the
-              // exact value_span (`[` through `]` inclusive) so both the key
-              // prefix AND any trailing whitespace/inline comment after `]`
-              // are preserved verbatim!
+              // H7: For an existing flow sequence (`[...]`) replaced with an
+              // inline value, replace ONLY the exact value_span (`[` through
+              // `]` inclusive) so both the key prefix AND any trailing
+              // whitespace/inline comment after `]` are preserved verbatim!
               const size_t vs = entry.value_span.start_byte;
               const size_t ve = entry.value_span.end_byte;
-              if (ml || vs >= ve || ve > out.size() || out[vs] != '[' ||
+              if (vs >= ve || ve > out.size() || out[vs] != '[' ||
                   out[ve - 1u] != ']') {
                 res.status = PatchStatus::kUnsupportedYaml;
                 res.diagnostic =
@@ -1223,6 +1239,60 @@ PatchResult PatchCustomYaml(std::string_view original_utf8,
                 return res;
               }
               edits.push_back(TextEdit{vs, ve, rhs});
+            } else if (ml &&
+                       entry.value_node->kind ==
+                           weasel::SkinYamlNode::Kind::kSequence &&
+                       entry.value_node->is_flow) {
+              // R7-P2-01: Preserve original key spelling, colon, trailing `#
+              // comment`, BOM, and EOL when replacing a single-line flow
+              // sequence with a multi-line block sequence.
+              const size_t vs = entry.value_span.start_byte;
+              const size_t ve = entry.value_span.end_byte;
+              bool single_line_plain_flow =
+                  (colon < vs && vs < ve && ve <= out.size() &&
+                   out[vs] == '[' && out[ve - 1u] == ']');
+              for (size_t p = colon + 1u; single_line_plain_flow && p < vs;
+                   ++p) {
+                if (out[p] != ' ' && out[p] != '\t')
+                  single_line_plain_flow = false;
+              }
+              for (size_t p = vs; single_line_plain_flow && p < ve; ++p) {
+                if (out[p] == '\r' || out[p] == '\n')
+                  single_line_plain_flow = false;
+              }
+              if (single_line_plain_flow) {
+                bool key_had_nl = false;
+                const size_t key_line_end =
+                    AdvancePastLineEnd(out, ve, &key_had_nl);
+                std::string trailing_raw = out.substr(ve, key_line_end - ve);
+                while (!trailing_raw.empty() &&
+                       (trailing_raw.back() == '\r' ||
+                        trailing_raw.back() == '\n')) {
+                  trailing_raw.pop_back();
+                }
+                const size_t non_ws = trailing_raw.find_first_not_of(" \t");
+                if (non_ws == std::string::npos ||
+                    trailing_raw[non_ws] == '#') {
+                  std::string kept_comment;
+                  if (non_ws != std::string::npos) {
+                    kept_comment = (trailing_raw[0] == '#')
+                                       ? (" " + trailing_raw)
+                                       : trailing_raw;
+                  }
+                  edits.push_back(TextEdit{colon + 1u, key_line_end,
+                                           kept_comment + eol + rhs + eol});
+                  break;
+                }
+              }
+              size_t es = 0;
+              size_t ee = 0;
+              if (!ComputeBlockEntryEraseSpan(out, events, entry, &es, &ee)) {
+                res.status = PatchStatus::kUnsupportedYaml;
+                res.diagnostic = "Cannot replace complex patch entry cleanly";
+                return res;
+              }
+              edits.push_back(TextEdit{
+                  es, ee, FormatBlockMappingEntry(*op, entry_indent, eol)});
             } else {
               // Replace entire key-value entry cleanly, preserving any inline
               // comment on the key line when replacing an existing multi-line
@@ -1348,27 +1418,66 @@ PatchResult PatchCustomYaml(std::string_view original_utf8,
           res.diagnostic = "Malformed flow patch mapping";
           return res;
         }
-        const size_t close_pos = patch_node->span.end_byte - 1u;
+        bool any_block_raw = false;
+        for (const PatchOp* op : new_patch_entries) {
+          if (op->value_kind == PatchValueKind::kRawYaml) {
+            const bool has_nl = op->value.find('\n') != std::string::npos ||
+                                op->value.find('\r') != std::string::npos;
+            const bool starts_block_seq =
+                !op->value.empty() && op->value[0] == '-' &&
+                (op->value.size() == 1u || op->value[1] == ' ' ||
+                 op->value[1] == '\t');
+            if (has_nl || starts_block_seq ||
+                LooksLikeBlockMappingRawYaml(op->value)) {
+              any_block_raw = true;
+              break;
+            }
+          }
+        }
         const bool will_have_existing =
             patch_entries.size() > removed_patch_indices.size();
-        std::string ins;
-        if (will_have_existing) {
-          size_t back = close_pos;
-          while (back > patch_node->span.start_byte &&
-                 (out[back - 1] == ' ' || out[back - 1] == '\t' ||
-                  out[back - 1] == '\r' || out[back - 1] == '\n')) {
-            --back;
+        if (!will_have_existing && any_block_raw) {
+          // Convert empty flow `patch: {}` to block `patch:` so multiline raw
+          // YAML entries remain valid.
+          size_t rep_start = patch_node->span.start_byte;
+          while (rep_start > bom &&
+                 (out[rep_start - 1u] == ' ' || out[rep_start - 1u] == '\t')) {
+            --rep_start;
           }
-          if (back > patch_node->span.start_byte && out[back - 1] != ',') {
-            ins += ", ";
+          size_t rep_end = patch_node->span.end_byte;
+          if (rep_end < out.size() && out[rep_end] == '\r') {
+            ++rep_end;
+            if (rep_end < out.size() && out[rep_end] == '\n')
+              ++rep_end;
+          } else if (rep_end < out.size() && out[rep_end] == '\n') {
+            ++rep_end;
           }
+          std::string block = eol;
+          for (const PatchOp* op : new_patch_entries) {
+            block += FormatBlockMappingEntry(*op, "  ", eol);
+          }
+          edits.push_back(TextEdit{rep_start, rep_end, block});
+        } else {
+          const size_t close_pos = patch_node->span.end_byte - 1u;
+          std::string ins;
+          if (will_have_existing) {
+            size_t back = close_pos;
+            while (back > patch_node->span.start_byte &&
+                   (out[back - 1] == ' ' || out[back - 1] == '\t' ||
+                    out[back - 1] == '\r' || out[back - 1] == '\n')) {
+              --back;
+            }
+            if (back > patch_node->span.start_byte && out[back - 1] != ',') {
+              ins += ", ";
+            }
+          }
+          for (size_t i = 0; i < new_patch_entries.size(); ++i) {
+            if (i > 0)
+              ins += ", ";
+            ins += FormatFlowMappingEntry(*new_patch_entries[i], eol);
+          }
+          edits.push_back(TextEdit{close_pos, close_pos, ins});
         }
-        for (size_t i = 0; i < new_patch_entries.size(); ++i) {
-          if (i > 0)
-            ins += ", ";
-          ins += FormatFlowMappingEntry(*new_patch_entries[i], eol);
-        }
-        edits.push_back(TextEdit{close_pos, close_pos, ins});
       } else {
         const std::string child_indent =
             patch_entries.empty()
@@ -2085,6 +2194,65 @@ bool BuildLosslessSequencePatchYaml(
   if (out_raw_yaml)
     *out_raw_yaml = std::move(rebuilt);
   return true;
+}
+
+std::string DetectYamlEol(std::string_view text) {
+  return DetectEol(text);
+}
+
+size_t DetectYamlUtf8Bom(std::string_view text) {
+  return Utf8BomLength(text);
+}
+
+bool ApplyDescendingYamlEdits(std::string* text,
+                              std::vector<YamlTextEdit> edits,
+                              std::string* out_diag) {
+  std::vector<TextEdit> internal;
+  internal.reserve(edits.size());
+  for (auto& ed : edits) {
+    internal.push_back(TextEdit{ed.start, ed.end, std::move(ed.replacement)});
+  }
+  return ApplyDescendingEdits(text, std::move(internal), out_diag);
+}
+
+bool ExtractYamlMappingEntrySpans(
+    const std::vector<weasel::SkinYamlEvent>& events,
+    const weasel::SkinYamlNode& mapping_node,
+    std::vector<YamlMappingEntrySpan>* out_entries) {
+  if (!out_entries)
+    return false;
+  out_entries->clear();
+  std::vector<MappingEntrySpan> internal;
+  if (!ExtractMappingEntrySpans(events, mapping_node, &internal))
+    return false;
+  out_entries->reserve(internal.size());
+  for (auto& e : internal) {
+    out_entries->push_back(YamlMappingEntrySpan{
+        std::move(e.key), e.key_span, e.value_span, e.value_node});
+  }
+  return true;
+}
+
+size_t FindYamlNodeLastContentEndByte(
+    const std::vector<weasel::SkinYamlEvent>& events,
+    const weasel::SkinYamlNode& node) {
+  return NodeLastContentEndByte(events, node);
+}
+
+bool ComputeYamlBlockEntryEraseSpan(
+    std::string_view text,
+    const std::vector<weasel::SkinYamlEvent>& events,
+    const YamlMappingEntrySpan& entry,
+    size_t* out_start,
+    size_t* out_end) {
+  if (!out_start || !out_end)
+    return false;
+  MappingEntrySpan internal;
+  internal.key = entry.key;
+  internal.key_span = entry.key_span;
+  internal.value_span = entry.value_span;
+  internal.value_node = entry.value_node;
+  return ComputeBlockEntryEraseSpan(text, events, internal, out_start, out_end);
 }
 
 }  // namespace hare

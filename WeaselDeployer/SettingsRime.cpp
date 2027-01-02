@@ -563,6 +563,93 @@ DictionaryResult SettingsRime::RunDictionaryOperation(
   return ops_.run_dictionary_operation(request);
 }
 
+ShortcutSnapshot SettingsRime::ReadShortcuts(
+    const ShortcutReadRequest& request) {
+  const RimeInitResult init = EnsureInitialized();
+  if (!init.ok) {
+    ShortcutSnapshot res;
+    res.ok = false;
+    res.code = init.error_code;
+    return res;
+  }
+
+  CallScope scope(this);
+  if (!ops_.read_shortcuts) {
+    ShortcutSnapshot res;
+    res.ok = false;
+    res.code = "shortcuts_unavailable";
+    return res;
+  }
+  return ops_.read_shortcuts(request);
+}
+
+ShortcutApplyResult SettingsRime::ApplyShortcuts(
+    const ShortcutApplyRequest& request) {
+  const RimeInitResult init = EnsureInitialized();
+  if (!init.ok) {
+    ShortcutApplyResult res;
+    res.code = ConfigTransactionCode::kDeployFailedRolledBack;
+    res.phase = "rime_init";
+    res.diagnostic = init.error_code;
+    return res;
+  }
+
+  CallScope scope(this);
+  if (!ops_.apply_shortcuts) {
+    ShortcutApplyResult res;
+    res.code = ConfigTransactionCode::kDeployFailedRolledBack;
+    res.phase = "shortcuts_apply";
+    res.diagnostic = "shortcuts_unavailable";
+    return res;
+  }
+  return ops_.apply_shortcuts(request);
+}
+
+ShortcutKeyParseResult SettingsRime::ValidateShortcutKey(
+    const std::string& key_text,
+    ShortcutKeyPurpose purpose) {
+  const RimeInitResult init = EnsureInitialized();
+  if (!init.ok) {
+    ShortcutKeyParseResult res;
+    res.ok = false;
+    res.code = init.error_code;
+    return res;
+  }
+
+  CallScope scope(this);
+  if (!ops_.validate_shortcut_key) {
+    return ParseShortcutKey(key_text, purpose, nullptr);
+  }
+  return ops_.validate_shortcut_key(key_text, purpose);
+}
+
+std::vector<UnresolvedBatchInfo> SettingsRime::ScanUnresolvedBatches(
+    const std::filesystem::path& user_dir) {
+  if (ops_.scan_unresolved_batches) {
+    return ops_.scan_unresolved_batches(user_dir);
+  }
+  return DiscoverUnresolvedBatchTransactions(user_dir);
+}
+
+bool SettingsRime::ReconcileBatchManifest(
+    const std::filesystem::path& manifest_path,
+    std::string* out_err,
+    std::string_view expected_batch_id,
+    size_t expected_target_count,
+    const std::vector<ConfigTarget>& expected_targets,
+    std::string_view expected_manifest_sha256) {
+  if (ops_.reconcile_batch_manifest) {
+    return ops_.reconcile_batch_manifest(manifest_path, out_err,
+                                         expected_batch_id,
+                                         expected_target_count,
+                                         expected_targets,
+                                         expected_manifest_sha256);
+  }
+  return MarkBatchTransactionReconciled(
+      manifest_path, out_err, expected_batch_id, expected_target_count,
+      expected_targets, expected_manifest_sha256);
+}
+
 void SettingsRime::ShutdownOnWorker() {
   bool should_finalize = false;
   {

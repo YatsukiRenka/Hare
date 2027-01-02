@@ -237,6 +237,15 @@ function Resolve-SuitesForChangedPaths {
       [void]$picked.Add('import')
       [void]$picked.Add('slint')
       [void]$picked.Add('stage9')
+    } elseif ($p -match '^WeaselDeployer/SettingsRoute\.h$') {
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
+      [void]$picked.Add('live')
+    } elseif ($p -match '^WeaselDeployer/(Shortcut(Keys|Yaml|Settings)|ShortcutsSettingsController)\.') {
+      [void]$picked.Add('import')
+      [void]$picked.Add('slint')
+      [void]$picked.Add('stage9')
     } elseif ($p -match '^WeaselDeployer/(Schemas|Plugins|Appearance|General)SettingsController\.') {
       [void]$picked.Add('import')
       [void]$picked.Add('slint')

@@ -19,6 +19,10 @@
 #include "../../WeaselDeployer/SettingsRime.h"
 #include "../../WeaselDeployer/SettingsSession.h"
 #include "../../WeaselDeployer/SettingsWorker.h"
+#include "../../WeaselDeployer/ShortcutKeys.h"
+#include "../../WeaselDeployer/ShortcutSettings.h"
+#include "../../WeaselDeployer/ShortcutsSettingsController.h"
+#include "../../WeaselDeployer/ShortcutYaml.h"
 #include "../../WeaselDeployer/SkinsSettingsController.h"
 #include "../../WeaselDeployer/UserDictionaryService.h"
 #include "../../WeaselSetup/SetupFileOps.h"
@@ -2394,7 +2398,8 @@ void TestPhase2SchemasController() {
       return res;
     }
     fake_sw.enabled_schema_ids = req.changes.enabled_schema_ids;
-    fake_sw.hotkeys = req.changes.hotkeys;
+    if (req.changes.update_hotkeys)
+      fake_sw.hotkeys = req.changes.hotkeys;
     fake_sw.global_page_size = req.changes.page_size;
     res.code = ConfigTransactionCode::kOk;
     res.refreshed_snapshot = fake_sw;
@@ -2505,10 +2510,10 @@ void TestPhase2SchemasController() {
   ctrl.ToggleSyncPageSizeSchema("wanxiang_pro", true);
   BOOST_TEST(ctrl.HasDirtyDraft());
 
-  // Stage 8 expand key collision rejected cleanly.
-  BOOST_TEST(!ctrl.AddHotkey("F8"));
-  BOOST_TEST_EQ(ctrl.State().hotkey_error_code, "key_conflict");
-  BOOST_TEST(ctrl.AddHotkey("Control+Shift+grave"));
+  // Hotkey editing migrated exclusively to Shortcuts; Schemas retains page_size
+  // sync, schema ordering, and Stage 8 read-only collision display.
+  BOOST_TEST(!ctrl.State().hotkeys.empty());
+  BOOST_TEST_EQ(ctrl.State().stage8_expand_keys.count("F8"), 1u);
 
   // Dirty redeploy guard: Save & Deploy vs Redeploy Saved Only (keeps draft).
   BOOST_TEST(ctrl.RequestRedeployOnly());
@@ -2756,9 +2761,9 @@ void TestPhase2PluginsController() {
   BOOST_TEST(!ctrl.HasDirtyDraft());
   BOOST_TEST(!ctrl.State().plugins_readonly_by_conflict);
 
-  // Symbol recovery lock persists backup path and blocks edits.
+  // Symbol recovery lock persists backup path and blocks edits (enablement).
   force_sym_recovery.store(true);
-  BOOST_TEST(ctrl.SetSymbolsExpandKey("F9"));
+  BOOST_TEST(ctrl.SetSymbolsEnabled(false));
   BOOST_TEST(ctrl.Apply());
   BOOST_TEST(WaitUntil([&]() {
     worker.DrainCompletions();
@@ -6283,6 +6288,1337 @@ void TestPhase4Round2ReviewContracts() {
   }
 }
 
+void TestShortcutKeysAndYamlUnits() {
+  // Prior/Next canonicalization and modifier ordering.
+  const auto p1 =
+      ParseShortcutKey("Shift+Alt+Control+Prior", ShortcutKeyPurpose::kAccept);
+  BOOST_TEST(p1.ok);
+  BOOST_TEST_EQ(p1.key.canonical, "Control+Alt+Shift+Page_Up");
+  const auto p2 =
+      ParseShortcutKey("Control+Alt+Shift+Next", ShortcutKeyPurpose::kAccept);
+  BOOST_TEST(p2.ok);
+  BOOST_TEST_EQ(p2.key.canonical, "Control+Alt+Shift+Page_Down");
+
+  // Invalid / duplicate modifiers / whitespace rejected.
+  BOOST_TEST(!ParseShortcutKey("Control+Control+a", ShortcutKeyPurpose::kAccept).ok);
+  BOOST_TEST(!ParseShortcutKey("Foo+a", ShortcutKeyPurpose::kAccept).ok);
+  BOOST_TEST(!ParseShortcutKey("Control+ a", ShortcutKeyPurpose::kAccept).ok);
+  BOOST_TEST(!ParseShortcutKey("", ShortcutKeyPurpose::kSwitcher).ok);
+  BOOST_TEST(!ParseShortcutKey("Release+a", ShortcutKeyPurpose::kSwitcher).ok);
+
+  // Shifted compatibility pairs.
+  const auto d3 =
+      ParseShortcutKey("Control+Shift+3", ShortcutKeyPurpose::kAccept);
+  BOOST_TEST(d3.ok);
+  const auto pair3 = GetShortcutCompatibilityPair(d3.key);
+  BOOST_TEST(pair3.alternate.has_value());
+  BOOST_TEST_EQ(pair3.alternate->canonical, "Control+Shift+numbersign");
+
+  const auto stab = ParseShortcutKey("Shift+Tab", ShortcutKeyPurpose::kAccept);
+  BOOST_TEST(stab.ok);
+  const auto tpair = GetShortcutCompatibilityPair(stab.key);
+  BOOST_TEST(tpair.alternate.has_value());
+  BOOST_TEST_EQ(tpair.alternate->canonical, "ISO_Left_Tab");
+
+  // Sequence validation.
+  BOOST_TEST(ValidateShortcutSequence("{Home}{Shift+Right}1").ok);
+  BOOST_TEST(!ValidateShortcutSequence("{Home").ok);
+  BOOST_TEST(!ValidateShortcutSequence("{}").ok);
+  BOOST_TEST(!ValidateShortcutSequence("").ok);
+
+  // Captured Slint keys: Tab/Escape/Return/arrows/F-keys recordable.
+  ShortcutKeyInput cap;
+  cap.text = "\t";
+  cap.shift = true;
+  const auto c_tab = NormalizeCapturedShortcut(cap);
+  BOOST_TEST(c_tab.ok);
+  BOOST_TEST_EQ(c_tab.key.canonical, "Shift+Tab");
+  cap.repeat = true;
+  BOOST_TEST(!NormalizeCapturedShortcut(cap).ok);
+  cap.repeat = false;
+  cap.text = "\x1b";
+  cap.shift = false;
+  BOOST_TEST_EQ(NormalizeCapturedShortcut(cap).key.canonical, "Escape");
+  cap.text = "\xEF\x9C\x8B";  // U+F70B -> F8
+  BOOST_TEST_EQ(NormalizeCapturedShortcut(cap).key.canonical, "F8");
+  cap.text = "A";
+  cap.control = true;
+  cap.shift = false;
+  BOOST_TEST_EQ(NormalizeCapturedShortcut(cap).key.canonical, "Control+a");
+
+  // P2-04: AltGr-composed events must be rejected explicitly instead of
+  // producing ambiguous Control+Alt+<char> shortcuts.
+  ShortcutKeyInput altgr_ascii;
+  altgr_ascii.text = "@";
+  altgr_ascii.control = true;
+  altgr_ascii.alt = true;
+  altgr_ascii.altgr = true;
+  const auto ag1 = NormalizeCapturedShortcut(altgr_ascii);
+  BOOST_TEST(!ag1.ok && ag1.code == "unsupported_altgr");
+  ShortcutKeyInput altgr_non_ascii;
+  altgr_non_ascii.text = "€";
+  altgr_non_ascii.control = true;
+  altgr_non_ascii.alt = true;
+  altgr_non_ascii.altgr = true;
+  const auto ag2 = NormalizeCapturedShortcut(altgr_non_ascii);
+  BOOST_TEST(!ag2.ok && ag2.code == "unsupported_altgr");
+}
+
+void TestShortcutsControllerAndCrossWorkspaceLocks() {
+  std::atomic<int> cloud_syncs{0};
+  std::atomic<int> apply_calls{0};
+  std::atomic<bool> force_recovery{false};
+  std::atomic<bool> force_post_publish_conflict{false};
+
+  auto make_snap = [&]() {
+    ShortcutSnapshot s;
+    s.ok = true;
+    s.code = "ok";
+    s.selected_schema_id = "luna_pinyin";
+    s.catalog.ok = true;
+    s.catalog.schemas.push_back(SchemaTarget{"luna_pinyin", "Luna", {}, 1});
+    s.catalog.schemas.push_back(SchemaTarget{"terra_pinyin", "Terra", {}, 1});
+    s.global.switcher_hotkeys = {"Control+grave", "F4"};
+    s.global.default_switcher_hotkeys = {"Control+grave", "F4"};
+    s.global.paging_on_scroll = true;
+    s.global.page_size = 5;
+    s.global.ascii_switch_keys["Shift_L"] = "inline_ascii";
+    s.global.ascii_switch_keys["Caps_Lock"] = "clear";
+
+    const ConfigTarget def_t{ConfigTargetKind::kDefault, ""};
+    const ConfigTarget wsl_t{ConfigTargetKind::kWeasel, ""};
+    const ConfigTarget sc_t{ConfigTargetKind::kSchema, "luna_pinyin"};
+    auto add_doc = [&](const ConfigTarget& t, const std::string& sha) {
+      ShortcutDocument d;
+      d.doc.ok = true;
+      d.doc.target = t;
+      d.doc.sha256 = sha;
+      d.doc.file_snapshot.state = weasel::FileHashState::kPresent;
+      d.doc.file_snapshot.hash = 123;
+      s.documents[t] = std::move(d);
+    };
+    add_doc(def_t, "sha-def");
+    add_doc(wsl_t, "sha-wsl");
+    add_doc(sc_t, "sha-luna");
+
+    ShortcutSchemaSnapshot ss;
+    ss.target = s.catalog.schemas[0];
+    ss.source_verified = true;
+    ss.import_preset = "default";
+    ss.has_key_binder = true;
+    ss.has_ascii_composer = true;
+    ss.has_selector = true;
+    ss.page_size = 5;
+    ss.ascii_switch_keys = s.global.ascii_switch_keys;
+    ss.symbol_snapshot.ok = true;
+    ss.symbol_snapshot.enabled = true;
+    ss.symbol_snapshot.expand_key = "F8";
+    ss.symbol_snapshot.ownership = SymbolOwnershipStatus::kManaged;
+    ss.symbol_snapshot.modules_present = true;
+    s.schemas["luna_pinyin"] = std::move(ss);
+
+    ShortcutSchemaSnapshot ss2;
+    ss2.target = s.catalog.schemas[1];
+    ss2.source_verified = true;
+    ss2.import_preset = "default";
+    ss2.has_key_binder = true;
+    ss2.page_size = 5;
+    s.schemas["terra_pinyin"] = std::move(ss2);
+    return s;
+  };
+
+  SettingsRimeOps ops;
+  ops.ensure_user_dir = [](std::string*) { return true; };
+  ops.initialize_rime = [](std::string*) { return true; };
+  ops.read_shortcuts = [&](const ShortcutReadRequest&) { return make_snap(); };
+  ops.apply_shortcuts = [&](const ShortcutApplyRequest& req) {
+    ++apply_calls;
+    ShortcutApplyResult r;
+    if (force_recovery.load()) {
+      r.code = ConfigTransactionCode::kRecoveryRequired;
+      r.recovery_required = true;
+      r.batch_id = "grp_1";
+      r.backup_dir = L"D:\\FakeBak\\grp_1";
+      r.recovery_records.push_back(
+          {{ConfigTargetKind::kDefault, ""}, L"D:\\FakeBak\\grp_1", "err"});
+      return r;
+    }
+    r.code = ConfigTransactionCode::kOk;
+    r.all_final_snapshots_match_published = !force_post_publish_conflict.load();
+    r.has_trusted_refresh = r.all_final_snapshots_match_published;
+    r.refreshed_snapshot = make_snap();
+    for (const auto& [t, _] : req.drafts) {
+      SettingsBatchTargetResult tr;
+      tr.target = t;
+      tr.published = true;
+      tr.final_snapshot_matches_published = r.all_final_snapshots_match_published;
+      r.target_results.push_back(tr);
+    }
+    return r;
+  };
+  ops.sync = [&]() {
+    ++cloud_syncs;
+    return SettingsSyncResult{};
+  };
+  ops.finalize_rime = []() {};
+
+  UserDirectoryResolution bound;
+  bound.path = L"D:\\FakeShortcutsUser";
+  bound.origin = UserDirectoryOrigin::kDefault;
+
+  SettingsSession sess(
+      bound, std::move(ops),
+      [](SettingsRime*) { return CloudSettingsOps{}; },
+      SettingsSessionCallbacks{});
+  BOOST_TEST(sess.Start([]() { return true; }, /*auto_load_cloud=*/false));
+  auto wait_idle = [&]() {
+    return WaitUntil([&]() {
+      sess.DrainCompletions();
+      return !sess.IsBusy() && !sess.HasPendingWork();
+    });
+  };
+
+  sess.Navigate({SettingsSection::kShortcuts, SettingsSubview::kNone});
+  BOOST_TEST(wait_idle());
+  BOOST_TEST(sess.Shortcuts().State().loaded);
+  BOOST_TEST_EQ(static_cast<int>(SettingsSection::kShortcuts), 4);
+  BOOST_TEST_EQ(static_cast<int>(SettingsSection::kGeneral), 5);
+  BOOST_TEST_EQ(static_cast<int>(SettingsSection::kImport), 6);
+
+  // Dirty CSV & Import blocking route to section 4.
+  ShortcutMutation m_hk;
+  m_hk.op = ShortcutMutationOp::kSetSwitcherHotkeys;
+  m_hk.hotkeys = {"Control+grave", "F9"};
+  BOOST_TEST(sess.Shortcuts().ApplyMutation(m_hk));
+  BOOST_TEST(sess.Shortcuts().HasDirtyDraft());
+  BOOST_TEST(sess.DirtyWorkspacesCsv().find("shortcuts") != std::string::npos);
+
+  // Mutually exclusive with Schemas on default.custom.yaml (case-insensitive!).
+  std::string owner;
+  BOOST_TEST(sess.Coordinator().IsTargetLockedByOtherWorkspace(
+      {ConfigTargetKind::kDefault, ""}, "schemas", &owner));
+  BOOST_TEST_EQ(owner, "shortcuts");
+
+  // Multi-target dirty draft: add weasel paging_on_scroll too.
+  ShortcutMutation m_wsl;
+  m_wsl.op = ShortcutMutationOp::kSetPagingOnScroll;
+  m_wsl.bool_value = false;
+  BOOST_TEST(sess.Shortcuts().ApplyMutation(m_wsl));
+  BOOST_TEST_EQ(sess.Shortcuts().State().dirty_targets.size(), 2u);
+
+  // RevealItemForFocus covers key focus IDs from UI-SPEC-shortcuts.md §6.3.
+  BOOST_TEST(sess.Shortcuts().RevealItemForFocus("sc-hk-input"));
+  BOOST_TEST_EQ(static_cast<int>(sess.Shortcuts().State().active_category),
+                static_cast<int>(ShortcutCategory::kFeatures));
+  BOOST_TEST(sess.Shortcuts().RevealItemForFocus("hk-select-keys"));
+  BOOST_TEST_EQ(static_cast<int>(sess.Shortcuts().State().active_category),
+                static_cast<int>(ShortcutCategory::kCandidates));
+  BOOST_TEST(sess.Shortcuts().RevealItemForFocus("hk-ascii-punct"));
+  BOOST_TEST_EQ(static_cast<int>(sess.Shortcuts().State().active_category),
+                static_cast<int>(ShortcutCategory::kModes));
+  BOOST_TEST(sess.Shortcuts().RevealItemForFocus("hk-rule-search"));
+  BOOST_TEST_EQ(static_cast<int>(sess.Shortcuts().State().active_category),
+                static_cast<int>(ShortcutCategory::kRules));
+
+  // Atomic BeginDraftSet rollback preserves existing dirty draft on conflict.
+  {
+    ConfigurationCoordinator coord;
+    DocumentRevision r1, r2;
+    weasel::FileHashSnapshot fs;
+    fs.state = weasel::FileHashState::kAbsent;
+    BOOST_TEST(coord.IssueRevision({ConfigTargetKind::kDefault, ""}, fs, "", 1, &r1));
+    BOOST_TEST(coord.IssueRevision({ConfigTargetKind::kWeasel, ""}, fs, "", 1, &r2));
+    std::string tok_other;
+    BOOST_TEST(coord.BeginDraft("appearance", {ConfigTargetKind::kWeasel, ""},
+                                r2.token, &tok_other));
+    BOOST_TEST(coord.MarkDraftDirty(tok_other, true));
+    std::map<ConfigTarget, std::string> acquired;
+    ConfigTarget failed;
+    std::string cws;
+    BOOST_TEST(!coord.BeginDraftSet(
+        "shortcuts",
+        {{{ConfigTargetKind::kDefault, ""}, r1.token},
+         {{ConfigTargetKind::kWeasel, ""}, r2.token}},
+        &acquired, &failed, &cws));
+    BOOST_TEST_EQ(cws, "appearance");
+    BOOST_TEST(!coord.FindDraftForTarget({ConfigTargetKind::kDefault, ""}).has_value());
+    BOOST_TEST(coord.FindDraftForTarget({ConfigTargetKind::kWeasel, ""}).has_value());
+  }
+
+  // Case-insensitive schema lock test on recovery group.
+  {
+    ConfigurationCoordinator coord;
+    RecoveryGroup g;
+    g.group_id = "rg1";
+    g.backup_dir = L"D:\\bak";
+    g.targets = {{ConfigTargetKind::kDefault, ""},
+                 {ConfigTargetKind::kSchema, "Luna_Pinyin"}};
+    coord.MarkRecoveryGroup(g);
+    BOOST_TEST(coord.IsRecoveryRequired({ConfigTargetKind::kSchema, "luna_pinyin"}));
+    coord.ClearRecoveryRequired({ConfigTargetKind::kSchema, "luna_pinyin"});
+    BOOST_TEST(coord.IsRecoveryRequired({ConfigTargetKind::kSchema, "luna_pinyin"}));
+    coord.ClearRecoveryGroup("rg1");
+    BOOST_TEST(!coord.IsRecoveryRequired({ConfigTargetKind::kSchema, "luna_pinyin"}));
+  }
+
+  // Discard single target leaves the other dirty.
+  sess.Shortcuts().DiscardTarget({ConfigTargetKind::kWeasel, ""});
+  BOOST_TEST(sess.Shortcuts().HasDirtyTarget({ConfigTargetKind::kDefault, ""}));
+  BOOST_TEST(!sess.Shortcuts().HasDirtyTarget({ConfigTargetKind::kWeasel, ""}));
+
+  // Post-publish external conflict preserves draft & blocks retry.
+  force_post_publish_conflict.store(true);
+  BOOST_TEST(sess.Shortcuts().Apply());
+  BOOST_TEST(wait_idle());
+  BOOST_TEST(sess.Shortcuts().State().post_publish_conflict);
+  BOOST_TEST(sess.Shortcuts().HasDirtyDraft());
+  force_post_publish_conflict.store(false);
+
+  // Recovery lock prevents edits until reconciled.
+  sess.Shortcuts().DiscardDrafts();
+  BOOST_TEST(sess.Shortcuts().Refresh());
+  BOOST_TEST(wait_idle());
+  ShortcutMutation m2;
+  m2.op = ShortcutMutationOp::kSetSwitcherHotkeys;
+  m2.hotkeys = {"Control+grave", "F7"};
+  BOOST_TEST(sess.Shortcuts().ApplyMutation(m2));
+  force_recovery.store(true);
+  BOOST_TEST(sess.Shortcuts().Apply());
+  BOOST_TEST(wait_idle());
+  BOOST_TEST(sess.Shortcuts().State().recovery_locked);
+
+  // Close confirmation includes shortcuts.
+  BOOST_TEST(sess.RequestClose() == CloseDecision::kPromptDirtyConfirmation);
+  sess.CancelCloseModal();
+  // Zero cloud sync calls triggered by any Shortcuts workflow.
+  BOOST_TEST_EQ(cloud_syncs.load(), 0);
+
+  sess.Shutdown();
+}
+
+void TestShortcutsWaveR1ARegressions() {
+  using namespace hare;
+  const ConfigTarget def_t{ConfigTargetKind::kDefault, ""};
+  const ConfigTarget wsl_t{ConfigTargetKind::kWeasel, ""};
+  const ConfigTarget sc_t{ConfigTargetKind::kSchema, "luna_pinyin"};
+
+  auto make_snap = [&]() {
+    ShortcutSnapshot s;
+    s.ok = true;
+    s.code = "ok";
+    s.selected_schema_id = "luna_pinyin";
+    s.default_source_verified = true;
+    s.default_attribution_exact = true;
+    s.catalog.ok = true;
+    s.catalog.schemas.push_back(SchemaTarget{"luna_pinyin", "Luna", {}, 1});
+    s.global.switcher_hotkeys = {"Control+grave", "F4"};
+    s.global.default_switcher_hotkeys = {"Control+grave", "F4"};
+    s.global.paging_on_scroll = true;
+    s.global.page_size = 5;
+    s.global.ascii_switch_keys["Shift_L"] = "inline_ascii";
+    auto add_doc = [&](const ConfigTarget& t, const std::string& bytes,
+                       const std::string& sha) {
+      ShortcutDocument d;
+      d.doc.ok = true;
+      d.doc.target = t;
+      d.doc.utf8_bytes = bytes;
+      d.doc.sha256 = sha;
+      d.doc.file_snapshot.state =
+          bytes.empty() ? weasel::FileHashState::kAbsent
+                        : weasel::FileHashState::kPresent;
+      d.doc.file_snapshot.hash = weasel::ComputeContentHash64(bytes);
+      s.documents[t] = std::move(d);
+    };
+    add_doc(def_t, "", "sha-def");
+    add_doc(wsl_t, "patch:\n  style/paging_on_scroll: true\n", "sha-wsl");
+    add_doc(sc_t, "", "sha-sc");
+    ShortcutSchemaSnapshot ss;
+    ss.target = s.catalog.schemas[0];
+    ss.source_verified = true;
+    ss.attribution_exact = true;
+    ss.import_preset = "default";
+    ss.has_key_binder = true;
+    ss.has_ascii_composer = true;
+    ss.has_selector = true;
+    ss.page_size = 5;
+    ShortcutRule inh_minus;
+    inh_minus.id = "default:minus:0";
+    inh_minus.event = ParseShortcutKey("minus", ShortcutKeyPurpose::kAccept).key;
+    inh_minus.condition = ShortcutCondition::kHasMenu;
+    inh_minus.action = {ShortcutActionKind::kSend, "Page_Up", "Page_Up"};
+    inh_minus.origin = ShortcutOrigin::kDefault;
+    inh_minus.source_path = "default.yaml";
+    inh_minus.semantic_fingerprint =
+        ComputeBindingSemanticId("has_menu", "minus", "send", "Page_Up");
+    ss.effective_rules.push_back(inh_minus);
+    s.global.default_effective_rules.push_back(inh_minus);
+    s.schemas["luna_pinyin"] = std::move(ss);
+    return s;
+  };
+
+  // P1-04: Sequential edits on same logical field (no duplicate PatchOp error!)
+  {
+    const auto snap = make_snap();
+    ShortcutDraftSet ds;
+    ShortcutMutation m1;
+    m1.op = ShortcutMutationOp::kSetSwitcherHotkeys;
+    m1.target = def_t;
+    m1.hotkeys = {"Control+grave", "F4", "F6"};
+    ShortcutMutation m2 = m1;
+    m2.hotkeys = {"F6", "Control+grave", "F4", "F7"};
+    ds[def_t].mutations = {m1, m2};
+    const auto p_hk = PlanShortcutChanges(snap, ds);
+    BOOST_TEST(p_hk.ok && p_hk.changed);
+
+    // Toggle paging_on_scroll twice, then restore -> no duplicate key conflict!
+    ShortcutDraftSet ds_w;
+    ShortcutMutation mw1;
+    mw1.op = ShortcutMutationOp::kSetPagingOnScroll;
+    mw1.target = wsl_t;
+    mw1.bool_value = false;
+    ShortcutMutation mw2 = mw1;
+    mw2.bool_value = true;
+    ShortcutMutation mw3;
+    mw3.op = ShortcutMutationOp::kRestorePagingOnScroll;
+    mw3.target = wsl_t;
+    ds_w[wsl_t].mutations = {mw1, mw2, mw3};
+    const auto p_w = PlanShortcutChanges(snap, ds_w);
+    BOOST_TEST(p_w.ok && p_w.changed);
+    BOOST_TEST(p_w.documents[0].proposed_bytes.find("paging_on_scroll") ==
+               std::string::npos);
+  }
+
+  // P2-02 core: ascii_composer/bindings follows Global vs Schema scope!
+  {
+    const auto snap = make_snap();
+    ShortcutDraftSet dg;
+    ShortcutMutation mg;
+    mg.op = ShortcutMutationOp::kSetAsciiBinding;
+    mg.target = def_t;
+    mg.scope = ShortcutScope::kGlobal;
+    mg.key_text = "Return";
+    mg.payload = "commit_raw_input";
+    dg[def_t].mutations = {mg};
+    const auto pg = PlanShortcutChanges(snap, dg);
+    BOOST_TEST(pg.ok && pg.changed);
+    if (BOOST_TEST(!pg.documents.empty())) {
+      BOOST_TEST(pg.documents[0].target.kind == ConfigTargetKind::kDefault);
+    }
+
+    ShortcutDraftSet ds;
+    ShortcutMutation ms = mg;
+    ms.target = sc_t;
+    ms.scope = ShortcutScope::kSchema;
+    ms.schema_id = "luna_pinyin";
+    ds[sc_t].mutations = {ms};
+    const auto ps = PlanShortcutChanges(snap, ds);
+    BOOST_TEST(ps.ok && ps.changed);
+    if (BOOST_TEST(!ps.documents.empty())) {
+      BOOST_TEST(ps.documents[0].target.kind == ConfigTargetKind::kSchema);
+    }
+  }
+
+  // P1-04 lock release on revert + P1-07 unconfirmed preset disable refused +
+  // P1-10 startup recovery scan without opening Shortcuts + P1-11 multi-group
+  // recovery reconciliation failure/success + P1-12 post-rollback conflict +
+  // P2-03 core async extended key validation stale-callback filter!
+  {
+    std::atomic<bool> scan_returns_batch{true};
+    std::atomic<bool> fail_manifest_write{true};
+    std::atomic<bool> read_error_doc{true};
+    std::atomic<int> manifest_reconcile_calls{0};
+    std::atomic<bool> force_rb_ext_edit{false};
+    std::atomic<bool> include_tab_conflict{false};
+    std::atomic<int> init_calls{0};
+    std::atomic<int> dir_calls{0};
+
+    SettingsRimeOps ops;
+    ops.ensure_user_dir = [&](std::string*) {
+      ++dir_calls;
+      return true;
+    };
+    ops.initialize_rime = [&](std::string*) {
+      ++init_calls;
+      return true;
+    };
+    ops.scan_unresolved_batches = [&](const std::filesystem::path&) {
+      std::vector<UnresolvedBatchInfo> out;
+      if (scan_returns_batch.load()) {
+        UnresolvedBatchInfo b1;
+        b1.batch_id = "b1";
+        b1.manifest_path = L"D:\\Fake\\b1\\batch-manifest.txt";
+        b1.transaction_dir = L"D:\\Fake\\b1";
+        b1.expected_target_count = 1;
+        b1.targets = {def_t};
+        UnresolvedBatchInfo b2;
+        b2.batch_id = "b2";
+        b2.manifest_path = L"D:\\Fake\\b2\\batch-manifest.txt";
+        b2.transaction_dir = L"D:\\Fake\\b2";
+        b2.expected_target_count = 1;
+        b2.targets = {wsl_t};
+        out = {b1, b2};
+      }
+      return out;
+    };
+    std::atomic<bool> use_real_reconcile{false};
+    ops.reconcile_batch_manifest =
+        [&](const std::filesystem::path& p, std::string* err,
+            std::string_view bid, size_t cnt,
+            const std::vector<ConfigTarget>& tgts, std::string_view sha) {
+          ++manifest_reconcile_calls;
+          if (use_real_reconcile.load()) {
+            return MarkBatchTransactionReconciled(p, err, bid, cnt, tgts, sha);
+          }
+          if (fail_manifest_write.load()) {
+            if (err)
+              *err = "disk_readonly";
+            return false;
+          }
+          return true;
+        };
+    ops.read_descriptors = [&](const std::string& sid) {
+      DescriptorCatalogSnapshot dc;
+      dc.ok = true;
+      dc.schema_id = sid;
+      return dc;
+    };
+    std::atomic<bool> tab_only_on_beta{false};
+    ops.read_shortcuts = [&](const ShortcutReadRequest&) {
+      auto s = make_snap();
+      if (read_error_doc.load()) {
+        s.documents[def_t].doc.ok = false;
+        s.documents[def_t].doc.file_snapshot.state =
+            weasel::FileHashState::kReadError;
+      }
+      auto add_tab_to = [&](const std::string& sid, bool also_default) {
+        const auto add_tab = [&](const char* id, const char* key,
+                                 const char* pay) {
+          ShortcutRule r;
+          r.id = id;
+          r.event = ParseShortcutKey(key, ShortcutKeyPurpose::kAccept).key;
+          r.condition = ShortcutCondition::kHasMenu;
+          r.action = {ShortcutActionKind::kSend, pay, pay};
+          r.origin = ShortcutOrigin::kDefault;
+          r.source_path = "default.yaml";
+          r.semantic_fingerprint =
+              ComputeBindingSemanticId("has_menu", key, "send", pay);
+          if (also_default)
+            s.global.default_effective_rules.push_back(r);
+          s.schemas[sid].effective_rules.push_back(r);
+        };
+        add_tab((sid + ":tab:0").c_str(), "Tab", "Page_Down");
+        add_tab((sid + ":stab:1").c_str(), "Shift+Tab", "Page_Up");
+        add_tab((sid + ":itab:2").c_str(), "ISO_Left_Tab", "Page_Up");
+        ShortcutProcessorBinding sb;
+        sb.processor = "selector";
+        sb.config_path = "selector/bindings";
+        sb.key = ParseShortcutKey("Tab", ShortcutKeyPurpose::kProcessorMap).key;
+        sb.action = "next_candidate";
+        sb.origin = ShortcutOrigin::kDefault;
+        s.schemas[sid].selector_bindings.push_back(sb);
+        if (also_default)
+          s.global.selector_bindings.push_back(sb);
+      };
+      if (tab_only_on_beta.load()) {
+        SchemaTarget beta{"wanxiang_pro", "Wanxiang", {}, 2};
+        s.catalog.schemas.push_back(beta);
+        ShortcutSchemaSnapshot ss_b = s.schemas["luna_pinyin"];
+        ss_b.target = beta;
+        s.schemas["wanxiang_pro"] = std::move(ss_b);
+        ShortcutDocument doc_b;
+        doc_b.doc.ok = true;
+        doc_b.doc.target = ConfigTarget{ConfigTargetKind::kSchema, "wanxiang_pro"};
+        doc_b.doc.sha256 = "sha-beta";
+        doc_b.doc.file_snapshot.state = weasel::FileHashState::kAbsent;
+        s.documents[doc_b.doc.target] = std::move(doc_b);
+        add_tab_to("wanxiang_pro", false);
+      } else if (include_tab_conflict.load()) {
+        add_tab_to("luna_pinyin", true);
+      }
+      return s;
+    };
+    std::atomic<bool> force_mid_batch_recovery{false};
+    std::filesystem::path mid_batch_dir;
+    std::string mid_batch_manifest_sha;
+    ops.apply_shortcuts = [&](const ShortcutApplyRequest&) {
+      ShortcutApplyResult r;
+      if (force_mid_batch_recovery.load()) {
+        r.code = ConfigTransactionCode::kRecoveryRequired;
+        r.recovery_required = true;
+        r.batch_id = "batch_r4_mid";
+        r.backup_dir = mid_batch_dir;
+        r.manifest_sha256 = mid_batch_manifest_sha;
+        SettingsBatchTargetResult tr0;
+        tr0.target = def_t;
+        tr0.published = true;
+        tr0.rolled_back = true;
+        SettingsBatchTargetResult tr1;
+        tr1.target = wsl_t;
+        tr1.published = true;
+        tr1.recovery_required = true;
+        r.target_results = {tr0, tr1};
+        r.recovery_records = {
+            SettingsBatchRecoveryRecord{wsl_t, mid_batch_dir, "rb failed"}};
+        r.diagnostic = "mid-batch rollback failed on target 1";
+      } else if (force_rb_ext_edit.load()) {
+        r.code = ConfigTransactionCode::kDeployFailedRolledBack;
+        r.rolled_back = true;
+        r.all_final_snapshots_match_original = false;
+        r.has_trusted_refresh = false;
+        r.diagnostic = "external edit after rollback";
+      } else {
+        r.code = ConfigTransactionCode::kOk;
+        r.all_final_snapshots_match_published = true;
+        r.has_trusted_refresh = true;
+        r.refreshed_snapshot = make_snap();
+      }
+      return r;
+    };
+    ops.validate_shortcut_key = [](const std::string& k,
+                                   ShortcutKeyPurpose purpose) {
+      ShortcutKeyResolver ext;
+      ext.get_keycode_by_name = [](const char* name) -> int {
+        return (name && std::string(name) == "XF86Custom") ? 0x1008FF01 : 0;
+      };
+      ext.get_key_name = [](int kc) -> const char* {
+        return (kc == 0x1008FF01) ? "XF86Custom" : nullptr;
+      };
+      if (k.find("XF86Custom") != std::string::npos) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        return ParseShortcutKey(k, purpose, &ext);
+      }
+      return ParseShortcutKey(k, purpose, nullptr);
+    };
+    ops.finalize_rime = []() {};
+
+    UserDirectoryResolution bound;
+    bound.path = L"D:\\FakeR1AUser";
+    bound.origin = UserDirectoryOrigin::kDefault;
+    SettingsSession sess(
+        bound, std::move(ops),
+        [](SettingsRime*) { return CloudSettingsOps{}; },
+        SettingsSessionCallbacks{});
+    BOOST_TEST(sess.Start([]() { return true; }, /*auto_load_cloud=*/false));
+    auto wait_idle = [&]() {
+      return WaitUntil([&]() {
+        sess.DrainCompletions();
+        return !sess.IsBusy() && !sess.HasPendingWork();
+      });
+    };
+
+    // Cloud Sync does NOT trigger recovery scan or Rime init!
+    BOOST_TEST_EQ(init_calls.load(), 0);
+    BOOST_TEST_EQ(dir_calls.load(), 0);
+
+    // P1-10: Navigating directly to General (never opening Shortcuts!) triggers
+    // recovery scan and installs coordinator recovery locks for b1 & b2!
+    sess.Navigate({SettingsSection::kGeneral, SettingsSubview::kNone});
+    BOOST_TEST(wait_idle());
+    BOOST_TEST(sess.Coordinator().IsRecoveryRequired(def_t));
+    BOOST_TEST(sess.Coordinator().IsRecoveryRequired(wsl_t));
+    BOOST_TEST_EQ(sess.Coordinator().ActiveRecoveryGroups().size(), 2u);
+
+    // P1-11: Failure during readback MUST NOT clear manifest or locks!
+    BOOST_TEST(sess.Shortcuts().ReconcileRecoveryGroups({"b1", "b2"}));
+    BOOST_TEST(wait_idle());
+    BOOST_TEST_EQ(manifest_reconcile_calls.load(), 1);  // b2 only; b1 unreadable
+    BOOST_TEST(sess.Coordinator().IsRecoveryRequired(def_t));
+    BOOST_TEST(sess.Coordinator().IsRecoveryRequired(wsl_t));
+
+    // P1-11: Success reconciles BOTH groups without iterator invalidation UB!
+    read_error_doc.store(false);
+    fail_manifest_write.store(false);
+    scan_returns_batch.store(false);
+    BOOST_TEST(sess.Shortcuts().ReconcileRecoveryGroups({"b1", "b2"}));
+    BOOST_TEST(wait_idle());
+    BOOST_TEST(!sess.Coordinator().IsRecoveryRequired(def_t));
+    BOOST_TEST(!sess.Coordinator().IsRecoveryRequired(wsl_t));
+    BOOST_TEST(sess.Coordinator().ActiveRecoveryGroups().empty());
+
+    // P1-04: Reverting paging_on_scroll back to baseline releases draft lock!
+    ShortcutMutation mw_off;
+    mw_off.op = ShortcutMutationOp::kSetPagingOnScroll;
+    mw_off.bool_value = false;
+    BOOST_TEST(sess.Shortcuts().ApplyMutation(mw_off));
+    BOOST_TEST(sess.Shortcuts().HasDirtyTarget(wsl_t));
+    BOOST_TEST(sess.Coordinator().FindDraftForTarget(wsl_t).has_value());
+    ShortcutMutation mw_on = mw_off;
+    mw_on.bool_value = true;
+    BOOST_TEST(sess.Shortcuts().ApplyMutation(mw_on));
+    BOOST_TEST(!sess.Shortcuts().HasDirtyTarget(wsl_t));
+    BOOST_TEST(!sess.Coordinator().FindDraftForTarget(wsl_t).has_value());
+    BOOST_TEST(sess.DirtyWorkspacesCsv().empty());
+
+    // P1-07: Disabling inherited preset without confirm_projection=true refused!
+    BOOST_TEST(!sess.Shortcuts().ApplyPreset(ShortcutPresetId::kPagingMinusEqual,
+                                             false, false));
+    BOOST_TEST_EQ(sess.Shortcuts().State().status_code,
+                  "projection_confirmation_required");
+
+    // P1-12: Rollback with post-release external edit keeps draft locked & stale!
+    BOOST_TEST(sess.Shortcuts().ApplyMutation(mw_off));
+    force_rb_ext_edit.store(true);
+    BOOST_TEST(sess.Shortcuts().Apply());
+    BOOST_TEST(wait_idle());
+    BOOST_TEST(sess.Shortcuts().State().post_publish_conflict);
+    BOOST_TEST(sess.Shortcuts().HasDirtyTarget(wsl_t));
+    sess.Shortcuts().DiscardDrafts();
+
+    // P2-03 core: Async extended key validation drops stale/cancelled callbacks!
+    int stale_calls = 0;
+    int fresh_calls = 0;
+    std::string fresh_key;
+    sess.Shortcuts().ValidateKeyAsync(
+        "XF86Custom", ShortcutKeyPurpose::kAccept, "editor_accept",
+        [&](const ShortcutKeyParseResult&) { ++stale_calls; });
+    sess.Shortcuts().ValidateKeyAsync(
+        "F8", ShortcutKeyPurpose::kAccept, "editor_accept",
+        [&](const ShortcutKeyParseResult& r) {
+          ++fresh_calls;
+          fresh_key = r.key.canonical;
+        });
+    BOOST_TEST(wait_idle());
+    BOOST_TEST_EQ(stale_calls, 0);
+    BOOST_TEST_EQ(fresh_calls, 1);
+    BOOST_TEST_EQ(fresh_key, "F8");
+
+    // Cancel discards in-flight validation too.
+    int cancelled_calls = 0;
+    sess.Shortcuts().ValidateKeyAsync(
+        "XF86Custom", ShortcutKeyPurpose::kAccept, "editor_accept",
+        [&](const ShortcutKeyParseResult&) { ++cancelled_calls; });
+    sess.Shortcuts().CancelPendingKeyValidation("editor_accept");
+    BOOST_TEST(wait_idle());
+    BOOST_TEST_EQ(cancelled_calls, 0);
+
+    // R2-P2-01 core: Worker-validated extended key is cached and accepted by
+    // ApplyMutation into State().effective_rules!
+    bool ext_validated = false;
+    sess.Shortcuts().ValidateKeyAsync(
+        "XF86Custom", ShortcutKeyPurpose::kAccept, "editor_accept",
+        [&](const ShortcutKeyParseResult& r) { ext_validated = r.ok; });
+    BOOST_TEST(wait_idle());
+    BOOST_TEST(ext_validated);
+    ShortcutMutation m_ext;
+    m_ext.op = ShortcutMutationOp::kAddRule;
+    m_ext.target = sc_t;
+    m_ext.schema_id = "luna_pinyin";
+    m_ext.condition_text = "always";
+    m_ext.key_text = "XF86Custom";
+    m_ext.action_kind = ShortcutActionKind::kToggle;
+    m_ext.payload = "ascii_punct";
+    BOOST_TEST(sess.Shortcuts().ApplyMutation(m_ext));
+    bool saw_ext = false;
+    for (const auto& r : sess.Shortcuts().State().effective_rules) {
+      if (r.event.canonical == "XF86Custom")
+        saw_ext = true;
+    }
+    BOOST_TEST(saw_ext);
+    sess.Shortcuts().DiscardDrafts();
+
+    // R3-P2-01 core: Modifier + extended key caches base keysym cleanly
+    // without double-prefixing modifiers!
+    for (const char* mod_key : {"Control+XF86Custom", "Shift+XF86Custom"}) {
+      bool ok_mk = false;
+      std::string got_canon;
+      sess.Shortcuts().ValidateKeyAsync(
+          mod_key, ShortcutKeyPurpose::kAccept, "editor_accept",
+          [&](const ShortcutKeyParseResult& r) {
+            ok_mk = r.ok;
+            got_canon = r.key.canonical;
+          });
+      BOOST_TEST(wait_idle());
+      BOOST_TEST(ok_mk);
+      BOOST_TEST_EQ(got_canon, mod_key);
+      ShortcutMutation m_mk = m_ext;
+      m_mk.key_text = mod_key;
+      BOOST_TEST(sess.Shortcuts().ApplyMutation(m_mk));
+      bool saw_mk = false;
+      for (const auto& r : sess.Shortcuts().State().effective_rules) {
+        if (r.event.canonical == mod_key)
+          saw_mk = true;
+      }
+      BOOST_TEST(saw_mk);
+      sess.Shortcuts().DiscardDrafts();
+    }
+
+    // R2-P1-05 core: Atomic preset disable + pending projection confirmation
+    // and atomic Tab conflict resolution (zero partial mutation on unconfirmed).
+    BOOST_TEST(!sess.Shortcuts().ApplyPreset(ShortcutPresetId::kPagingMinusEqual,
+                                             false, false));
+    BOOST_TEST(sess.Shortcuts().State().pending_projection_confirm_open);
+    BOOST_TEST(!sess.Shortcuts().State().dirty);
+    BOOST_TEST(sess.Shortcuts().ConfirmPendingProjection());
+    BOOST_TEST(!sess.Shortcuts().State().pending_projection_confirm_open);
+    BOOST_TEST(sess.Shortcuts().State().dirty);
+    sess.Shortcuts().DiscardDrafts();
+
+    // Tab conflict resolution: disabling inherited kPagingTab requires
+    // confirmation -> strictly returns false, opens pending banner, and leaves
+    // dirty == false and selector_bindings untouched until confirmed!
+    include_tab_conflict.store(true);
+    BOOST_TEST(sess.Shortcuts().Refresh());
+    BOOST_TEST(wait_idle());
+    const size_t sel_before = sess.Shortcuts().State().selector_bindings.size();
+    BOOST_TEST_EQ(sel_before, 1u);
+    std::string active_tab_cid;
+    for (const auto& c : sess.Shortcuts().State().conflicts) {
+      if (c.code == "tab_competition" && c.schema_id == "luna_pinyin") {
+        active_tab_cid = c.id;
+        break;
+      }
+    }
+    BOOST_TEST(!active_tab_cid.empty());
+    ShortcutResolution tab_res;
+    tab_res.kind = ShortcutResolutionKind::kKeepTabWord;
+    tab_res.confirm_projection = false;
+    // R3-P1-04: stale/bogus conflict_id MUST fail without mutating drafts.
+    BOOST_TEST(!sess.Shortcuts().ResolveConflict("stale_cf_id", tab_res));
+    BOOST_TEST(!sess.Shortcuts().State().pending_projection_confirm_open);
+    BOOST_TEST(!sess.Shortcuts().State().dirty);
+    // Real active conflict_id holds pending banner atomically.
+    BOOST_TEST(!sess.Shortcuts().ResolveConflict(active_tab_cid, tab_res));
+    BOOST_TEST(sess.Shortcuts().State().pending_projection_confirm_open);
+    BOOST_TEST(!sess.Shortcuts().State().dirty);
+    BOOST_TEST_EQ(sess.Shortcuts().State().selector_bindings.size(),
+                  sel_before);
+    BOOST_TEST(sess.Shortcuts().ConfirmPendingProjection());
+    BOOST_TEST(!sess.Shortcuts().State().pending_projection_confirm_open);
+    BOOST_TEST(sess.Shortcuts().State().dirty);
+    BOOST_TEST_EQ(sess.Shortcuts().State().selector_bindings.size(), 0u);
+    include_tab_conflict.store(false);
+    sess.Shortcuts().DiscardDrafts();
+
+    // R3-P1-04: Multi-schema target isolation — when ONLY wanxiang_pro has a
+    // tab_competition while luna_pinyin is active, resolving wanxiang_pro's
+    // conflict_id mutates wanxiang_pro only (never luna_pinyin or global!).
+    tab_only_on_beta.store(true);
+    BOOST_TEST(sess.Shortcuts().Refresh());
+    BOOST_TEST(wait_idle());
+    BOOST_TEST_EQ(sess.Shortcuts().State().selected_schema_id, "luna_pinyin");
+    std::string beta_cid;
+    for (const auto& c : sess.Shortcuts().State().conflicts) {
+      if (c.code == "tab_competition" && c.schema_id == "wanxiang_pro") {
+        beta_cid = c.id;
+        break;
+      }
+    }
+    BOOST_TEST(!beta_cid.empty());
+    BOOST_TEST(!sess.Shortcuts().ResolveConflict(beta_cid, tab_res));
+    BOOST_TEST(sess.Shortcuts().State().pending_projection_confirm_open);
+    BOOST_TEST(sess.Shortcuts().ConfirmPendingProjection());
+    BOOST_TEST(sess.Shortcuts().HasDirtyTarget(
+        {ConfigTargetKind::kSchema, "wanxiang_pro"}));
+    BOOST_TEST(!sess.Shortcuts().HasDirtyTarget(sc_t));
+    BOOST_TEST(!sess.Shortcuts().HasDirtyTarget(def_t));
+    tab_only_on_beta.store(false);
+    sess.Shortcuts().DiscardDrafts();
+
+    // R2-P1-08 core: Corrupt recovery manifest locks ALL targets and refuses
+    // reconciliation while keeping locks intact.
+    {
+      RecoveryGroup bad;
+      bad.group_id = "bad_corrupt";
+      bad.manifest_path = L"D:\\Fake\\bad\\batch-manifest.txt";
+      bad.backup_dir = L"D:\\Fake\\bad";
+      bad.corrupt = true;
+      bad.expected_target_count = 2;
+      bad.targets = {def_t};
+      sess.Coordinator().MarkRecoveryGroup(bad);
+      BOOST_TEST(sess.Coordinator().IsRecoveryRequired(sc_t));
+      const int rec_before = manifest_reconcile_calls.load();
+      BOOST_TEST(sess.Shortcuts().ReconcileRecoveryGroup("bad_corrupt"));
+      BOOST_TEST(wait_idle());
+      BOOST_TEST_EQ(manifest_reconcile_calls.load(), rec_before);
+      BOOST_TEST(sess.Coordinator().IsRecoveryRequired(sc_t));
+      BOOST_TEST(sess.Coordinator().FindRecoveryGroup("bad_corrupt").has_value());
+      sess.Coordinator().ClearRecoveryGroup("bad_corrupt");
+    }
+
+    // R4-P1-03: In-session 2-target mid-batch recovery creates a 2-target
+    // RecoveryGroup matching the persisted manifest 1:1 and reconciles via
+    // real MarkBatchTransactionReconciled!
+    {
+      const auto root = std::filesystem::current_path() / L".temp" /
+                        L"r4_ctrl_recovery_test";
+      mid_batch_dir = root / L".hare-settings" / L"batch_r4_mid";
+      std::filesystem::create_directories(mid_batch_dir);
+      const auto mf = mid_batch_dir / L"batch-manifest.txt";
+      const std::string sha_a(64u, 'a');
+      const std::string sha_b(64u, 'b');
+      const std::string body =
+          "version=1\r\n"
+          "batch_id=batch_r4_mid\r\n"
+          "phase=rollback_deploy\r\n"
+          "outcome=recovery_required\r\n"
+          "target_count=2\r\n"
+          "target.0=default.custom.yaml|PRESENT|" + sha_a + "|" + sha_b +
+          "|1|1|0\r\n"
+          "target.1=weasel.custom.yaml|PRESENT|" + sha_a + "|" + sha_b +
+          "|1|0|1\r\n";
+      FILE* f = nullptr;
+      BOOST_TEST(_wfopen_s(&f, mf.c_str(), L"wb") == 0 && f != nullptr);
+      if (f) {
+        std::fwrite(body.data(), 1, body.size(), f);
+        std::fclose(f);
+      }
+      BOOST_TEST(ComputeSha256HexString(body, &mid_batch_manifest_sha));
+
+      ShortcutMutation mw_off;
+      mw_off.op = ShortcutMutationOp::kSetPagingOnScroll;
+      mw_off.target = wsl_t;
+      mw_off.bool_value = false;
+      BOOST_TEST(sess.Shortcuts().ApplyMutation(mw_off));
+      force_mid_batch_recovery.store(true);
+      BOOST_TEST(sess.Shortcuts().Apply());
+      BOOST_TEST(wait_idle());
+      force_mid_batch_recovery.store(false);
+
+      const auto grp = sess.Coordinator().FindRecoveryGroup("batch_r4_mid");
+      BOOST_TEST(grp.has_value());
+      if (grp.has_value()) {
+        BOOST_TEST_EQ(grp->targets.size(), 2u);
+        BOOST_TEST_EQ(grp->expected_target_count, 2u);
+        BOOST_TEST_EQ(grp->manifest_sha256, mid_batch_manifest_sha);
+      }
+      // Exercise real MarkBatchTransactionReconciled end-to-end through the
+      // controller's ReconcileRecoveryGroup path!
+      use_real_reconcile.store(true);
+      BOOST_TEST(sess.Shortcuts().ReconcileRecoveryGroup("batch_r4_mid"));
+      BOOST_TEST(wait_idle());
+      use_real_reconcile.store(false);
+      BOOST_TEST(!sess.Coordinator().FindRecoveryGroup("batch_r4_mid").has_value());
+      std::string reconciled_bytes;
+      BOOST_TEST(ReadTargetFileSnapshot(mf, &reconciled_bytes, nullptr).state ==
+                 weasel::FileHashState::kPresent);
+      BOOST_TEST(reconciled_bytes.find("outcome=reconciled\r\n") !=
+                 std::string::npos);
+      sess.Shortcuts().DiscardDrafts();
+    }
+
+    sess.Shutdown();
+  }
+
+  // R2-P1-06: Worsening 3rd conflicting action on same (key, condition) is
+  // promoted to kError and blocks PlanShortcutChanges; explicit_override_intent
+  // on `always` does NOT waive a new conflict on `has_menu`!
+  {
+    auto snap = make_snap();
+    ShortcutRule c1;
+    c1.id = "r_f5_1";
+    c1.event = ParseShortcutKey("F5", ShortcutKeyPurpose::kAccept, nullptr).key;
+    c1.condition = ShortcutCondition::kAlways;
+    c1.action = {ShortcutActionKind::kToggle, "ascii_punct", "ascii_punct"};
+    c1.origin = ShortcutOrigin::kDefault;
+    c1.source_path = "default.yaml";
+    ShortcutRule c2 = c1;
+    c2.id = "r_f5_2";
+    c2.action = {ShortcutActionKind::kToggle, "full_shape", "full_shape"};
+    c2.origin = ShortcutOrigin::kSchema;
+    c2.source_path = "luna_pinyin.schema.yaml";
+    ShortcutRule c3;
+    c3.id = "r_hm_1";
+    c3.event = c1.event;
+    c3.condition = ShortcutCondition::kHasMenu;
+    c3.action = {ShortcutActionKind::kToggle, "ascii_mode", "ascii_mode"};
+    c3.origin = ShortcutOrigin::kDefault;
+    c3.source_path = "default.yaml";
+    snap.schemas["luna_pinyin"].effective_rules.push_back(c1);
+    snap.schemas["luna_pinyin"].effective_rules.push_back(c2);
+    snap.schemas["luna_pinyin"].effective_rules.push_back(c3);
+
+    ShortcutDraftSet ds;
+    ShortcutMutation m3;
+    m3.op = ShortcutMutationOp::kAddRule;
+    m3.target = sc_t;
+    m3.schema_id = "luna_pinyin";
+    m3.condition_text = "always";
+    m3.key_text = "F5";
+    m3.action_kind = ShortcutActionKind::kToggle;
+    m3.payload = "ascii_mode";
+    m3.explicit_override_intent = false;
+    ds[sc_t].mutations.push_back(m3);
+    const auto p_worsen = PlanShortcutChanges(snap, ds, nullptr, nullptr);
+    BOOST_TEST(!p_worsen.ok);
+
+    // Override intent on `always` must NOT waive a new conflict on `has_menu`.
+    ShortcutDraftSet ds_scope;
+    ShortcutMutation m_ov = m3;
+    m_ov.explicit_override_intent = true;
+    ShortcutMutation m_hm = m3;
+    m_hm.condition_text = "has_menu";
+    m_hm.payload = "full_shape";
+    m_hm.explicit_override_intent = false;
+    ds_scope[sc_t].mutations.push_back(m_ov);
+    ds_scope[sc_t].mutations.push_back(m_hm);
+    const auto p_scope = PlanShortcutChanges(snap, ds_scope, nullptr, nullptr);
+    BOOST_TEST(!p_scope.ok);
+  }
+
+  // R2-P2-02: Flow processor mapping simultaneous edit + remove keeps edit!
+  {
+    const std::string flow_src =
+        "patch:\n"
+        "  editor/bindings: {a: prev, b: next, c: confirm}\n";
+    const auto pr = PatchNestedMappingKeyLossless(
+        flow_src, ConfigTargetKind::kSchema, "editor/bindings",
+        {{"a", "cancel"}}, {"b"}, nullptr);
+    BOOST_TEST(pr.status == PatchStatus::kOk);
+    BOOST_TEST(pr.patched_yaml.find("a: cancel") != std::string::npos);
+    BOOST_TEST(pr.patched_yaml.find("b:") == std::string::npos);
+    BOOST_TEST(pr.patched_yaml.find("c: confirm") != std::string::npos);
+  }
+
+  // R3-P1-06: Strict recovery manifest checks (truncated fields, duplicate key,
+  // target swap, SHA mismatch).
+  {
+    const auto root = std::filesystem::current_path() / L".temp" /
+                      L"r3_manifest_core_test";
+    const auto bdir = root / L".hare-settings" / L"batch_swap_r3";
+    std::filesystem::create_directories(bdir);
+    const auto mf = bdir / L"batch-manifest.txt";
+    const std::string sha_a(64u, 'a');
+    const std::string sha_b(64u, 'b');
+    auto write_mf = [&](const std::string& content) {
+      FILE* f = nullptr;
+      const errno_t err = _wfopen_s(&f, mf.c_str(), L"wb");
+      BOOST_TEST(err == 0 && f != nullptr);
+      if (f) {
+        std::fwrite(content.data(), 1, content.size(), f);
+        std::fclose(f);
+      }
+    };
+    const std::string valid_def =
+        "version=1\r\n"
+        "batch_id=batch_swap_r3\r\n"
+        "phase=publish\r\n"
+        "outcome=recovery_required\r\n"
+        "target_count=1\r\n"
+        "target.0=default.custom.yaml|PRESENT|" + sha_a + "|" + sha_b +
+        "|1|0|1\r\n";
+    write_mf(valid_def);
+    std::string raw_sha;
+    BOOST_TEST(ComputeSha256HexString(valid_def, &raw_sha));
+    const std::vector<ConfigTarget> exp_def = {def_t};
+    const std::vector<ConfigTarget> exp_wsl = {wsl_t};
+    // Target swap rejected!
+    BOOST_TEST(!MarkBatchTransactionReconciled(mf, nullptr, "batch_swap_r3", 1,
+                                               exp_wsl, raw_sha));
+    // Manifest SHA drift rejected!
+    const std::string bad_sha(64u, 'c');
+    BOOST_TEST(!MarkBatchTransactionReconciled(mf, nullptr, "batch_swap_r3", 1,
+                                               exp_def, bad_sha));
+    // Truncated target record rejected!
+    write_mf("version=1\r\nbatch_id=batch_swap_r3\r\nphase=publish\r\n"
+             "outcome=in_progress\r\ntarget_count=1\r\n"
+             "target.0=default.custom.yaml|PRESENT\r\n");
+    BOOST_TEST(!MarkBatchTransactionReconciled(mf));
+    // Duplicate target.0 key rejected!
+    write_mf("version=1\r\nbatch_id=batch_swap_r3\r\nphase=publish\r\n"
+             "outcome=in_progress\r\ntarget_count=1\r\n"
+             "target.0=default.custom.yaml|ABSENT||" + sha_b + "|1|0|0\r\n"
+             "target.0=weasel.custom.yaml|ABSENT||" + sha_b + "|1|0|0\r\n");
+    BOOST_TEST(!MarkBatchTransactionReconciled(mf));
+    // Restore valid manifest and reconcile cleanly with matching target set & SHA.
+    write_mf(valid_def);
+    BOOST_TEST(MarkBatchTransactionReconciled(mf, nullptr, "batch_swap_r3", 1,
+                                              exp_def, raw_sha));
+  }
+
+  // R4-P1-04: Exclusive-handle verification prevents concurrent modification
+  // / fails cleanly when another reader holds the manifest open.
+  {
+    const auto root = std::filesystem::current_path() / L".temp" /
+                      L"r4_manifest_lock_test";
+    const auto bdir = root / L".hare-settings" / L"batch_lock_r4";
+    std::filesystem::create_directories(bdir);
+    const auto mf = bdir / L"batch-manifest.txt";
+    const std::string sha_a(64u, 'a');
+    const std::string sha_b(64u, 'b');
+    const std::string body =
+        "version=1\r\n"
+        "batch_id=batch_lock_r4\r\n"
+        "phase=publish\r\n"
+        "outcome=recovery_required\r\n"
+        "target_count=1\r\n"
+        "target.0=default.custom.yaml|PRESENT|" + sha_a + "|" + sha_b +
+        "|1|0|1\r\n";
+    FILE* f = nullptr;
+    BOOST_TEST(_wfopen_s(&f, mf.c_str(), L"wb") == 0 && f != nullptr);
+    if (f) {
+      std::fwrite(body.data(), 1, body.size(), f);
+      std::fclose(f);
+    }
+    HANDLE h_hold = ::CreateFileW(mf.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                  nullptr);
+    BOOST_TEST(h_hold != INVALID_HANDLE_VALUE);
+    BOOST_TEST(!MarkBatchTransactionReconciled(mf));
+    if (h_hold != INVALID_HANDLE_VALUE)
+      ::CloseHandle(h_hold);
+    BOOST_TEST(MarkBatchTransactionReconciled(mf));
+    std::string after_bytes;
+    BOOST_TEST(ReadTargetFileSnapshot(mf, &after_bytes, nullptr).state ==
+               weasel::FileHashState::kPresent);
+    BOOST_TEST(after_bytes.find("outcome=reconciled\r\n") != std::string::npos);
+  }
+
+  // R4-P2-02: Shared target-count limit parity between batch writer and strict
+  // manifest parser (> 64 allowed up to 520; 521 rejected on both sides!).
+  {
+    const auto root =
+        std::filesystem::current_path() / L".temp" /
+        (L"r4_manifest_limit_test_" +
+         std::to_wstring(::GetCurrentProcessId()) + L"_" +
+         std::to_wstring(::GetTickCount64()));
+    std::filesystem::create_directories(root);
+    const std::string sha_a(64u, 'a');
+    const std::string sha_b(64u, 'b');
+
+    // 1. Batch writer rejects 521 targets up front with kValidationFailed.
+    SettingsBatchRequest req521;
+    req521.user_dir = root;
+    req521.shared_dir = root;
+    for (int i = 0; i < 521; ++i) {
+      SettingsBatchDocument doc;
+      doc.target = ConfigTarget{ConfigTargetKind::kSchema,
+                                "sc_" + std::to_string(i)};
+      doc.expected_snapshot.state = weasel::FileHashState::kAbsent;
+      doc.proposed_bytes = "patch: {}\n";
+      req521.documents.push_back(std::move(doc));
+    }
+    int dummy_api_storage = 0;
+    const auto r521 = ExecuteSettingsBatchTransaction(
+        req521, reinterpret_cast<RimeApi*>(&dummy_api_storage),
+        SettingsDeploymentHooks{});
+    BOOST_TEST_EQ(static_cast<int>(r521.code),
+                  static_cast<int>(ConfigTransactionCode::kValidationFailed));
+    BOOST_TEST(!std::filesystem::exists(root / L".hare-settings"));
+
+    // 2. Valid 65-target manifest (above old 64 cap) discovers & reconciles!
+    const auto d65 = root / L".hare-settings" / L"batch_65_r4";
+    std::filesystem::create_directories(d65);
+    const auto mf65 = d65 / L"batch-manifest.txt";
+    std::string body65 =
+        "version=1\r\nbatch_id=batch_65_r4\r\nphase=publish\r\n"
+        "outcome=recovery_required\r\ntarget_count=65\r\n";
+    for (int i = 0; i < 65; ++i) {
+      body65 += "target." + std::to_string(i) + "=sc_" + std::to_string(i) +
+                ".custom.yaml|PRESENT|" + sha_a + "|" + sha_b + "|1|0|1\r\n";
+    }
+    FILE* f65 = nullptr;
+    BOOST_TEST(_wfopen_s(&f65, mf65.c_str(), L"wb") == 0 && f65 != nullptr);
+    if (f65) {
+      std::fwrite(body65.data(), 1, body65.size(), f65);
+      std::fclose(f65);
+    }
+    const auto found65 = DiscoverUnresolvedBatchTransactions(root);
+    bool ok65 = false;
+    for (const auto& u : found65) {
+      if (u.batch_id == "batch_65_r4" && !u.corrupt &&
+          u.expected_target_count == 65u) {
+        ok65 = true;
+      }
+    }
+    BOOST_TEST(ok65);
+    BOOST_TEST(MarkBatchTransactionReconciled(mf65));
+
+    // 3. 521-target manifest flagged corrupt and refused reconciliation!
+    const auto d521 = root / L".hare-settings" / L"batch_521_r4";
+    std::filesystem::create_directories(d521);
+    const auto mf521 = d521 / L"batch-manifest.txt";
+    std::string body521 =
+        "version=1\r\nbatch_id=batch_521_r4\r\nphase=publish\r\n"
+        "outcome=recovery_required\r\ntarget_count=521\r\n";
+    for (int i = 0; i < 521; ++i) {
+      body521 += "target." + std::to_string(i) + "=sc_" + std::to_string(i) +
+                 ".custom.yaml|PRESENT|" + sha_a + "|" + sha_b + "|1|0|1\r\n";
+    }
+    FILE* f521 = nullptr;
+    BOOST_TEST(_wfopen_s(&f521, mf521.c_str(), L"wb") == 0 && f521 != nullptr);
+    if (f521) {
+      std::fwrite(body521.data(), 1, body521.size(), f521);
+      std::fclose(f521);
+    }
+    const auto found521 = DiscoverUnresolvedBatchTransactions(root);
+    bool corrupt521 = false;
+    for (const auto& u : found521) {
+      if (u.batch_id == "batch_521_r4" && u.corrupt)
+        corrupt521 = true;
+    }
+    BOOST_TEST(corrupt521);
+    BOOST_TEST(!MarkBatchTransactionReconciled(mf521));
+  }
+
+  // R7-P2-01: Replacing a single-line flow sequence inside a block mapping
+  // (e.g. `"key_binder/bindings": [] # user-keep`) with a multi-line block
+  // sequence preserves UTF-8 BOM, CRLF, key spelling, colon, and trailing
+  // `# comment` verbatim.
+  {
+    const std::string raw_block =
+        "- { when: composing, accept: F6, toggle: ascii_punct }\r\n"
+        "- { when: composing, accept: F7, toggle: full_shape }";
+    PatchPlan plan;
+    plan.target_kind = ConfigTargetKind::kSchema;
+    plan.ops.push_back(
+        PatchOp::SetPatchRawYaml("key_binder/bindings", raw_block));
+
+    // Case 1: `"key_binder/bindings": [] # user-keep` with BOM + CRLF.
+    const std::string src_with_comment =
+        "\xEF\xBB\xBF"
+        "patch:\r\n"
+        "  \"key_binder/bindings\": [] # user-keep\r\n"
+        "  \"switcher/hotkeys\": [F4]\r\n";
+    const auto r1 = PatchCustomYaml(src_with_comment, plan, nullptr);
+    BOOST_TEST_EQ(static_cast<int>(r1.status),
+                  static_cast<int>(PatchStatus::kOk));
+    BOOST_TEST(r1.patched_yaml.size() >= 3u &&
+               r1.patched_yaml.substr(0, 3) == "\xEF\xBB\xBF");
+    BOOST_TEST(r1.patched_yaml.find(
+                   "  \"key_binder/bindings\": # user-keep\r\n") !=
+               std::string::npos);
+    BOOST_TEST(r1.patched_yaml.find("  \"switcher/hotkeys\": [F4]\r\n") !=
+               std::string::npos);
+    bool has_bare_lf = false;
+    for (size_t i = 0; i < r1.patched_yaml.size(); ++i) {
+      if (r1.patched_yaml[i] == '\n' &&
+          (i == 0 || r1.patched_yaml[i - 1] != '\r')) {
+        has_bare_lf = true;
+      }
+    }
+    BOOST_TEST(!has_bare_lf);
+    const auto fam1 = InspectShortcutBindingFamily(r1.patched_yaml,
+                                                   ConfigTargetKind::kSchema);
+    BOOST_TEST(fam1.has_direct_bindings && fam1.direct_items.size() == 2u);
+
+    // Case 2: No space before `#` (`[]# user-keep`) keeps valid YAML comment.
+    const std::string src_tight_comment =
+        "\xEF\xBB\xBF"
+        "patch:\r\n"
+        "  \"key_binder/bindings\": []# user-keep\r\n";
+    const auto r2 = PatchCustomYaml(src_tight_comment, plan, nullptr);
+    BOOST_TEST_EQ(static_cast<int>(r2.status),
+                  static_cast<int>(PatchStatus::kOk));
+    BOOST_TEST(r2.patched_yaml.find(
+                   "  \"key_binder/bindings\": # user-keep\r\n") !=
+               std::string::npos);
+
+    // Case 3: No trailing comment (`[]\r\n`) leaves no stray trailing spaces.
+    const std::string src_no_comment =
+        "\xEF\xBB\xBF"
+        "patch:\r\n"
+        "  \"key_binder/bindings\": []\r\n";
+    const auto r3 = PatchCustomYaml(src_no_comment, plan, nullptr);
+    BOOST_TEST_EQ(static_cast<int>(r3.status),
+                  static_cast<int>(PatchStatus::kOk));
+    BOOST_TEST(r3.patched_yaml.find("  \"key_binder/bindings\":\r\n") !=
+               std::string::npos);
+  }
+
+  // R7-P1-02 ambiguity guard: Two disabled managed entries sharing the same
+  // semantic_id without an exact `"disabled:" + me.id` match MUST fail with
+  // kConflict instead of silently restoring the first entry.
+  {
+    auto snap = make_snap();
+    const std::string sem =
+        ComputeBindingSemanticId("composing", "F6", "toggle", "ascii_punct");
+    ShortcutManagedEntry me0;
+    me0.id = "m_f6_0";
+    me0.op = "add";
+    me0.semantic_id = sem;
+    me0.occurrence = 0;
+    me0.when = "composing";
+    me0.accept = "F6";
+    me0.action = "toggle";
+    me0.payload = "ascii_punct";
+    me0.enabled = false;
+    ShortcutManagedEntry me1 = me0;
+    me1.id = "m_f6_1";
+    me1.occurrence = 1;
+    auto& sc_doc = snap.documents[sc_t];
+    sc_doc.metadata.present = true;
+    sc_doc.metadata.valid = true;
+    sc_doc.metadata.mode = ShortcutManagedMode::kAppend;
+    sc_doc.metadata.entries = {me0, me1};
+
+    ShortcutRule amb_rule;
+    amb_rule.id = "disabled:non_matching_id";
+    amb_rule.event =
+        ParseShortcutKey("F6", ShortcutKeyPurpose::kAccept, nullptr).key;
+    amb_rule.condition = ShortcutCondition::kComposing;
+    amb_rule.action = {ShortcutActionKind::kToggle, "ascii_punct",
+                       "ascii_punct"};
+    amb_rule.origin = ShortcutOrigin::kHareManaged;
+    amb_rule.original_target = sc_t;
+    amb_rule.source_path = "luna_pinyin.custom.yaml";
+    amb_rule.semantic_fingerprint = sem;
+    amb_rule.disabled_managed = true;
+    snap.schemas["luna_pinyin"].effective_rules.push_back(amb_rule);
+
+    ShortcutDraftSet ds;
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRestoreRule;
+    m.target = sc_t;
+    m.schema_id = "luna_pinyin";
+    m.rule_id = amb_rule.id;
+    ds[sc_t].mutations.push_back(m);
+    const auto p_amb = PlanShortcutChanges(snap, ds, nullptr, nullptr);
+    BOOST_TEST(!p_amb.ok);
+    BOOST_TEST_EQ(static_cast<int>(p_amb.error_code),
+                  static_cast<int>(ConfigTransactionCode::kConflict));
+  }
+
+  // R8-P1-01: ParseShortcutManagedMetadata MUST reject duplicate non-empty
+  // managed entry IDs as invalid / ownership_conflict (even when
+  // managed_fingerprint itself matches!).
+  {
+    const std::string base_yaml = "patch: {}\n";
+    ShortcutManagedEntry e0;
+    e0.id = "m_dup_0";
+    e0.op = "add";
+    e0.semantic_id = "sem_a";
+    e0.occurrence = 0;
+    e0.when = "composing";
+    e0.accept = "F6";
+    e0.action = "toggle";
+    e0.payload = "ascii_punct";
+    e0.enabled = true;
+    ShortcutManagedEntry e1 = e0;
+    e1.id = "m_dup_1";
+    e1.occurrence = 1;
+
+    auto build_meta_yaml = [&](const ShortcutManagedEntry& a,
+                               const ShortcutManagedEntry& b) {
+      ShortcutManagedMetadata meta;
+      meta.version = kShortcutManagedMetadataVersion;
+      meta.mode = ShortcutManagedMode::kAppend;
+      meta.target = "luna_pinyin.custom.yaml";
+      meta.entries = {a, b};
+      const auto wr = WriteShortcutManagedMetadata(
+          base_yaml, ConfigTargetKind::kSchema, meta, nullptr);
+      BOOST_TEST_EQ(static_cast<int>(wr.status),
+                    static_cast<int>(PatchStatus::kOk));
+      return wr.patched_yaml;
+    };
+
+    const auto m_ok =
+        ParseShortcutManagedMetadata(build_meta_yaml(e0, e1), sc_t);
+    BOOST_TEST(m_ok.present);
+    BOOST_TEST(m_ok.valid);
+    BOOST_TEST(!m_ok.ownership_conflict);
+    BOOST_TEST_EQ(m_ok.entries.size(), 2u);
+
+    ShortcutManagedEntry e1_dup = e1;
+    e1_dup.id = "m_dup_0";
+    const auto m_dup =
+        ParseShortcutManagedMetadata(build_meta_yaml(e0, e1_dup), sc_t);
+    BOOST_TEST(m_dup.present);
+    BOOST_TEST(!m_dup.valid);
+    BOOST_TEST(m_dup.ownership_conflict);
+    BOOST_TEST(m_dup.diagnostic.find("Duplicate") != std::string::npos);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -6319,6 +7655,9 @@ int main() {
   TestPhase4ImportControllerAndSession();
   TestPhase4RemediationContracts();
   TestPhase4Round2ReviewContracts();
+  TestShortcutKeysAndYamlUnits();
+  TestShortcutsControllerAndCrossWorkspaceLocks();
+  TestShortcutsWaveR1ARegressions();
   TestCopyFileIdenticalWhileLocked();
   TestCopyFileIdenticalWithLockedOldBackup();
   TestCopyFileIdenticalCleansNumericOldBackups();

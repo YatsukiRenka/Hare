@@ -13,6 +13,7 @@ export global L10n {
     in-out property <string> nav-appearance: "Appearance";
     in-out property <string> nav-schemas: "Schemas & Deployment";
     in-out property <string> nav-plugins: "Plugins & Switches";
+    in-out property <string> nav-shortcuts: "Shortcuts";
     in-out property <string> nav-general: "General Settings";
     in-out property <string> nav-import: "Data Import";
     in-out property <string> dirty-badge: "Unsaved";
@@ -555,4 +556,225 @@ export global L10n {
     in-out property <string> imp-st-5: "Deploy";
     in-out property <string> imp-st-6: "Dicts";
     in-out property <string> imp-st-7: "Reload";
+
+    // Shortcuts migration summary cards (SchemasView / PluginsView)
+    in-out property <string> badge-managed-in-shortcuts: "Managed in Shortcuts";
+    in-out property <string> btn-goto-shortcuts: "Open Shortcuts →";
+    in-out property <string> schemas-hotkeys-summary-hint: "Global switcher hotkeys are edited and conflict-checked in Shortcuts.";
+    in-out property <string> schemas-hotkeys-empty: "Not configured (uses Rime default switcher hotkeys).";
+    in-out property <string> schemas-alt-keys-too-short-title: "Page size exceeds custom selection keys";
+    in-out property <string> plugins-symbols-use-recommended-prefix: "Use ";
+    in-out property <string> plugins-symbols-use-recommended-suffix: " & Enable";
+    in-out property <string> plugins-symbols-resolve-conflicts: "Resolve in Shortcuts";
+
+    // HareKeyCapture 5-state recorder
+    in-out property <string> kc-btn-record: "Record Key";
+    in-out property <string> kc-btn-stop: "Stop";
+    in-out property <string> kc-btn-rerecord: "Re-record";
+    in-out property <string> kc-btn-confirm: "Use Key";
+    in-out property <string> kc-btn-apply-manual: "Apply";
+    in-out property <string> kc-unbound: "Unbound";
+    in-out property <string> kc-manual-ph: "e.g. Control+period, F8";
+    in-out property <string> kc-armed-prompt: "Recording… Press target shortcut (Tab, Shift+Tab, Return, and Escape are recordable)";
+    in-out property <string> kc-captured-label: "Captured key:";
+    in-out property <string> kc-target-prefix: "Target: ";
+    in-out property <string> kc-compat-check-prefix: "Also bind Shift variant (";
+    in-out property <string> kc-compat-check-suffix: ")";
+    in-out property <string> kc-compat-preview-prefix: "Will write: ";
+    in-out property <string> kc-unsupported-hint: "This key could not be recorded directly. Enter a canonical Rime key name below (e.g. KP_1, Eisu_toggle).";
+    in-out property <string> kc-validating: "Validating key…";
+
+    // Shortcuts workspace header, scope & categories
+    in-out property <string> hk-title: "Shortcuts";
+    in-out property <string> hk-subtitle: "Manage punctuation toggles, paging, selection keys, modifier switching, switcher hotkeys, and custom bindings.";
+    in-out property <string> hk-scope-schema: "This Schema";
+    in-out property <string> hk-scope-global: "Global Defaults";
+    in-out property <string> hk-lbl-preview-schema: "Preview Schema";
+    in-out property <string> hk-lbl-target: "Target:";
+    in-out property <string> hk-lbl-conflict-zero: "0 conflicts";
+    in-out property <string> hk-lbl-conflict-suffix: " to review →";
+    in-out property <string> hk-global-no-consumers: "No enabled schema currently inherits this global default.";
+    in-out property <string> hk-btn-edit-in-schema: "Edit in This Schema";
+    in-out property <string> hk-cat-modes: "Modes & Switches";
+    in-out property <string> hk-cat-candidates: "Candidates & Paging";
+    in-out property <string> hk-cat-ascii: "Chinese / English";
+    in-out property <string> hk-cat-features: "Switcher & Features";
+    in-out property <string> hk-cat-editing: "Editing & Navigation";
+    in-out property <string> hk-cat-rules: "All Rules";
+    in-out property <string> hk-loading: "Loading deployed shortcuts and source attribution…";
+    in-out property <string> hk-empty-schemas: "No enabled input schemas found. Enable at least one schema in Schemas & Deployment first.";
+    in-out property <string> hk-btn-goto-schemas: "Open Schemas →";
+
+    // Shortcuts origin, preset & status badges
+    in-out property <string> hk-origin-default: "default.yaml";
+    in-out property <string> hk-origin-managed: "Hare Managed";
+    in-out property <string> hk-origin-custom: "User Custom";
+    in-out property <string> hk-origin-unresolved: "Unresolved";
+    in-out property <string> hk-preset-on: "On";
+    in-out property <string> hk-preset-off: "Off";
+    in-out property <string> hk-preset-partial: "Partial";
+    in-out property <string> hk-preset-overridden: "Overridden";
+    in-out property <string> hk-status-active: "Active";
+    in-out property <string> hk-status-shadowed: "Shadowed";
+    in-out property <string> hk-status-disabled: "Disabled";
+    in-out property <string> hk-status-unsupported: "Unsupported";
+    in-out property <string> hk-status-modified: "Modified";
+    in-out property <string> hk-badge-global-weasel: "Global · weasel.custom.yaml";
+    in-out property <string> hk-badge-global-default: "Global · default.custom.yaml";
+    in-out property <string> hk-badge-pinned: "Pinned locally";
+    in-out property <string> hk-badge-radio: "Radio";
+    in-out property <string> hk-badge-binary: "Binary";
+
+    // Common Shortcuts actions & banners
+    in-out property <string> hk-btn-edit: "Edit";
+    in-out property <string> hk-btn-modify-record: "Edit / Record";
+    in-out property <string> hk-btn-override: "Override";
+    in-out property <string> hk-btn-disable: "Disable";
+    in-out property <string> hk-btn-delete: "Delete";
+    in-out property <string> hk-btn-reenable: "Re-enable";
+    in-out property <string> hk-btn-restore-inherit: "Restore";
+    in-out property <string> hk-btn-remove-record: "Remove Record";
+    in-out property <string> hk-bin-toggle: "Toggle (toggle)";
+    in-out property <string> hk-bin-set: "Enable (set_option)";
+    in-out property <string> hk-bin-unset: "Disable (unset_option)";
+    in-out property <string> hk-proc-key-ph: "Canonical key (e.g. Tab, Control+k)";
+    in-out property <string> hk-btn-restore-map: "Restore Default Map";
+    in-out property <string> hk-btn-inspect: "Details";
+    in-out property <string> hk-btn-open-advanced: "Open in Advanced YAML →";
+    in-out property <string> hk-btn-open-plugins: "Manage in Plugins →";
+    in-out property <string> hk-btn-view-conflict: "View Conflicts";
+    in-out property <string> hk-btn-resolve-conflict: "Resolve";
+    in-out property <string> hk-btn-complete-missing: "Fill Missing";
+    in-out property <string> hk-btn-clear-filters: "Clear Filters";
+    in-out property <string> hk-btn-add-rule: "+ Add Rule";
+    in-out property <string> hk-btn-add-direct: "Add Direct";
+    in-out property <string> hk-btn-add-binding: "Add Mapping";
+    in-out property <string> hk-btn-reload-disk: "Reload from Disk";
+    in-out property <string> hk-btn-reconcile: "I Verified Backups, Unlock";
+    in-out property <string> hk-btn-rebase: "Review & Rebase";
+    in-out property <string> hk-btn-goto-owner: "View Owner →";
+    in-out property <string> hk-btn-confirm-apply-draft: "Confirm Draft Change";
+    in-out property <string> hk-btn-cancel-confirm: "Cancel";
+    in-out property <string> hk-lbl-pending-targets: "Pending files:";
+    in-out property <string> hk-lbl-suggestions: "Suggestions:";
+    in-out property <string> hk-lbl-move-left: "←";
+    in-out property <string> hk-lbl-move-right: "→";
+    in-out property <string> hk-lbl-remove: "×";
+    in-out property <string> hk-a11y-prev: "Move earlier";
+    in-out property <string> hk-a11y-next: "Move later";
+    in-out property <string> hk-a11y-remove: "Remove";
+    in-out property <string> hk-a11y-discard-file: "Discard changes in";
+
+    // Category 0: Modes & Switches
+    in-out property <string> hk-m1-title: "Frequent Shortcuts";
+    in-out property <string> hk-punct-title: "Chinese / English Punctuation";
+    in-out property <string> hk-punct-desc: "Toggle between Chinese and ASCII punctuation (ascii_punct).";
+    in-out property <string> hk-paging-quick-title: "Candidate Paging";
+    in-out property <string> hk-paging-quick-btn: "Open Candidates & Paging →";
+    in-out property <string> hk-paging-wheel-on: "Mouse wheel: On";
+    in-out property <string> hk-paging-wheel-off: "Mouse wheel: Off";
+    in-out property <string> hk-m2-title: "Input Modes & Schema Switching";
+    in-out property <string> hk-m3-title: "Other Schema Switches";
+    in-out property <string> hk-schema-next-title: "Next Schema (select: .next)";
+    in-out property <string> hk-schema-next-desc: "Cycles in switcher order. Has no effect if only one schema is enabled.";
+    in-out property <string> hk-schema-direct-title: "Switch Directly to Schema";
+    in-out property <string> hk-suggest-period: "+ Control+period";
+    in-out property <string> hk-suggest-shift3: "+ Control+Shift+3 (+ #)";
+    in-out property <string> hk-radio-cycle-label: "Cycle all options";
+    in-out property <string> hk-radio-select-label: "Select specific option";
+
+    // Category 1: Candidates & Paging
+    in-out property <string> hk-c1-title: "Paging Key Presets";
+    in-out property <string> hk-c1-custom-prev: "Custom Previous Page (Page_Up)";
+    in-out property <string> hk-c1-custom-next: "Custom Next Page (Page_Down)";
+    in-out property <string> hk-c2-title: "Mouse Wheel Paging";
+    in-out property <string> hk-c2-toggle: "Page candidates with wheel";
+    in-out property <string> hk-c2-desc: "On: scroll changes whole pages. Off: scroll moves candidate highlight.";
+    in-out property <string> hk-c3-title: "Quick 2nd / 3rd Candidate";
+    in-out property <string> hk-c3-cand2: "Select 2nd candidate";
+    in-out property <string> hk-c3-cand3: "Select 3rd candidate";
+    in-out property <string> hk-c3-too-small: "Unavailable because effective page_size is smaller than this position.";
+    in-out property <string> hk-c4-title: "Rotate Candidates with Tab";
+    in-out property <string> hk-c4-toggle: "Use Tab to rotate candidates";
+    in-out property <string> hk-c4-expand: "▸ Configure 4 selector layout maps (selector/*/bindings)";
+    in-out property <string> hk-c4-collapse: "▾ Hide 4 selector layout maps";
+    in-out property <string> hk-c5-title: "Custom Selection Keys (menu/alternative_select_keys)";
+    in-out property <string> hk-c5-ph: "Leave empty for numeric keys (e.g. asdfg or 67890)";
+    in-out property <string> hk-c5-clear-numeric: "Use Numbers";
+    in-out property <string> hk-c5-preview: "Position preview:";
+    in-out property <string> hk-c5-labels-prefix: "Display labels override (read-only, does not change keys): ";
+    in-out property <string> hk-c5-hint: "Unique printable non-whitespace ASCII; length must be >= page_size and <= 10.";
+    in-out property <string> hk-layout-default: "Horizontal stacked";
+    in-out property <string> hk-layout-linear: "Horizontal linear";
+    in-out property <string> hk-layout-vertical: "Vertical stacked";
+    in-out property <string> hk-layout-vertical-linear: "Vertical linear";
+
+    // Category 2: Chinese / English
+    in-out property <string> hk-a0-title: "Schema-level ascii_composer/switch_key replaces the entire default table. Pin all inherited entries locally?";
+    in-out property <string> hk-a0-confirm: "Keep Inherited & Apply";
+    in-out property <string> hk-a1-title: "Modifier Tap Switching (ascii_composer/switch_key)";
+    in-out property <string> hk-a1-hint: "Triggered on short press-and-release; combining with another key cancels the pending tap.";
+    in-out property <string> hk-a1-caps-warn: "librime coerces this value to 'clear' at runtime. Choose an explicit allowed action.";
+    in-out property <string> hk-a2-title: "Composer Behavior Flags";
+    in-out property <string> hk-a3-expand: "▸ Advanced: Alt / Super modifiers & ascii_composer/bindings";
+    in-out property <string> hk-a3-collapse: "▾ Hide advanced modifier keys & bindings";
+    in-out property <string> hk-a3-win-hint: "Windows frontends may limit delivery of Alt/Super tap events.";
+    in-out property <string> hk-a3-bindings-title: "ascii_composer/bindings";
+
+    // Category 3: Switcher & Features
+    in-out property <string> hk-f1-title: "Global Switcher Hotkeys";
+    in-out property <string> hk-f1-min-one: "Keep at least 1 hotkey";
+    in-out property <string> hk-f1-presets: "Common presets (explicit assignment):";
+    in-out property <string> hk-f2-title: "Built-in Symbol Expansion Key";
+    in-out property <string> hk-f2-disabled: "Symbol expansion is not enabled for this schema yet.";
+    in-out property <string> hk-f2-example-prefix: "Example: ";
+    in-out property <string> hk-f2-example-glyphs: "→ ① ② ③ ④ ⑤ → ⇒ ⇢";
+
+    // Category 4: Editing & Navigation
+    in-out property <string> hk-e1-title: "Editing & Navigation Presets";
+    in-out property <string> hk-e1-emacs: "Emacs-style editing";
+    in-out property <string> hk-e1-emacs-desc: "Ctrl+p/n/b/f/a/e/d/h/g navigation and editing.";
+    in-out property <string> hk-e1-word-tab: "Move by word with Tab";
+    in-out property <string> hk-e1-word-tab-desc: "Tab / Shift+Tab & ISO_Left_Tab move by syllable/word.";
+    in-out property <string> hk-tab-keep-word: "Keep Word Move";
+    in-out property <string> hk-tab-keep-paging: "Keep Tab Paging";
+    in-out property <string> hk-tab-keep-rotate: "Keep Tab Rotate";
+    in-out property <string> hk-e2-title: "Common Editing & Cursor Actions";
+    in-out property <string> hk-e3-expand: "▸ Advanced: Native processor maps & read-only schema extensions";
+    in-out property <string> hk-e3-collapse: "▾ Hide native processor maps & read-only extensions";
+    in-out property <string> hk-e3-editor: "Editor (editor/bindings)";
+    in-out property <string> hk-e3-navigator: "Navigator (navigator/*/bindings)";
+    in-out property <string> hk-e3-navigator-vertical: "Navigator (vertical)";
+    in-out property <string> hk-e3-chord: "Chord (chord_composer/bindings)";
+    in-out property <string> hk-e3-chord-absent: "This schema does not enable chord_composer.";
+    in-out property <string> hk-e3-ext-title: "Read-only Schema Extensions";
+
+    // Category 5: All Rules & Modals
+    in-out property <string> hk-r1-search-ph: "Search keys, actions, options, schemas, or YAML paths…";
+    in-out property <string> hk-flt-all: "All";
+    in-out property <string> hk-flt-conflicts: "Conflicts";
+    in-out property <string> hk-flt-managed: "Hare Managed";
+    in-out property <string> hk-flt-custom: "User Custom";
+    in-out property <string> hk-flt-inherited: "Inherited";
+    in-out property <string> hk-flt-shadowed: "Shadowed";
+    in-out property <string> hk-flt-unsupported: "Unsupported";
+    in-out property <string> hk-rules-empty: "No matching shortcut rules found. Adjust filters or add a custom rule.";
+    in-out property <string> hk-re-title-add: "Add Custom Rule";
+    in-out property <string> hk-re-title-edit: "Edit Rule";
+    in-out property <string> hk-re-title-override: "Override Inherited Rule";
+    in-out property <string> hk-re-when: "Condition (when)";
+    in-out property <string> hk-re-action: "Action";
+    in-out property <string> hk-re-payload: "Parameter";
+    in-out property <string> hk-re-accept: "Trigger Key (accept)";
+    in-out property <string> hk-re-preview: "YAML Preview:";
+    in-out property <string> hk-re-save-draft: "Apply to Draft";
+    in-out property <string> hk-dis-title: "Disable inherited rule and pin effective list?";
+    in-out property <string> hk-dis-confirm: "Disable & Pin List";
+    in-out property <string> hk-del-title: "Delete this handwritten custom rule?";
+    in-out property <string> hk-del-confirm: "Confirm Delete";
+    in-out property <string> hk-conflicts-title: "Active Conflicts";
+    in-out property <string> hk-rec-title: "Previous multi-file deployment did not finish cleanly. Affected targets are locked.";
+    in-out property <string> hk-src-changed-title: "Upstream source file changed; this pinned list may be outdated.";
+    in-out property <string> hk-ownership-title: "Managed shortcut block was modified externally. Automatic overwrite is paused.";
+    in-out property <string> hk-drift-title: "External disk change detected. Your draft is preserved; reload to reconcile.";
 }

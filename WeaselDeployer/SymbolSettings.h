@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -148,6 +149,7 @@ struct SymbolApplyRequest {
   std::string expand_key = "F8";
   weasel::FileHashSnapshot expected_source_snapshot;
   uint64_t expected_pipeline_fingerprint = 0;
+  bool skip_unresolved_batch_check = false;
 };
 
 struct SymbolDeployFaults {
@@ -224,5 +226,29 @@ SymbolDeployResult ExecuteSymbolDeployTransaction(
     const SymbolApplyRequest& request,
     RimeApi* rime,
     const SymbolDeployHooks& hooks = {});
+
+// Collects all keybinding/trigger keys reserved by hare.symbols runtime checks
+// (matching share/lua/hare/symbols.lua:492-524).
+void CollectSymbolKeyConflictsFromConfig(
+    RimeApi* rime,
+    RimeConfig* cfg,
+    std::map<std::string, std::string>* out_conflicts);
+
+// Plans a key-only update on an already-enabled, intact Stage 8 managed block.
+// Verifies ONLY the expand_key scalar and 16-hex header fingerprint changed.
+SymbolPatchResult PlanSymbolExpandKeyOnlyUpdate(
+    const std::string& original_utf8,
+    const SymbolSettingsSnapshot& snapshot,
+    const std::string& new_expand_key,
+    RimeApi* rime = nullptr);
+
+// Verifies deployed hare_symbols/expand_key, managed_version, hare_symbols
+// switch, and unchanged processor/filter pipeline ordering.
+bool VerifyDeployedSymbolState(RimeApi* rime,
+                               const std::string& schema_id,
+                               const std::string& expected_expand_key,
+                               const std::vector<std::string>& expected_procs,
+                               const std::vector<std::string>& expected_filters,
+                               std::string* out_error = nullptr);
 
 }  // namespace hare

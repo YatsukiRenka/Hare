@@ -77,6 +77,10 @@ struct SwitcherSnapshot {
   std::vector<std::string> default_hotkeys;
   int global_page_size = 5;
   bool fix_schema_list_order = false;
+  // Alternative selection keys & effective page sizes for cross-validation.
+  std::string global_alternative_select_keys;
+  std::map<std::string, std::string> schema_alternative_select_keys;
+  std::map<std::string, int> schema_effective_page_size;
   // Active Stage 8 hare_symbols/expand_key -> enabled schema IDs using it.
   std::map<std::string, std::vector<std::string>> stage8_expand_keys;
   uint64_t dependency_fingerprint = 0;

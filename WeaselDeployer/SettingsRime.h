@@ -12,6 +12,7 @@
 #include "PluginSettings.h"
 #include "SettingsConfiguration.h"
 #include "SettingsDescriptors.h"
+#include "ShortcutSettings.h"
 #include "SkinStore.h"
 #include "SwitcherSettings.h"
 #include "SymbolSettings.h"
@@ -140,6 +141,23 @@ struct SettingsRimeOps {
       apply_text;
   std::function<DictionaryResult(const DictionaryRequest& req)>
       run_dictionary_operation;
+  std::function<ShortcutSnapshot(const ShortcutReadRequest& req)>
+      read_shortcuts;
+  std::function<ShortcutApplyResult(const ShortcutApplyRequest& req)>
+      apply_shortcuts;
+  std::function<ShortcutKeyParseResult(const std::string& key_text,
+                                       ShortcutKeyPurpose purpose)>
+      validate_shortcut_key;
+  std::function<std::vector<UnresolvedBatchInfo>(
+      const std::filesystem::path& user_dir)>
+      scan_unresolved_batches;
+  std::function<bool(const std::filesystem::path& manifest_path,
+                     std::string* out_err,
+                     std::string_view expected_batch_id,
+                     size_t expected_target_count,
+                     const std::vector<ConfigTarget>& expected_targets,
+                     std::string_view expected_manifest_sha256)>
+      reconcile_batch_manifest;
   std::function<void()> finalize_rime;
 };
 
@@ -199,6 +217,21 @@ class SettingsRime {
                                             const ConfigTarget& target);
   AdvancedTextApplyResult ApplyText(const AdvancedTextApplyRequest& request);
   DictionaryResult RunDictionaryOperation(const DictionaryRequest& request);
+  ShortcutSnapshot ReadShortcuts(const ShortcutReadRequest& request);
+  ShortcutApplyResult ApplyShortcuts(const ShortcutApplyRequest& request);
+  ShortcutKeyParseResult ValidateShortcutKey(const std::string& key_text,
+                                             ShortcutKeyPurpose purpose);
+  // Scans incomplete batch recovery manifests without initializing librime or
+  // creating user_dir.
+  std::vector<UnresolvedBatchInfo> ScanUnresolvedBatches(
+      const std::filesystem::path& user_dir);
+  bool ReconcileBatchManifest(
+      const std::filesystem::path& manifest_path,
+      std::string* out_err,
+      std::string_view expected_batch_id = {},
+      size_t expected_target_count = 0,
+      const std::vector<ConfigTarget>& expected_targets = {},
+      std::string_view expected_manifest_sha256 = {});
   void ShutdownOnWorker();
 
   // Thread-safe state and diagnostics inspection.

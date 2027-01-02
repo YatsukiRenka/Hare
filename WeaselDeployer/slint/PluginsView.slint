@@ -42,19 +42,23 @@ export struct PluginLuaRow {
 }
 
 component SymbolsMainSection inherits VerticalLayout {
+    in property <bool> compact: false;
     in property <bool> symbols-editable: false;
     in property <bool> busy: false;
     in property <bool> interactive: true;
     in property <bool> symbols-enabled: false;
-    in-out property <int> symbols-key-index: 2;
+    in property <string> symbols-key-label: "F8";
     in property <string> symbols-key-conflict: "";
+    in property <bool> symbols-needs-initial-key-confirm: false;
+    in property <string> symbols-recommended-key: "";
     in property <string> symbols-ownership-badge: "";
     in property <string> target-filename: "";
     in property <string> symbols-diagnostic: "";
     in property <string> focus-target: "";
     in property <int> focus-gen: 0;
     callback symbols-enabled-toggled(bool);
-    callback symbols-key-selected(string);
+    callback enable-symbols-recommended();
+    callback open-shortcuts-symbol-key();
     callback focus-handled(string, bool);
 
     spacing: 12px;
@@ -83,26 +87,96 @@ component SymbolsMainSection inherits VerticalLayout {
     }
     Text { text: L10n.symbols-enable-desc; color: Theme.fg-secondary; font-size: 12px; wrap: word-wrap; }
 
-    HorizontalLayout {
-        spacing: 12px;
+    if !root.compact: HorizontalLayout {
+        spacing: 8px;
         alignment: start;
         Text { text: L10n.lbl-symbols-key; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
-        ComboBox {
-            width: 96px;
-            height: Theme.control-h;
-            enabled: root.symbols-editable && !root.busy && root.interactive;
-            model: ["F6", "F7", "F8", "F9"];
-            current-index <=> root.symbols-key-index;
-            accessible-label: L10n.lbl-symbols-key;
-            selected(val) => { root.symbols-key-selected(val); }
+        Rectangle {
+            height: Theme.control-h-compact;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.bg-rail;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: root.symbols-key-label;
+                    color: Theme.fg-primary;
+                    font-family: Theme.font-mono;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if root.symbols-key-conflict != "": HareBadge { text: L10n.badge-conflict; tone: "warn"; }
+        HareSecondaryButton {
+            text: L10n.btn-goto-shortcuts;
+            compact: true;
+            enabled: root.interactive;
+            clicked => { root.open-shortcuts-symbol-key(); }
         }
     }
 
-    if root.symbols-key-conflict != "": Text {
-        text: L10n.prefix-warn + " " + root.symbols-key-conflict;
-        color: Theme.status-warn;
-        font-size: 12px;
-        wrap: word-wrap;
+    if root.compact: VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text { text: L10n.lbl-symbols-key; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+            Rectangle {
+                height: Theme.control-h-compact;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                background: Theme.bg-rail;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: root.symbols-key-label;
+                        color: Theme.fg-primary;
+                        font-family: Theme.font-mono;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if root.symbols-key-conflict != "": HareBadge { text: L10n.badge-conflict; tone: "warn"; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            HareSecondaryButton {
+                text: L10n.btn-goto-shortcuts;
+                compact: true;
+                enabled: root.interactive;
+                clicked => { root.open-shortcuts-symbol-key(); }
+            }
+        }
+    }
+
+    if root.symbols-key-conflict != "": HareActionBanner {
+        severity: "warn";
+        message: root.symbols-key-conflict;
+        enabled: root.interactive;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if root.symbols-needs-initial-key-confirm && root.symbols-recommended-key != "": HarePrimaryButton {
+                text: L10n.plugins-symbols-use-recommended-prefix + root.symbols-recommended-key + L10n.plugins-symbols-use-recommended-suffix;
+                compact: true;
+                enabled: root.symbols-editable && !root.busy && root.interactive;
+                clicked => { root.enable-symbols-recommended(); }
+            }
+            HareSecondaryButton {
+                text: L10n.plugins-symbols-resolve-conflicts;
+                compact: true;
+                enabled: root.interactive;
+                clicked => { root.open-shortcuts-symbol-key(); }
+            }
+        }
     }
 
     if root.target-filename != "": HorizontalLayout {
@@ -181,9 +255,10 @@ export component PluginsView inherits VerticalLayout {
     in property <bool> symbols-conflict-locked: false;
     in property <string> symbols-conflict-owner: "";
     in property <bool> symbols-enabled: false;
-    in-out property <int> symbols-key-index: 2; // 0=F6, 1=F7, 2=F8, 3=F9
     in property <string> symbols-key-label: "F8";
     in property <string> symbols-key-conflict: "";
+    in property <bool> symbols-needs-initial-key-confirm: false;
+    in property <string> symbols-recommended-key: "";
     in property <string> symbols-ownership-badge: "";
     in property <string> target-filename: "";
     in property <string> symbols-diagnostic: "";
@@ -216,7 +291,8 @@ export component PluginsView inherits VerticalLayout {
     callback copy-path(string);
 
     callback symbols-enabled-toggled(bool);
-    callback symbols-key-selected(string);
+    callback enable-symbols-recommended();
+    callback open-shortcuts-symbol-key();
     callback discard-other-edit-symbols();
     callback discard-other-edit-plugins();
     callback save-other-draft();
@@ -322,12 +398,15 @@ export component PluginsView inherits VerticalLayout {
 
                 SymbolsMainSection {
                     horizontal-stretch: 7;
+                    compact: false;
                     symbols-editable: root.symbols-editable;
                     busy: root.busy;
                     interactive: root.interactive;
                     symbols-enabled: root.symbols-enabled;
-                    symbols-key-index <=> root.symbols-key-index;
+                    symbols-key-label: root.symbols-key-label;
                     symbols-key-conflict: root.symbols-key-conflict;
+                    symbols-needs-initial-key-confirm: root.symbols-needs-initial-key-confirm;
+                    symbols-recommended-key: root.symbols-recommended-key;
                     symbols-ownership-badge: root.symbols-ownership-badge;
                     target-filename: root.target-filename;
                     symbols-diagnostic: root.symbols-diagnostic;
@@ -335,7 +414,8 @@ export component PluginsView inherits VerticalLayout {
                     focus-gen: root.focus-gen;
                     focus-handled(id, ok) => { root.focus-handled(id, ok); }
                     symbols-enabled-toggled(en) => { root.symbols-enabled-toggled(en); }
-                    symbols-key-selected(k) => { root.symbols-key-selected(k); }
+                    enable-symbols-recommended => { root.enable-symbols-recommended(); }
+                    open-shortcuts-symbol-key => { root.open-shortcuts-symbol-key(); }
                 }
 
                 SymbolsPreviewCard {
@@ -348,12 +428,15 @@ export component PluginsView inherits VerticalLayout {
                 spacing: 12px;
 
                 SymbolsMainSection {
+                    compact: true;
                     symbols-editable: root.symbols-editable;
                     busy: root.busy;
                     interactive: root.interactive;
                     symbols-enabled: root.symbols-enabled;
-                    symbols-key-index <=> root.symbols-key-index;
+                    symbols-key-label: root.symbols-key-label;
                     symbols-key-conflict: root.symbols-key-conflict;
+                    symbols-needs-initial-key-confirm: root.symbols-needs-initial-key-confirm;
+                    symbols-recommended-key: root.symbols-recommended-key;
                     symbols-ownership-badge: root.symbols-ownership-badge;
                     target-filename: root.target-filename;
                     symbols-diagnostic: root.symbols-diagnostic;
@@ -361,7 +444,8 @@ export component PluginsView inherits VerticalLayout {
                     focus-gen: root.focus-gen;
                     focus-handled(id, ok) => { root.focus-handled(id, ok); }
                     symbols-enabled-toggled(en) => { root.symbols-enabled-toggled(en); }
-                    symbols-key-selected(k) => { root.symbols-key-selected(k); }
+                    enable-symbols-recommended => { root.enable-symbols-recommended(); }
+                    open-shortcuts-symbol-key => { root.open-shortcuts-symbol-key(); }
                 }
 
                 SymbolsPreviewCard {

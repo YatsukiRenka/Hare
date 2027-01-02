@@ -138,7 +138,22 @@
     <ClInclude Include="SettingsRime.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SettingsRoute.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SettingsWorker.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ShortcutKeys.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ShortcutSettings.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ShortcutsSettingsController.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ShortcutYaml.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="ImportDeployment.h">

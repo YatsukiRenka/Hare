@@ -505,6 +505,10 @@ try {
       'WeaselDeployer/DictionaryController.cpp',
       'WeaselDeployer/SchemasSettingsController.cpp',
       'WeaselDeployer/PluginsSettingsController.cpp',
+      'WeaselDeployer/ShortcutKeys.cpp',
+      'WeaselDeployer/ShortcutSettings.cpp',
+      'WeaselDeployer/ShortcutsSettingsController.cpp',
+      'WeaselDeployer/SettingsRoute.h',
       'WeaselDeployer/AppearanceSettingsController.cpp',
       'WeaselDeployer/GeneralSettingsController.cpp',
       'WeaselDeployer/ImportSettingsController.cpp'
@@ -526,6 +530,9 @@ try {
       $res = Resolve-SuitesForChangedPaths -Paths @($p)
       Assert-True ((-not $res.FallbackAll) -and ($res.Suites -contains 'import') -and ($res.Suites -contains 'slint') -and ($res.Suites -contains 'live')) "expected import+slint+live for $p, got: $($res.Suites -join ',')"
     }
+
+    $resShortcutsSlint = Resolve-SuitesForChangedPaths -Paths @('WeaselDeployer/slint/ShortcutsView.slint')
+    Assert-True ((-not $resShortcutsSlint.FallbackAll) -and ($resShortcutsSlint.Suites -contains 'slint') -and ($resShortcutsSlint.Suites -contains 'stage9')) "expected slint+stage9 for WeaselDeployer/slint/ShortcutsView.slint, got: $($resShortcutsSlint.Suites -join ',')"
 
     $resSlintTargets = Resolve-SuitesForChangedPaths -Paths @('WeaselDeployer/Slint.targets')
     Assert-True ((-not $resSlintTargets.FallbackAll) -and ($resSlintTargets.Suites -contains 'slint') -and ($resSlintTargets.Suites -contains 'stage9') -and ($resSlintTargets.Suites -contains 'live')) "expected slint+stage9+live for WeaselDeployer/Slint.targets, got: $($resSlintTargets.Suites -join ',')"

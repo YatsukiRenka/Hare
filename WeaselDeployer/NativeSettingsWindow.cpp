@@ -690,6 +690,9 @@ struct NativeShellState {
   }
 
   void FinishAndQuit() {
+    if (bindings) {
+      bindings->CancelActiveShortcutCapture();
+    }
     TeardownWin32();
     if (session) {
       session->Shutdown();
@@ -772,6 +775,27 @@ struct NativeShellState {
         }
         break;
       }
+      case WM_ACTIVATE: {
+        if (LOWORD(wparam) == WA_INACTIVE) {
+          slint::invoke_from_event_loop([ws = state->weak_self]() {
+            if (auto self = ws.lock(); self && !self->torn_down && self->bindings) {
+              self->bindings->CancelActiveShortcutCapture();
+            }
+          });
+        }
+        break;
+      }
+      case WM_KILLFOCUS: {
+        const HWND next_focus = reinterpret_cast<HWND>(wparam);
+        if (!next_focus || !::IsChild(hwnd, next_focus)) {
+          slint::invoke_from_event_loop([ws = state->weak_self]() {
+            if (auto self = ws.lock(); self && !self->torn_down && self->bindings) {
+              self->bindings->CancelActiveShortcutCapture();
+            }
+          });
+        }
+        break;
+      }
       case WM_SHOWWINDOW: {
         const bool visible = (wparam != FALSE);
         slint::invoke_from_event_loop([ws = state->weak_self, visible]() {
@@ -827,6 +851,11 @@ int RunNativeSettingsSession() {
     if (auto self = weak_state.lock(); self && self->bindings)
       self->bindings->HandlePluginsChanged(st);
   };
+  session_cbs.on_shortcuts_changed =
+      [weak_state](const ShortcutsViewState& st) {
+        if (auto self = weak_state.lock(); self && self->bindings)
+          self->bindings->HandleShortcutsChanged(st);
+      };
   session_cbs.on_appearance_changed =
       [weak_state](const AppearanceViewState& st) {
         if (auto self = weak_state.lock(); self && self->bindings)

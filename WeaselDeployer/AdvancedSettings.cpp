@@ -209,7 +209,8 @@ bool IsValidUtf8NoNul(std::string_view s) {
 
 bool ContainsManagedTopLevelRegion(std::string_view bytes) {
   return bytes.find("hare_stage9") != std::string_view::npos ||
-         bytes.find("hare_symbols") != std::string_view::npos;
+         bytes.find("hare_symbols") != std::string_view::npos ||
+         bytes.find("hare_shortcuts") != std::string_view::npos;
 }
 
 bool ProbeFileSizeNoReparse(const std::filesystem::path& path,

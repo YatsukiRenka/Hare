@@ -43,6 +43,18 @@ struct ActiveTargetDraft {
   bool dirty = false;
 };
 
+struct RecoveryGroup {
+  std::string group_id;
+  std::wstring manifest_path;
+  std::wstring backup_dir;
+  std::vector<ConfigTarget> targets;
+  bool corrupt = false;
+  size_t expected_target_count = 0;
+  std::string manifest_sha256;
+  std::string diagnostic;
+  bool resolved = false;
+};
+
 // Shared Stage 9 coordinator for:
 // - Per-target-file single writable draft rule (SPEC-STAGE9 §3.3).
 // - CSPRNG-only session-bound revision & draft tokens (no weak fallback).
@@ -85,6 +97,16 @@ class ConfigurationCoordinator {
                           std::wstring* out_backup_display = nullptr) const;
   void ClearRecoveryRequired(const ConfigTarget& target);
 
+  // Multi-target recovery group tracking (SPEC-shortcuts.md §6.6). A target
+  // belonging to an unresolved recovery group cannot be cleared unilaterally.
+  void MarkRecoveryGroup(const RecoveryGroup& group);
+  bool IsTargetInRecoveryGroup(const ConfigTarget& target,
+                               std::string* out_group_id = nullptr) const;
+  std::optional<RecoveryGroup> FindRecoveryGroup(
+      const std::string& group_id) const;
+  std::vector<RecoveryGroup> ActiveRecoveryGroups() const;
+  void ClearRecoveryGroup(const std::string& group_id);
+
   // Shared active selected schema across Plugins and General Settings (M10).
   void SetSelectedSchemaId(const std::string& schema_id);
   std::string SelectedSchemaId() const { return selected_schema_id_; }
@@ -98,6 +120,20 @@ class ConfigurationCoordinator {
                   const std::string& revision_token,
                   std::string* out_draft_token,
                   std::string* out_conflicting_workspace = nullptr);
+
+  struct DraftAcquireItem {
+    ConfigTarget target;
+    std::string revision_token;
+  };
+
+  // Atomically acquires missing drafts for all requested targets in canonical
+  // order. Reuses existing same-owner drafts. On any failure, rolls back ONLY
+  // drafts newly acquired by this call without disturbing pre-existing drafts.
+  bool BeginDraftSet(const std::string& owner_workspace,
+                     const std::vector<DraftAcquireItem>& items,
+                     std::map<ConfigTarget, std::string>* out_draft_tokens,
+                     ConfigTarget* out_failed_target = nullptr,
+                     std::string* out_conflicting_workspace = nullptr);
 
   bool MarkDraftDirty(const std::string& draft_token, bool dirty);
   bool DiscardDraft(const std::string& draft_token);
@@ -140,6 +176,7 @@ class ConfigurationCoordinator {
   std::map<std::string, ActiveTargetDraft> drafts_by_token_;
   std::map<ConfigTarget, std::string> draft_token_by_target_;
   std::map<ConfigTarget, std::wstring> recovery_required_targets_;
+  std::map<std::string, RecoveryGroup> recovery_groups_;
   std::vector<std::pair<std::string, std::function<bool(const ConfigTarget&)>>>
       external_dirty_checkers_;
   std::vector<InvalidateCallback> invalidate_listeners_;

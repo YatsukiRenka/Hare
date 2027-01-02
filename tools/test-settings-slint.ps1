@@ -50,8 +50,8 @@ foreach ($p in $arches) {
     }
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $expectedShots = @($manifest.shots)
-    if ($expectedShots.Count -ne 41) {
-      throw "Expected 41 shots in $manifestPath, found $($expectedShots.Count)"
+    if ($expectedShots.Count -ne 54) {
+      throw "Expected 54 shots in $manifestPath, found $($expectedShots.Count)"
     }
     $missingShots = @($expectedShots | Where-Object {
       -not (Test-Path -LiteralPath (Join-Path $archOutDir $_.name))

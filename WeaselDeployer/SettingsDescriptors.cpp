@@ -145,8 +145,31 @@ bool IsProtectedContributedRoot(std::string_view seg) {
   return seg == "engine" || seg == "switches" || seg == "schema" ||
          seg == "schema_list" || seg == "patch" || seg == "style" ||
          seg == "preset_color_schemes" || seg == "hare_symbols" ||
-         seg == "hare_stage9" || seg == "cloud_sync" || seg == "CloudSync" ||
-         seg == "switcher" || seg == "app_options";
+         seg == "hare_stage9" || seg == "hare_shortcuts" ||
+         seg == "cloud_sync" || seg == "CloudSync" || seg == "switcher" ||
+         seg == "app_options";
+}
+
+bool IsProtectedContributedShortcutPath(std::string_view path) {
+  if (path == "key_binder/bindings" || path == "key_binder/import_preset" ||
+      path == "menu/alternative_select_keys" || path == "menu/page_size" ||
+      path == "editor/bindings" || path == "chord_composer/bindings" ||
+      path == "ascii_composer/switch_key" ||
+      path == "ascii_composer/bindings" ||
+      path == "ascii_composer/good_old_caps_lock" ||
+      path == "ascii_composer/inline_uppercase" ||
+      path == "ascii_composer/inline_keypad") {
+    return true;
+  }
+  if (path.rfind("ascii_composer/switch_key/", 0) == 0 ||
+      path.rfind("ascii_composer/bindings/", 0) == 0 ||
+      path.rfind("editor/bindings/", 0) == 0 ||
+      path.rfind("chord_composer/bindings/", 0) == 0 ||
+      path.rfind("selector/", 0) == 0 ||
+      path.rfind("navigator/", 0) == 0) {
+    return true;
+  }
+  return false;
 }
 
 bool IsSafeContributedSchemaPath(std::string_view path,
@@ -211,6 +234,11 @@ bool IsSafeContributedSchemaPath(std::string_view path,
     if (slash == std::string_view::npos)
       break;
     pos = slash + 1u;
+  }
+  if (seg_count >= 1u && IsProtectedContributedShortcutPath(path)) {
+    if (out_reason)
+      *out_reason = "Path targets a protected Shortcuts configuration path";
+    return false;
   }
   return seg_count >= 1u;
 }
@@ -500,9 +528,6 @@ std::vector<SettingDescriptor> BuildBuiltinEditableDescriptors() {
            "style/ascii_tip_follow_cursor", "英文提示跟随光标",
            "中英文切换提示跟随文本输入光标，而非固定在屏幕角落。", "状态与提示",
            {"英文", "光标", "提示", "跟随"});
-  add_bool("weasel.paging_on_scroll", weasel_t, "style/paging_on_scroll",
-           "滚轮翻页", "鼠标悬停在候选窗上时使用滚轮切换上一页/下一页候选。",
-           "渲染与交互", {"滚轮", "翻页", "候选", "鼠标"});
   add_bool("weasel.enhanced_position", weasel_t, "style/enhanced_position",
            "增强候选窗定位",
            "在部分不汇报精确光标位置的应用中启用增强候选窗跟随定位。",
@@ -553,39 +578,6 @@ std::vector<SettingDescriptor> BuildBuiltinEditableDescriptors() {
            "switcher/fix_schema_list_order", "固定方案顺序",
            "始终按配置顺序展示方案选单，而不将最近使用的方案置顶。",
            "行为与热键", {"方案", "顺序", "固定"});
-  add_bool("default.good_old_caps_lock", default_t,
-           "ascii_composer/good_old_caps_lock", "传统大写锁定行为",
-           "开启后 Caps Lock 切换大写字母模式，而非仅临时切英文。",
-           "行为与热键", {"Caps Lock", "大写", "中英文"});
-
-  const std::vector<std::string> switch_key_vals = {
-      "noop", "inline_ascii", "commit_text", "commit_code", "clear"};
-  const std::vector<std::string> switch_key_labels = {
-      "无操作 (noop)", "行内英文 (inline_ascii)", "上屏首选 (commit_text)",
-      "上屏编码 (commit_code)", "清除编码 (clear)"};
-  add_enum("default.shift_l", default_t, "ascii_composer/switch_key/Shift_L",
-           switch_key_vals, switch_key_labels, "左 Shift 行为",
-           "输入过程中短按左 Shift 键时对当前编码与中英文状态的处理方式。",
-           "行为与热键", {"Shift", "Shift_L", "左Shift", "中英文", "切换"});
-  add_enum("default.shift_r", default_t, "ascii_composer/switch_key/Shift_R",
-           switch_key_vals, switch_key_labels, "右 Shift 行为",
-           "输入过程中短按右 Shift 键时的处理方式。", "行为与热键",
-           {"Shift", "Shift_R", "右Shift", "中英文", "切换"});
-  add_enum("default.control_l", default_t,
-           "ascii_composer/switch_key/Control_L", switch_key_vals,
-           switch_key_labels, "左 Ctrl 行为",
-           "短按左 Ctrl 键时的中英文切换行为。", "行为与热键",
-           {"Ctrl", "Control_L", "左Ctrl"});
-  add_enum("default.control_r", default_t,
-           "ascii_composer/switch_key/Control_R", switch_key_vals,
-           switch_key_labels, "右 Ctrl 行为",
-           "短按右 Ctrl 键时的中英文切换行为。", "行为与热键",
-           {"Ctrl", "Control_R", "右Ctrl"});
-  add_enum("default.caps_lock", default_t,
-           "ascii_composer/switch_key/Caps_Lock", switch_key_vals,
-           switch_key_labels, "Caps Lock 行为",
-           "输入过程中按下 Caps Lock 键时的处理方式。", "行为与热键",
-           {"Caps Lock", "大写", "切换"});
 
   return list;
 }
@@ -663,9 +655,89 @@ std::vector<SettingDescriptor> BuildSpecializedNavDescriptors() {
            "userdb", "dict", "dictionary", "backup", "restore"});
   add_nav("nav.schemas.hotkeys", default_t, "switcher/hotkeys",
           "方案切换快捷键",
-          "在「方案与部署」中捕获与编辑全局方案选单快捷键（如 Control+grave、F4）。",
-          "方案与插件", "schemas", "", "sc-hk-input",
-          {"热键", "快捷键", "F4", "hotkeys"});
+          "在「快捷键 · 选单与内置」中捕获与编辑全局方案选单快捷键（如 Control+grave、F4）。",
+          "行为与热键", "shortcuts", "features", "sc-hk-input",
+          {"热键", "快捷键", "快捷鍵", "F4", "hotkeys", "switcher", "Control+grave"});
+  add_nav("weasel.paging_on_scroll", weasel_t, "style/paging_on_scroll",
+          "滚轮翻页",
+          "在「快捷键 · 候选与翻页」中控制鼠标滚轮切换整页候选或逐项高亮。",
+          "行为与热键", "shortcuts", "candidates", "hk-wheel",
+          {"滚轮", "滾輪", "翻页", "翻頁", "scroll", "wheel", "paging_on_scroll"});
+  add_nav("default.good_old_caps_lock", default_t,
+          "ascii_composer/good_old_caps_lock", "传统大写锁定行为",
+          "在「快捷键 · 中英切换」中控制 Caps Lock 大写锁定行为。",
+          "行为与热键", "shortcuts", "ascii", "hk-ascii-good_old_caps_lock",
+          {"Caps Lock", "大写", "大寫", "good_old_caps_lock", "ascii_composer"});
+  add_nav("default.shift_l", default_t, "ascii_composer/switch_key/Shift_L",
+          "左 Shift 行为",
+          "在「快捷键 · 中英切换」中配置短按左 Shift 键的中英文切换行为。",
+          "行为与热键", "shortcuts", "ascii", "hk-ascii-Shift_L",
+          {"Shift", "Shift_L", "左Shift", "中英文", "中英切換", "切换", "ascii_composer"});
+  add_nav("default.shift_r", default_t, "ascii_composer/switch_key/Shift_R",
+          "右 Shift 行为",
+          "在「快捷键 · 中英切换」中配置短按右 Shift 键的中英文切换行为。",
+          "行为与热键", "shortcuts", "ascii", "hk-ascii-Shift_R",
+          {"Shift", "Shift_R", "右Shift", "中英文", "中英切換", "切换", "ascii_composer"});
+  add_nav("default.control_l", default_t, "ascii_composer/switch_key/Control_L",
+          "左 Ctrl 行为",
+          "在「快捷键 · 中英切换」中配置短按左 Ctrl 键的中英文切换行为。",
+          "行为与热键", "shortcuts", "ascii", "hk-ascii-Control_L",
+          {"Ctrl", "Control_L", "左Ctrl", "中英文", "中英切換", "ascii_composer"});
+  add_nav("default.control_r", default_t, "ascii_composer/switch_key/Control_R",
+          "右 Ctrl 行为",
+          "在「快捷键 · 中英切换」中配置短按右 Ctrl 键的中英文切换行为。",
+          "行为与热键", "shortcuts", "ascii", "hk-ascii-Control_R",
+          {"Ctrl", "Control_R", "右Ctrl", "中英文", "中英切換", "ascii_composer"});
+  add_nav("default.caps_lock", default_t, "ascii_composer/switch_key/Caps_Lock",
+          "Caps Lock 行为",
+          "在「快捷键 · 中英切换」中配置短按 Caps Lock 键的处理方式。",
+          "行为与热键", "shortcuts", "ascii", "hk-ascii-Caps_Lock",
+          {"Caps Lock", "大写", "大寫", "切换", "ascii_composer"});
+  add_nav("nav.shortcuts.punct", default_t, "key_binder/bindings (ascii_punct)",
+          "中英文标点切换",
+          "在「快捷键 · 模式与开关」中配置中英文标点快捷键（如 Control+period、Control+Shift+3）。",
+          "行为与热键", "shortcuts", "modes", "hk-ascii-punct",
+          {"标点", "標點", "ascii_punct", "punctuation", "Control+period", "Ctrl+."});
+  add_nav("nav.shortcuts.paging", default_t, "key_binder/bindings (Page_Up/Page_Down)",
+          "候选翻页按键预设",
+          "在「快捷键 · 候选与翻页」中配置 - / =、[ / ]、, / .、Tab 翻页与自定义翻页键。",
+          "行为与热键", "shortcuts", "candidates", "hk-paging",
+          {"翻页", "翻頁", "paging", "Page_Up", "Page_Down", "minus", "equal", "comma", "period"});
+  add_nav("nav.shortcuts.rotate_tab", default_t, "selector/*/bindings",
+          "Tab 轮换候选词",
+          "在「快捷键 · 候选与翻页」中配置四套候选窗布局的 Tab 轮换候选与选择器映射。",
+          "行为与热键", "shortcuts", "candidates", "hk-rotate-tab",
+          {"Tab", "轮换", "輪換", "rotate", "selector", "previous_candidate", "next_candidate"});
+  add_nav("nav.shortcuts.select_keys", default_t, "menu/alternative_select_keys",
+          "自定义选词键",
+          "在「快捷键 · 候选与翻页」中设置候选选词字符序列并查看候选标签覆盖。",
+          "行为与热键", "shortcuts", "candidates", "hk-select-keys",
+          {"选词键", "選詞鍵", "alternative_select_keys", "select keys"});
+  add_nav("nav.shortcuts.symbol_expand", default_t, "hare_symbols/expand_key",
+          "展开符号快捷键",
+          "在「快捷键 · 选单与内置」中配置已启用符号候选功能的展开键（F6–F9）。",
+          "行为与热键", "shortcuts", "features", "hk-symbol-expand",
+          {"符号", "符號", "展开", "展開", "expand_key", "F6", "F7", "F8", "F9", "hare_symbols"});
+  add_nav("nav.shortcuts.emacs", default_t, "key_binder/bindings (emacs_editing)",
+          "Emacs 风格编辑",
+          "在「快捷键 · 编辑与导航」中启用或停用 Emacs 风格光标与编辑快捷键预设。",
+          "行为与热键", "shortcuts", "editing", "hk-emacs",
+          {"Emacs", "emacs_editing", "编辑", "編輯", "Ctrl+p", "Ctrl+n"});
+  add_nav("nav.shortcuts.word_tab", default_t, "key_binder/bindings (move_by_word_with_tab)",
+          "Tab 按词跳转",
+          "在「快捷键 · 编辑与导航」中配置 Tab / Shift+Tab 按词或音节跳转。",
+          "行为与热键", "shortcuts", "editing", "hk-word-tab",
+          {"按词", "按詞", "move_by_word_with_tab", "Tab", "Shift+Tab", "ISO_Left_Tab"});
+  add_nav("nav.shortcuts.schema_select", default_t, "key_binder/bindings (select)",
+          "快速切换方案",
+          "在「快捷键 · 模式与开关」中配置 .next 或直达指定方案的快捷键。",
+          "行为与热键", "shortcuts", "modes", "hk-schema-select",
+          {"切换方案", "切換方案", ".next", "select", "schema switch"});
+  add_nav("nav.shortcuts.rules", default_t, "key_binder/bindings",
+          "全部快捷键规则",
+          "在「快捷键 · 全部规则」中查看、筛选、新增或覆盖所有生效按键规则与冲突。",
+          "行为与热键", "shortcuts", "rules", "hk-rule-search",
+          {"规则", "規則", "key_binder", "bindings", "冲突", "衝突", "all rules"});
   add_nav("nav.plugins.symbols", default_t, "hare_symbols",
           "紫毫符号候选 (hare.symbols)",
           "在「插件与开关」中启用内置符号候选并配置展开同组符号快捷键（F6–F9）。",

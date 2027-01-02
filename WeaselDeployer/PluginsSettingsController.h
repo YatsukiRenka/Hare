@@ -62,6 +62,8 @@ struct PluginsViewState {
   std::string symbols_conflict_owner;
   bool symbols_editable = false;
   std::string symbols_key_conflict_reason;
+  std::string symbols_recommended_initial_key;
+  bool symbols_needs_initial_key_confirm = false;
 
   // Switches & Lua Components state
   PluginSnapshot plugin_snapshot;
@@ -127,9 +129,10 @@ class PluginsSettingsController {
   bool ConfirmSchemaSwitchDiscard();
   void CancelSchemaSwitch();
 
-  // Stage 8 Symbol Candidates edits
+  // Stage 8 Symbol Candidates enablement (key editing belongs to Shortcuts;
+  // initial key selection is permitted only when enabling from disabled state).
   bool SetSymbolsEnabled(bool enabled);
-  bool SetSymbolsExpandKey(const std::string& expand_key);
+  bool EnableSymbolsWithInitialKey(const std::string& expand_key);
 
   // Switches & Lua edits
   bool SetLuaEnabled(const std::string& item_id, bool enabled);

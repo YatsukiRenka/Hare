@@ -868,7 +868,25 @@ export component HareChip inherits Rectangle {
     in property <string> accessible-name: label;
     in property <bool> selected: false;
     in property <bool> enabled: true;
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
     callback clicked();
+    callback focus-handled(string, bool);
+
+    init => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
+
+    changed focus-gen => {
+        if (root.focus-id != "" && root.focus-target == root.focus-id) {
+            focus.focus();
+            root.focus-handled(root.focus-id, focus.has-focus);
+        }
+    }
 
     height: 28px;
     horizontal-stretch: 0;
@@ -1148,5 +1166,412 @@ export component HareProgressBar inherits Rectangle {
         height: parent.height;
         border-radius: 4px;
         background: Theme.accent-primary;
+    }
+}
+
+// Explicit 5-state shortcut recorder (Idle -> Armed -> Candidate Preview -> Confirmed / Unsupported)
+// Uses FocusScope capture-key-pressed / capture-key-released so Tab, Shift+Tab, Return, and Escape
+// are recordable while armed without triggering shell navigation or dialog dismissal.
+export component HareKeyCapture inherits Rectangle {
+    // 0 = Idle, 1 = Armed, 2 = CandidatePreview, 3 = Unsupported
+    in property <int> capture-state: 0;
+    in property <string> current-key: "";
+    in property <string> candidate-key: "";
+    in property <string> target-filename: "";
+    in property <bool> has-compat-pair: false;
+    in property <string> compat-pair-key: "";
+    in-out property <bool> include-compat-pair: false;
+    in property <string> conflict-text: "";
+    in property <bool> conflict-blocking: false;
+    in property <string> unsupported-reason: "";
+    in property <int> countdown-seconds: 10;
+    in property <bool> show-manual-inline: false;
+    in property <bool> validating: false;
+    in property <bool> enabled: true;
+    in property <string> item-label: "";
+    in-out property <string> manual-text: "";
+    in property <string> manual-error: "";
+    in property <string> focus-id: "";
+    in property <string> focus-target: "";
+    in property <int> focus-gen: 0;
+    in property <int> arm-focus-gen: 0;
+    in property <int> preview-focus-gen: 0;
+    private property <bool> altgr-held: false;
+    changed capture-state => {
+        if (root.capture-state != 1) {
+            root.altgr-held = false;
+        }
+    }
+    callback start-capture();
+    callback cancel-capture();
+    callback key-captured(bool, bool, bool, bool, bool, bool, string);
+    callback confirm-candidate(bool);
+    callback manual-applied(string);
+    callback manual-edited(string);
+    callback focus-handled(string, bool);
+
+    private property <string> record-a11y: root.item-label == "" ? L10n.kc-btn-record : (L10n.kc-btn-record + " " + root.item-label);
+
+    VerticalLayout {
+        spacing: 8px;
+
+        // Idle state
+        if root.capture-state == 0: HorizontalLayout {
+            spacing: 8px;
+            alignment: root.show-manual-inline ? stretch : start;
+
+            if root.show-manual-inline: FocusableLineEdit {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                height: Theme.control-h;
+                font-size: 12px;
+                enabled: root.enabled;
+                text <=> root.manual-text;
+                placeholder-text: L10n.kc-manual-ph;
+                accessible-label: root.item-label == "" ? L10n.kc-manual-ph : (root.item-label + " " + L10n.kc-manual-ph);
+                focus-id: root.focus-id;
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                edited(t) => { root.manual-edited(t); }
+                accepted(t) => { root.manual-applied(t); }
+            }
+
+            if !root.show-manual-inline: Rectangle {
+                height: Theme.control-h-compact;
+                horizontal-stretch: 0;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: root.current-key == "" ? Theme.border-subtle : Theme.border-strong;
+                background: Theme.bg-rail;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    alignment: center;
+                    Text {
+                        text: root.current-key == "" ? L10n.kc-unbound : root.current-key;
+                        color: root.current-key == "" ? Theme.fg-secondary : Theme.fg-primary;
+                        font-family: root.current-key == "" ? Theme.font-sans : Theme.font-mono;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            HareSecondaryButton {
+                text: L10n.kc-btn-record;
+                accessible-name: root.record-a11y;
+                compact: !root.show-manual-inline;
+                enabled: root.enabled;
+                focus-id: root.show-manual-inline ? "" : root.focus-id;
+                focus-target: root.focus-target;
+                focus-gen: root.focus-gen;
+                focus-handled(id, ok) => { root.focus-handled(id, ok); }
+                clicked => { root.start-capture(); }
+            }
+
+            if root.show-manual-inline: HareSecondaryButton {
+                text: L10n.kc-btn-apply-manual;
+                accessible-name: root.item-label == "" ? L10n.kc-btn-apply-manual : (L10n.kc-btn-apply-manual + " " + root.item-label);
+                enabled: root.enabled && root.manual-text != "";
+                clicked => { root.manual-applied(root.manual-text); }
+            }
+        }
+
+        if root.capture-state == 0 && root.manual-error != "": Text {
+            text: L10n.prefix-error + " " + root.manual-error;
+            color: Theme.status-error;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        if root.capture-state == 0 && root.validating: Text {
+            text: L10n.kc-validating;
+            color: Theme.fg-secondary;
+            font-size: 12px;
+        }
+
+        // Armed state
+        if root.capture-state == 1: Rectangle {
+            min-height: 44px;
+            border-radius: Theme.radius-sm;
+            border-width: 2px;
+            border-color: Theme.accent-primary;
+            background: Theme.bg-selected;
+
+            armed-scope := FocusScope {
+                private property <int> _arm-gen: root.arm-focus-gen;
+                enabled: root.enabled;
+                init => { self.focus(); }
+                changed _arm-gen => {
+                    if (root.capture-state == 1) {
+                        self.focus();
+                    }
+                }
+                changed has-focus => {
+                    if (!self.has-focus && root.capture-state == 1) {
+                        root.altgr-held = false;
+                        root.cancel-capture();
+                    }
+                }
+                capture-key-pressed(event) => {
+                    if (event.repeat) {
+                        return accept;
+                    }
+                    if (event.text == Key.AltGr) {
+                        root.altgr-held = true;
+                        return accept;
+                    }
+                    if (event.text == Key.Control || event.text == Key.Shift ||
+                        event.text == Key.Alt || event.text == Key.Meta ||
+                        event.text == Key.ControlR || event.text == Key.ShiftR ||
+                        event.text == Key.MetaR || event.text == Key.CapsLock) {
+                        return accept;
+                    }
+                    root.key-captured(event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta, root.altgr-held, event.repeat, event.text);
+                    return accept;
+                }
+                capture-key-released(event) => {
+                    if (event.text == Key.AltGr) {
+                        root.altgr-held = false;
+                    }
+                    return accept;
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    Text {
+                        text: "●";
+                        color: Theme.high-contrast ? Theme.fg-on-selected : Theme.accent-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: L10n.kc-armed-prompt;
+                        color: Theme.fg-on-selected;
+                        font-size: 12px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 8px;
+                    alignment: end;
+
+                    VerticalLayout {
+                        alignment: center;
+                        HareBadge {
+                            text: root.countdown-seconds + "s";
+                            tone: "accent";
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HareSecondaryButton {
+                            text: L10n.kc-btn-stop;
+                            compact: true;
+                            enabled: root.enabled;
+                            clicked => { root.cancel-capture(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Candidate Preview state
+        if root.capture-state == 2: Rectangle {
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: root.conflict-blocking ? Theme.status-error : Theme.border-strong;
+            background: Theme.bg-surface;
+
+            preview-scope := FocusScope {
+                enabled: root.enabled;
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.cancel-capture();
+                        return accept;
+                    }
+                    if (event.text == Key.Return && !root.conflict-blocking) {
+                        root.confirm-candidate(root.include-compat-pair && root.has-compat-pair);
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: L10n.kc-captured-label;
+                                color: Theme.fg-primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 24px;
+                                border-radius: Theme.radius-sm;
+                                border-width: 1px;
+                                border-color: Theme.accent-primary;
+                                background: Theme.bg-selected;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text {
+                                        text: root.candidate-key;
+                                        color: Theme.fg-on-selected;
+                                        font-family: Theme.font-mono;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.target-filename != "": Text {
+                            text: L10n.kc-target-prefix + root.target-filename;
+                            color: Theme.fg-secondary;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    if root.has-compat-pair: VerticalLayout {
+                        spacing: 4px;
+                        HareCheckBox {
+                            checked <=> root.include-compat-pair;
+                            enabled: root.enabled;
+                            text: L10n.kc-compat-check-prefix + root.compat-pair-key + L10n.kc-compat-check-suffix;
+                        }
+                        if root.include-compat-pair: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: L10n.kc-compat-preview-prefix;
+                                color: Theme.fg-secondary;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            HareBadge { text: root.candidate-key; }
+                            Text { text: "+"; color: Theme.fg-secondary; font-size: 12px; vertical-alignment: center; }
+                            HareBadge { text: root.compat-pair-key; }
+                        }
+                    }
+
+                    if root.conflict-text != "": HareBanner {
+                        severity: root.conflict-blocking ? "error" : "warn";
+                        message: root.conflict-text;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+
+                        HareSecondaryButton {
+                            text: L10n.cancel-label;
+                            compact: true;
+                            focus-id: root.conflict-blocking ? "kc-confirm" : "";
+                            focus-target: root.capture-state == 2 ? "kc-confirm" : "";
+                            focus-gen: root.preview-focus-gen;
+                            enabled: root.enabled;
+                            clicked => { root.cancel-capture(); }
+                        }
+
+                        HareSecondaryButton {
+                            text: L10n.kc-btn-rerecord;
+                            compact: true;
+                            enabled: root.enabled;
+                            clicked => { root.start-capture(); }
+                        }
+
+                        confirm-btn := HarePrimaryButton {
+                            text: L10n.kc-btn-confirm;
+                            compact: true;
+                            focus-id: root.conflict-blocking ? "" : "kc-confirm";
+                            focus-target: root.capture-state == 2 ? "kc-confirm" : "";
+                            focus-gen: root.preview-focus-gen;
+                            enabled: root.enabled && !root.conflict-blocking;
+                            clicked => { root.confirm-candidate(root.include-compat-pair && root.has-compat-pair); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unsupported state
+        if root.capture-state == 3: VerticalLayout {
+            spacing: 8px;
+
+            HareBanner {
+                severity: "error";
+                message: root.unsupported-reason != "" ? root.unsupported-reason : L10n.kc-unsupported-hint;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                FocusableLineEdit {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    height: Theme.control-h;
+                    font-size: 12px;
+                    enabled: root.enabled;
+                    text <=> root.manual-text;
+                    placeholder-text: L10n.kc-manual-ph;
+                    accessible-label: L10n.kc-manual-ph;
+                    edited(t) => { root.manual-edited(t); }
+                    accepted(t) => { root.manual-applied(t); }
+                }
+                HareSecondaryButton {
+                    text: L10n.kc-btn-apply-manual;
+                    compact: true;
+                    enabled: root.enabled && root.manual-text != "";
+                    clicked => { root.manual-applied(root.manual-text); }
+                }
+                HareSecondaryButton {
+                    text: L10n.kc-btn-rerecord;
+                    compact: true;
+                    enabled: root.enabled;
+                    clicked => { root.start-capture(); }
+                }
+                HareSecondaryButton {
+                    text: L10n.cancel-label;
+                    compact: true;
+                    enabled: root.enabled;
+                    clicked => { root.cancel-capture(); }
+                }
+            }
+        }
     }
 }

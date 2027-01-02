@@ -261,17 +261,173 @@ bool ConfigurationCoordinator::IsRecoveryRequired(
     std::wstring* out_backup_display) const {
   const ConfigTarget canon = CanonicalizeConfigTarget(target);
   const auto it = recovery_required_targets_.find(canon);
-  if (it == recovery_required_targets_.end())
-    return false;
-  if (out_backup_display)
-    *out_backup_display = it->second;
-  return true;
+  if (it != recovery_required_targets_.end()) {
+    if (out_backup_display)
+      *out_backup_display = it->second;
+    return true;
+  }
+  // R2-P1-08: Any corrupt, empty, or truncated unresolved recovery group locks
+  // all targets across all workspaces until manually resolved.
+  for (const auto& [gid, grp] : recovery_groups_) {
+    if (grp.resolved)
+      continue;
+    if (grp.corrupt || grp.targets.empty() || grp.expected_target_count == 0 ||
+        grp.targets.size() != grp.expected_target_count) {
+      if (out_backup_display)
+        *out_backup_display = grp.backup_dir;
+      return true;
+    }
+  }
+  return false;
 }
 
 void ConfigurationCoordinator::ClearRecoveryRequired(
     const ConfigTarget& target) {
   const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  if (IsTargetInRecoveryGroup(canon)) {
+    return;
+  }
   recovery_required_targets_.erase(canon);
+}
+
+void ConfigurationCoordinator::MarkRecoveryGroup(const RecoveryGroup& group) {
+  if (group.group_id.empty())
+    return;
+  RecoveryGroup stored = group;
+  stored.resolved = false;
+  stored.targets.clear();
+  for (const auto& t : group.targets) {
+    if (!IsAllowedConfigTarget(t))
+      continue;
+    const ConfigTarget canon = CanonicalizeConfigTarget(t);
+    stored.targets.push_back(canon);
+    recovery_required_targets_[canon] = group.backup_dir;
+    InvalidateTarget(canon);
+  }
+  recovery_groups_[stored.group_id] = std::move(stored);
+}
+
+bool ConfigurationCoordinator::IsTargetInRecoveryGroup(
+    const ConfigTarget& target,
+    std::string* out_group_id) const {
+  const ConfigTarget canon = CanonicalizeConfigTarget(target);
+  for (const auto& [gid, grp] : recovery_groups_) {
+    if (grp.resolved)
+      continue;
+    for (const auto& gt : grp.targets) {
+      if (gt == canon) {
+        if (out_group_id)
+          *out_group_id = gid;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+std::optional<RecoveryGroup> ConfigurationCoordinator::FindRecoveryGroup(
+    const std::string& group_id) const {
+  const auto it = recovery_groups_.find(group_id);
+  if (it == recovery_groups_.end())
+    return std::nullopt;
+  return it->second;
+}
+
+std::vector<RecoveryGroup> ConfigurationCoordinator::ActiveRecoveryGroups()
+    const {
+  std::vector<RecoveryGroup> out;
+  for (const auto& [gid, grp] : recovery_groups_) {
+    if (!grp.resolved)
+      out.push_back(grp);
+  }
+  return out;
+}
+
+void ConfigurationCoordinator::ClearRecoveryGroup(const std::string& group_id) {
+  const auto it = recovery_groups_.find(group_id);
+  if (it == recovery_groups_.end())
+    return;
+  const std::vector<ConfigTarget> targets = it->second.targets;
+  recovery_groups_.erase(it);
+  for (const auto& t : targets) {
+    if (!IsTargetInRecoveryGroup(t)) {
+      recovery_required_targets_.erase(t);
+    }
+  }
+}
+
+bool ConfigurationCoordinator::BeginDraftSet(
+    const std::string& owner_workspace,
+    const std::vector<DraftAcquireItem>& items,
+    std::map<ConfigTarget, std::string>* out_draft_tokens,
+    ConfigTarget* out_failed_target,
+    std::string* out_conflicting_workspace) {
+  if (out_draft_tokens)
+    out_draft_tokens->clear();
+  if (out_failed_target)
+    *out_failed_target = {};
+  if (out_conflicting_workspace)
+    out_conflicting_workspace->clear();
+
+  // Deduplicate and sort in canonical ConfigTarget order.
+  std::map<ConfigTarget, std::string> ordered;
+  for (const auto& item : items) {
+    if (!IsAllowedConfigTarget(item.target)) {
+      if (out_failed_target)
+        *out_failed_target = item.target;
+      return false;
+    }
+    ordered[CanonicalizeConfigTarget(item.target)] = item.revision_token;
+  }
+
+  // Preflight every target before acquiring any new lock.
+  std::vector<ConfigTarget> to_acquire;
+  std::map<ConfigTarget, std::string> result_tokens;
+  for (const auto& [canon, rev_tok] : ordered) {
+    auto existing = FindDraftForTarget(canon);
+    if (existing.has_value() && existing->owner_workspace == owner_workspace) {
+      result_tokens[canon] = existing->draft_token;
+      continue;
+    }
+    if (!ValidateRevision(canon, rev_tok) || IsRecoveryRequired(canon)) {
+      if (out_failed_target)
+        *out_failed_target = canon;
+      return false;
+    }
+    std::string conflict_ws;
+    if (IsTargetLockedByOtherWorkspace(canon, owner_workspace, &conflict_ws)) {
+      if (out_failed_target)
+        *out_failed_target = canon;
+      if (out_conflicting_workspace)
+        *out_conflicting_workspace = std::move(conflict_ws);
+      return false;
+    }
+    to_acquire.push_back(canon);
+  }
+
+  // Acquire missing targets, rolling back ONLY newly acquired drafts on failure.
+  std::vector<std::string> newly_acquired;
+  for (const auto& canon : to_acquire) {
+    std::string tok;
+    std::string conflict_ws;
+    if (!BeginDraft(owner_workspace, canon, ordered[canon], &tok,
+                    &conflict_ws)) {
+      for (const auto& undo_tok : newly_acquired) {
+        DiscardDraft(undo_tok);
+      }
+      if (out_failed_target)
+        *out_failed_target = canon;
+      if (out_conflicting_workspace)
+        *out_conflicting_workspace = std::move(conflict_ws);
+      return false;
+    }
+    newly_acquired.push_back(tok);
+    result_tokens[canon] = std::move(tok);
+  }
+
+  if (out_draft_tokens)
+    *out_draft_tokens = std::move(result_tokens);
+  return true;
 }
 
 void ConfigurationCoordinator::SetSelectedSchemaId(

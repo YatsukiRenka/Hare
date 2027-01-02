@@ -21,6 +21,7 @@
 #include "PluginsSettingsController.h"
 #include "SchemasSettingsController.h"
 #include "SettingsSession.h"
+#include "ShortcutsSettingsController.h"
 #include "SkinsSettingsController.h"
 
 #include <filesystem>
@@ -83,6 +84,8 @@ std::string LocalizedSchemasStatusText(SettingsLocale locale,
                                        const SchemasViewState& state);
 std::string LocalizedPluginsStatusText(SettingsLocale locale,
                                        const PluginsViewState& state);
+std::string LocalizedShortcutsStatusText(SettingsLocale locale,
+                                         const ShortcutsViewState& state);
 std::string LocalizedGeneralStatusText(SettingsLocale locale,
                                        const GeneralViewState& state,
                                        bool for_advanced);
@@ -117,6 +120,12 @@ void ApplyPluginsStateToUi(SettingsApp& ui,
                            const PluginsViewState& state,
                            SettingsLocale locale,
                            bool sync_search_input = false);
+
+void ApplyShortcutsStateToUi(SettingsApp& ui,
+                             const ShortcutsViewState& state,
+                             SettingsLocale locale,
+                             bool update_shared_chrome = true,
+                             bool sync_search_input = false);
 
 void ApplyAppearanceStateToUi(SettingsApp& ui,
                               const AppearanceViewState& state,
@@ -169,7 +178,7 @@ class SettingsBindings {
                    SettingsSession* session,
                    SettingsLocale locale,
                    SettingsPlatformCallbacks platform);
-  ~SettingsBindings() = default;
+  ~SettingsBindings();
 
   SettingsBindings(const SettingsBindings&) = delete;
   SettingsBindings& operator=(const SettingsBindings&) = delete;
@@ -186,6 +195,7 @@ class SettingsBindings {
   void HandleDictionaryChanged(const DictionarySnapshot& snap);
   void HandleSchemasChanged(const SchemasViewState& state);
   void HandlePluginsChanged(const PluginsViewState& state);
+  void HandleShortcutsChanged(const ShortcutsViewState& state);
   void HandleAppearanceChanged(const AppearanceViewState& state);
   void HandleSkinsChanged(const SkinsViewState& state);
   void HandleSkinPreviewFrameUpdated(const SkinsViewState& state);
@@ -197,6 +207,7 @@ class SettingsBindings {
   // Native window integration hooks (Phase 3).
   void HandleDpiChanged(UINT dpi);
   void HandleWindowVisibilityChanged(bool visible);
+  void CancelActiveShortcutCapture();
   void HandleDropHoverChanged(bool active, const std::filesystem::path& path);
   void HandleExternalFileDropped(const std::filesystem::path& path);
   void RefreshCheckerboardTheme();
@@ -227,6 +238,13 @@ class SettingsBindings {
   void StopApngTimer();
   void ScheduleCatalogThumbTimer();
   void StopCatalogThumbTimer();
+  void SyncShortcutsCaptureToUi();
+  void StartShortcutsCapture(const std::string& kind,
+                             const std::string& row_id,
+                             const std::string& title);
+  void OpenRuleEditorFor(int mode, const std::string& rule_id);
+  void RefreshRuleEditorPreview();
+  void SyncShortcutsAuxStateToUi();
 
   slint::ComponentHandle<SettingsApp> ui_;
   SettingsSession* session_ = nullptr;
@@ -235,6 +253,7 @@ class SettingsBindings {
   bool cloud_loaded_once_ = false;
   bool applying_cloud_ = false;
   bool applying_plugins_ = false;
+  bool applying_shortcuts_ = false;
   bool applying_appearance_ = false;
   bool applying_skins_ = false;
   bool applying_general_ = false;
@@ -253,6 +272,67 @@ class SettingsBindings {
   slint::Timer drain_timer_;
   slint::Timer apng_timer_;
   slint::Timer thumb_timer_;
+  slint::Timer capture_timer_;
+
+  // Shortcuts transient UI capture / rule editor / confirm state
+  int capture_state_ = 0;  // 0=Idle, 1=Armed, 2=Preview, 3=Unsupported
+  std::string capture_kind_;  // "row", "switcher", "rule_editor"
+  std::string capture_row_id_;
+  std::string capture_title_;
+  std::string capture_candidate_key_;
+  std::string capture_compat_key_;
+  bool capture_has_compat_ = false;
+  bool capture_include_compat_ = false;
+  std::string capture_conflict_text_;
+  bool capture_conflict_blocking_ = false;
+  std::string capture_unsupported_reason_;
+  std::string capture_manual_error_;
+  int capture_countdown_ = 10;
+  std::string capture_return_focus_id_;
+  bool rule_editor_open_ = false;
+  int rule_editor_mode_ = 0;
+  std::string rule_editor_rule_id_;
+  int rule_editor_when_idx_ = 2;
+  int rule_editor_action_idx_ = 0;
+  std::string rule_editor_accept_;
+  std::string rule_editor_payload_;
+  bool rule_editor_include_compat_ = false;
+  bool disable_confirm_open_ = false;
+  std::string disable_confirm_rule_id_;
+  std::string disable_confirm_detail_;
+  bool delete_confirm_open_ = false;
+  std::string delete_confirm_rule_id_;
+  std::string delete_confirm_detail_;
+  bool ascii_pin_confirm_open_ = false;
+  std::string ascii_pin_key_name_;
+  std::string ascii_pin_value_;
+  bool conflicts_panel_open_ = false;
+  int selector_layout_tab_ = 0;
+  int proc_tab_ = 0;
+  std::set<std::string> expanded_rule_ids_;
+  std::string shortcuts_switcher_error_;
+  std::string shortcuts_alt_keys_error_;
+  std::vector<ShortcutModeRow> cached_mode_rows_;
+  std::vector<std::string> cached_direct_schema_ids_;
+  std::vector<ShortcutProcessorRow> cached_selector_rows_;
+  std::vector<ShortcutProcessorRow> cached_ascii_binding_rows_;
+  std::vector<ShortcutProcessorRow> cached_proc_rows_;
+  std::vector<ShortcutBindingPairRow> cached_custom_paging_rows_;
+  std::vector<ShortcutBindingPairRow> cached_quick_cand_rows_;
+  std::vector<ShortcutBindingPairRow> cached_editing_rows_;
+  std::map<std::string, int> pending_mode_option_idx_;
+  std::string shortcuts_proc_add_error_;
+  std::shared_ptr<bool> bindings_alive_ = std::make_shared<bool>(true);
+  uint64_t rule_editor_val_gen_ = 0;
+  bool rule_editor_val_pending_ = false;
+  bool rule_editor_val_resolved_ = false;
+  std::string rule_editor_val_raw_;
+  std::string rule_editor_val_canonical_;
+  bool rule_editor_val_ok_ = false;
+  uint64_t capture_val_gen_ = 0;
+  bool capture_val_pending_ = false;
+  uint64_t switcher_val_gen_ = 0;
+  bool switcher_val_pending_ = false;
 };
 
 }  // namespace hare

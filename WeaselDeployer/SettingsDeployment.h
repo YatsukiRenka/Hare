@@ -67,6 +67,13 @@ bool IsSafeDirectoryNoReparse(const std::filesystem::path& dir);
 
 // Verifies `schema_id` is an allowlisted schema target AND an exact member of
 // the host-enumerated enabled schema list from `rime`.
+// Resolves `schema_id` case-insensitively against librime's enumerated enabled
+// schemas, returning the exact original spelling (e.g. "MySchema") in
+// *out_exact_id when found.
+bool ResolveEnumeratedEnabledSchemaId(RimeApi* rime,
+                                      std::string_view schema_id,
+                                      std::string* out_exact_id);
+
 bool IsEnumeratedEnabledSchema(RimeApi* rime, const std::string& schema_id);
 
 // Locates the verified source `<schema_id>.schema.yaml` in user_dir or
@@ -143,6 +150,9 @@ struct SettingsTransactionRequest {
   std::function<bool(RimeApi* rime, std::string* out_error)> verify_deployed;
   // Optional verification callback run after rollback redeployment.
   std::function<bool(RimeApi* rime, std::string* out_error)> verify_rollback;
+  // When true, skips the incomplete-batch recovery manifest gate (used only
+  // for controlled rollback compensation / dedicated tests).
+  bool skip_unresolved_batch_check = false;
 };
 
 struct SettingsTransactionResult {
@@ -191,5 +201,134 @@ SettingsTransactionResult ExecuteSettingsTransaction(
     const SettingsTransactionRequest& request,
     RimeApi* rime,
     const SettingsDeploymentHooks& hooks = {});
+
+// --- Multi-target checked batch transaction (SPEC-shortcuts.md §6.5–§6.6) ---
+
+struct SettingsBatchDocument {
+  ConfigTarget target;
+  weasel::FileHashSnapshot expected_snapshot;
+  std::string expected_sha256;
+  std::string proposed_bytes;
+};
+
+struct SettingsBatchTargetResult {
+  ConfigTarget target;
+  weasel::FileHashSnapshot original_snapshot;
+  std::string original_sha256;
+  bool existed_before = false;
+  weasel::FileHashSnapshot published_snapshot;
+  std::string published_sha256;
+  weasel::FileHashSnapshot final_snapshot;
+  std::string final_sha256;
+  bool final_snapshot_matches_published = true;
+  bool final_snapshot_matches_original = false;
+  std::filesystem::path backup_file;
+  bool published = false;
+  bool rolled_back = false;
+  bool recovery_required = false;
+  std::string diagnostic;
+};
+
+struct SettingsBatchRecoveryRecord {
+  ConfigTarget target;
+  std::filesystem::path backup_path;
+  std::string reason;
+};
+
+struct SettingsBatchFaults {
+  int fail_stage_at_index = -1;
+  bool fail_backup_create = false;
+  int fail_publish_at_index = -1;
+  int fail_after_rename_out_at_index = -1;
+  bool fail_deploy = false;
+  int fail_rollback_at_index = -1;
+  bool fail_rollback_redeploy = false;
+  bool fail_guid_rng = false;
+  bool fail_end_maintenance = false;
+
+  std::function<void(size_t index)> during_publish_mtime_wait;
+  std::function<void(size_t index)> before_publish_lock;
+  std::function<void(size_t index)> after_publish_rename_out;
+  std::function<void(size_t index)> during_rollback_mtime_wait;
+  std::function<void(size_t index)> before_rollback_lock;
+  std::function<void()> after_deploy_before_verify;
+  std::function<void()> after_rollback_deploy_before_verify;
+  std::function<void()> after_maintenance_release;
+  std::function<void()> after_rollback_release;
+};
+
+struct SettingsBatchRequest {
+  std::filesystem::path user_dir;
+  std::filesystem::path shared_dir;
+  std::vector<SettingsBatchDocument> documents;
+  uint64_t expected_dependency_fingerprint = 0;
+  std::function<bool(const std::vector<ConfigTarget>& already_published,
+                     std::string* out_error)>
+      pre_publish_verify;
+  std::function<bool(RimeApi* rime, std::string* out_error)> verify_deployed;
+  std::function<bool(RimeApi* rime, std::string* out_error)> verify_rollback;
+  bool skip_unresolved_batch_check = false;
+  SettingsBatchFaults faults;
+};
+
+struct SettingsBatchResult {
+  ConfigTransactionCode code = ConfigTransactionCode::kDeployFailedRolledBack;
+  std::string phase;
+  std::string diagnostic;
+  std::string batch_id;
+  std::filesystem::path transaction_dir;
+  std::filesystem::path manifest_path;
+  std::string manifest_sha256;
+  std::vector<SettingsBatchTargetResult> target_results;
+  std::vector<SettingsBatchRecoveryRecord> recovery_records;
+  bool all_final_snapshots_match_published = true;
+  bool all_final_snapshots_match_original = false;
+  bool rolled_back = false;
+  bool recovery_required = false;
+  bool reload_pending = false;
+  bool reload_failed = false;
+
+  bool Succeeded() const {
+    return code == ConfigTransactionCode::kOk ||
+           code == ConfigTransactionCode::kUnchanged ||
+           code == ConfigTransactionCode::kSavedPendingReload ||
+           code == ConfigTransactionCode::kReloadFailed;
+  }
+};
+
+struct UnresolvedBatchInfo {
+  std::string batch_id;
+  std::filesystem::path transaction_dir;
+  std::filesystem::path manifest_path;
+  std::string phase;
+  std::string outcome;
+  bool corrupt = false;
+  size_t expected_target_count = 0;
+  std::string manifest_sha256;
+  std::vector<ConfigTarget> targets;
+  std::string diagnostic;
+};
+
+// Executes one checked multi-target batch transaction under one maintenance
+// guard with verified backups, durable batch manifest, combined deployment,
+// readback verification, reverse rollback, and per-target post-release checks.
+SettingsBatchResult ExecuteSettingsBatchTransaction(
+    const SettingsBatchRequest& request,
+    RimeApi* rime,
+    const SettingsDeploymentHooks& hooks = {});
+
+// Scans `.hare-settings/*/batch-manifest.txt` for incomplete or corrupt batch
+// manifests without modifying or restoring any files automatically.
+std::vector<UnresolvedBatchInfo> DiscoverUnresolvedBatchTransactions(
+    const std::filesystem::path& user_dir);
+
+// Marks a previously unresolved batch manifest as explicitly reconciled.
+bool MarkBatchTransactionReconciled(
+    const std::filesystem::path& manifest_path,
+    std::string* out_err = nullptr,
+    std::string_view expected_batch_id = {},
+    size_t expected_target_count = 0,
+    const std::vector<ConfigTarget>& expected_targets = {},
+    std::string_view expected_manifest_sha256 = {});
 
 }  // namespace hare

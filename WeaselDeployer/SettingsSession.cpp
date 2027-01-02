@@ -64,6 +64,7 @@ SettingsSession::SettingsSession(
               plugins_auto_loaded_ = false;
             plugins_.OnWorkspaceTargetsChanged({},
                                                /*preserve_dirty_drafts=*/true);
+            InvalidateShortcutsForTarget({}, /*preserve_dirty_drafts=*/true);
             if (!appearance_.HasDirtyDraft())
               appearance_auto_loaded_ = false;
             appearance_.OnWeaselTargetInvalidated(/*preserve_dirty_drafts=*/true);
@@ -76,6 +77,7 @@ SettingsSession::SettingsSession(
               plugins_auto_loaded_ = false;
             plugins_.OnWorkspaceTargetsChanged({},
                                                /*preserve_dirty_drafts=*/true);
+            InvalidateShortcutsForTarget({}, /*preserve_dirty_drafts=*/true);
             if (!appearance_.HasDirtyDraft())
               appearance_auto_loaded_ = false;
             appearance_.OnWeaselTargetInvalidated(/*preserve_dirty_drafts=*/true);
@@ -105,9 +107,11 @@ SettingsSession::SettingsSession(
               schemas_auto_loaded_ = false;
             schemas_.OnTargetsInvalidated({}, /*preserve_dirty_drafts=*/true);
             if (!schema_id.empty()) {
-              InvalidateGeneralForTarget(
-                  ConfigTarget{ConfigTargetKind::kSchema, schema_id},
-                  /*preserve_dirty_drafts=*/true);
+              const ConfigTarget sc_t{ConfigTargetKind::kSchema, schema_id};
+              InvalidateShortcutsForTarget({sc_t},
+                                           /*preserve_dirty_drafts=*/true);
+              InvalidateGeneralForTarget(sc_t,
+                                         /*preserve_dirty_drafts=*/true);
             }
           },
           [this](const std::string& schema_id) {
@@ -115,8 +119,63 @@ SettingsSession::SettingsSession(
               schemas_auto_loaded_ = false;
             schemas_.OnTargetsInvalidated({}, /*preserve_dirty_drafts=*/true);
             if (!schema_id.empty()) {
-              InvalidateGeneralForTarget(
-                  ConfigTarget{ConfigTargetKind::kSchema, schema_id},
+              const ConfigTarget sc_t{ConfigTargetKind::kSchema, schema_id};
+              InvalidateShortcutsForTarget({sc_t},
+                                           /*preserve_dirty_drafts=*/true);
+              InvalidateGeneralForTarget(sc_t,
+                                         /*preserve_dirty_drafts=*/true);
+            }
+          },
+      }),
+      shortcuts_(ShortcutsControllerCallbacks{
+          &worker_,
+          &rime_,
+          &coordinator_,
+          bound_user_dir_,
+          callbacks_.resolve_live_user_dir,
+          callbacks_.shared_dir,
+          [this](const ShortcutsViewState& st) {
+            if (callbacks_.on_shortcuts_changed)
+              callbacks_.on_shortcuts_changed(st);
+          },
+          [this](bool busy, const char* op) { OnChildBusyChanged(busy, op); },
+          [this](bool dirty) {
+            SetSectionDirty(SettingsSection::kShortcuts, dirty);
+          },
+          [this]() { return op_state_.busy || worker_.IsBusy(); },
+          [this](const std::vector<ConfigTarget>& committed) {
+            bool touched_default = false;
+            bool touched_weasel = false;
+            std::vector<ConfigTarget> schema_targets;
+            for (const auto& t : committed) {
+              if (t.kind == ConfigTargetKind::kDefault) {
+                touched_default = true;
+              } else if (t.kind == ConfigTargetKind::kWeasel) {
+                touched_weasel = true;
+              } else if (t.kind == ConfigTargetKind::kSchema) {
+                schema_targets.push_back(t);
+              }
+              InvalidateGeneralForTarget(t, /*preserve_dirty_drafts=*/true);
+            }
+            if (touched_default) {
+              if (!schemas_.HasDirtyDraft())
+                schemas_auto_loaded_ = false;
+              schemas_.OnTargetsInvalidated(
+                  {{ConfigTargetKind::kDefault, ""}},
+                  /*preserve_dirty_drafts=*/true);
+            }
+            if (touched_weasel) {
+              if (!appearance_.HasDirtyDraft())
+                appearance_auto_loaded_ = false;
+              appearance_.OnWeaselTargetInvalidated(
+                  /*preserve_dirty_drafts=*/true);
+              skins_.OnWeaselConfigChanged();
+            }
+            if (touched_default || !schema_targets.empty()) {
+              if (!plugins_.HasDirtyDraft())
+                plugins_auto_loaded_ = false;
+              plugins_.OnWorkspaceTargetsChanged(
+                  touched_default ? std::vector<ConfigTarget>{} : schema_targets,
                   /*preserve_dirty_drafts=*/true);
             }
           },
@@ -139,6 +198,8 @@ SettingsSession::SettingsSession(
           callbacks_.get_work_area,
           [this]() {
             skins_.OnWeaselConfigChanged();
+            InvalidateShortcutsForTarget({{ConfigTargetKind::kWeasel, ""}},
+                                         /*preserve_dirty_drafts=*/true);
             InvalidateGeneralForTarget(
                 ConfigTarget{ConfigTargetKind::kWeasel, ""},
                 /*preserve_dirty_drafts=*/true);
@@ -175,6 +236,8 @@ SettingsSession::SettingsSession(
               appearance_auto_loaded_ = false;
             appearance_.OnWeaselTargetInvalidated(
                 /*preserve_dirty_drafts=*/true);
+            InvalidateShortcutsForTarget({{ConfigTargetKind::kWeasel, ""}},
+                                         /*preserve_dirty_drafts=*/true);
             InvalidateGeneralForTarget(
                 ConfigTarget{ConfigTargetKind::kWeasel, ""},
                 /*preserve_dirty_drafts=*/true);
@@ -197,6 +260,8 @@ SettingsSession::SettingsSession(
           [this](bool /*dirty*/) { SyncGeneralDirty(); },
           [this]() { return op_state_.busy || worker_.IsBusy(); },
           [this](const ConfigTarget& target) {
+            InvalidateShortcutsForTarget({target},
+                                         /*preserve_dirty_drafts=*/true);
             if (target.kind == ConfigTargetKind::kWeasel) {
               if (!appearance_.HasDirtyDraft())
                 appearance_auto_loaded_ = false;
@@ -256,6 +321,7 @@ SettingsSession::SettingsSession(
               plugins_auto_loaded_ = false;
             plugins_.OnWorkspaceTargetsChanged({},
                                                /*preserve_dirty_drafts=*/true);
+            InvalidateShortcutsForTarget({}, /*preserve_dirty_drafts=*/true);
             if (!appearance_.HasDirtyDraft())
               appearance_auto_loaded_ = false;
             appearance_.OnWeaselTargetInvalidated(
@@ -270,7 +336,8 @@ SettingsSession::SettingsSession(
           [this](bool busy, const char* op) { OnChildBusyChanged(busy, op); },
           [this]() { return op_state_.busy || worker_.IsBusy(); },
           callbacks_.available_bytes_override_for_test,
-      }) {}
+      }),
+      alive_(std::make_shared<bool>(true)) {}
 
 SettingsSession::~SettingsSession() {
   Shutdown();
@@ -325,6 +392,18 @@ void SettingsSession::InvalidateGeneralForTarget(
   }
 }
 
+void SettingsSession::InvalidateShortcutsForTarget(
+    const std::vector<ConfigTarget>& targets,
+    bool preserve_dirty_drafts) {
+  shortcuts_.OnTargetsInvalidated(targets, preserve_dirty_drafts);
+  if (!shortcuts_.HasDirtyDraft()) {
+    shortcuts_auto_loaded_ = false;
+    if (route_.section == SettingsSection::kShortcuts) {
+      shortcuts_.ScheduleDeferredRefresh();
+    }
+  }
+}
+
 std::string SettingsSession::DirtyWorkspacesCsv() const {
   std::string out;
   auto add = [&out](const char* ws) {
@@ -342,6 +421,8 @@ std::string SettingsSession::DirtyWorkspacesCsv() const {
     add("schemas");
   if (plugins_.HasDirtyDraft())
     add("plugins");
+  if (shortcuts_.HasDirtyDraft())
+    add("shortcuts");
   if (general_.HasDirtyGeneralDraft())
     add("general");
   if (general_.HasDirtyAdvancedDraft())
@@ -351,9 +432,77 @@ std::string SettingsSession::DirtyWorkspacesCsv() const {
   return out;
 }
 
+bool SettingsSession::EnsureRecoveryScanAsync() {
+  if (recovery_scan_done_ || recovery_scan_in_flight_ ||
+      op_state_.close_pending) {
+    return false;
+  }
+  if (bound_user_dir_.path.empty()) {
+    recovery_scan_done_ = true;
+    return false;
+  }
+  recovery_scan_in_flight_ = true;
+  auto found = std::make_shared<std::vector<UnresolvedBatchInfo>>();
+  std::weak_ptr<bool> weak_alive = alive_;
+  SettingsRime* rime_ptr = &rime_;
+  const std::filesystem::path user_dir = bound_user_dir_.path;
+  const SettingsSubmitResult res = worker_.Submit(
+      SettingsJobKind::kRimeRead,
+      [rime_ptr, user_dir, found]() {
+        *found = rime_ptr->ScanUnresolvedBatches(user_dir);
+      },
+      [this, weak_alive, found](bool work_ok) {
+        if (weak_alive.expired())
+          return;
+        recovery_scan_in_flight_ = false;
+        recovery_scan_done_ = true;
+        if (work_ok && !found->empty()) {
+          RegisterUnresolvedBatches(*found);
+          schemas_.RefreshLockFlags();
+          plugins_.RefreshLockFlags();
+          shortcuts_.RefreshLockFlags();
+          appearance_.RefreshLockFlags();
+          skins_.RefreshLockFlags();
+          general_.RefreshLockFlags();
+        }
+        if (!op_state_.close_pending) {
+          TriggerLazyLoadForRoute();
+        }
+      },
+      /*exclusive=*/false);
+  if (res != SettingsSubmitResult::kAccepted) {
+    recovery_scan_in_flight_ = false;
+    return false;
+  }
+  return true;
+}
+
+void SettingsSession::RegisterUnresolvedBatches(
+    const std::vector<UnresolvedBatchInfo>& batches) {
+  for (const auto& ub : batches) {
+    RecoveryGroup grp;
+    grp.group_id = ub.batch_id;
+    grp.manifest_path = ub.manifest_path.wstring();
+    grp.backup_dir = ub.transaction_dir.wstring();
+    grp.targets = ub.targets;
+    grp.corrupt = ub.corrupt;
+    grp.expected_target_count = ub.expected_target_count;
+    grp.manifest_sha256 = ub.manifest_sha256;
+    grp.diagnostic = ub.diagnostic;
+    grp.resolved = false;
+    coordinator_.MarkRecoveryGroup(grp);
+  }
+}
+
 void SettingsSession::TriggerLazyLoadForRoute() {
   if (op_state_.close_pending || IsBusy())
     return;
+  // P1-10: Scan incomplete batch recovery manifests before loading or writing
+  // ANY config section (Cloud Sync remains completely isolated with 0 init).
+  if (route_.section != SettingsSection::kCloudSync && !recovery_scan_done_) {
+    EnsureRecoveryScanAsync();
+    return;
+  }
   if (route_.section == SettingsSection::kAppearance &&
       route_.subview == SettingsSubview::kNone) {
     if (!appearance_auto_loaded_ && !appearance_.State().loaded &&
@@ -395,6 +544,15 @@ void SettingsSession::TriggerLazyLoadForRoute() {
         !plugins_.State().loading) {
       plugins_auto_loaded_ = true;
       plugins_.EnsureLoaded();
+    }
+    return;
+  }
+  if (route_.section == SettingsSection::kShortcuts &&
+      route_.subview == SettingsSubview::kNone) {
+    if (!shortcuts_auto_loaded_ && !shortcuts_.State().loaded &&
+        !shortcuts_.State().loading) {
+      shortcuts_auto_loaded_ = true;
+      shortcuts_.EnsureLoaded();
     }
     return;
   }
@@ -460,6 +618,12 @@ void SettingsSession::Navigate(SettingsRoute route) {
       } else if (!plugins_.HasDirtyDraft()) {
         coordinator_.SetSelectedSchemaId(route_.target_schema_id);
       }
+    } else if (route_.section == SettingsSection::kShortcuts) {
+      if (shortcuts_.State().loaded) {
+        shortcuts_.SelectSchema(route_.target_schema_id);
+      } else if (!shortcuts_.HasDirtyDraft()) {
+        coordinator_.SetSelectedSchemaId(route_.target_schema_id);
+      }
     } else if (route_.section == SettingsSection::kGeneral &&
                route_.subview == SettingsSubview::kGeneralAdvanced) {
       pending_adv_schema_target_ = route_.target_schema_id;
@@ -484,6 +648,8 @@ void SettingsSession::Navigate(SettingsRoute route) {
   } else if (route_.section == SettingsSection::kPlugins &&
              route_.subview == SettingsSubview::kNone) {
     plugins_.RefreshLockFlags();
+  } else if (route_.section == SettingsSection::kShortcuts) {
+    shortcuts_.RefreshLockFlags();
   } else if (route_.section == SettingsSection::kGeneral) {
     general_.RefreshLockFlags();
   } else if (route_.section == SettingsSection::kImport) {
@@ -592,6 +758,7 @@ size_t SettingsSession::DrainCompletions() {
       import_.FlushDeferredWork();
       dict_.FlushDeferredWork();
       skins_.FlushDeferredWork();
+      shortcuts_.FlushDeferredWork();
       general_.FlushDeferredWork();
       if (route_.section != SettingsSection::kImport) {
         Navigate(SettingsRoute{SettingsSection::kImport,
@@ -612,6 +779,7 @@ size_t SettingsSession::DrainCompletions() {
     import_.FlushDeferredWork();
     dict_.FlushDeferredWork();
     skins_.FlushDeferredWork();
+    shortcuts_.FlushDeferredWork();
     general_.FlushDeferredWork();
   }
   TriggerLazyLoadForRoute();
@@ -624,8 +792,10 @@ bool SettingsSession::IsBusy() const {
 
 bool SettingsSession::HasPendingWork() const {
   return op_state_.busy || op_state_.close_pending ||
+         recovery_scan_in_flight_ ||
          worker_.IsRunningJob() || worker_.HasPendingCompletions() ||
          dict_.HasDeferredWork() || skins_.HasDeferredWork() ||
+         shortcuts_.HasDeferredWork() ||
          general_.HasDeferredWork() || import_.HasDeferredWork() ||
          import_.HasPendingProgress();
 }
@@ -642,10 +812,12 @@ void SettingsSession::Shutdown() {
   if (shutdown_done_)
     return;
   shutdown_done_ = true;
+  alive_.reset();
   cloud_.Shutdown();
   dict_.Shutdown();
   schemas_.Shutdown();
   plugins_.Shutdown();
+  shortcuts_.Shutdown();
   appearance_.Shutdown();
   skins_.Shutdown();
   general_.Shutdown();

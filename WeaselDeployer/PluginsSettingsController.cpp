@@ -478,6 +478,20 @@ void PluginsSettingsController::RebuildDerivedViews() {
   state_.symbols_key_conflict_reason =
       FindConflictReasonForKey(symbol_snap_, symbols_draft_key_);
 
+  // Recommend first available initial expansion key in F8 -> F6 -> F7 -> F9
+  // preference order (SPEC-shortcuts.md §3.6).
+  static const char* const kPrefOrder[] = {"F8", "F6", "F7", "F9"};
+  state_.symbols_recommended_initial_key.clear();
+  for (const char* k : kPrefOrder) {
+    if (FindConflictReasonForKey(symbol_snap_, k).empty()) {
+      state_.symbols_recommended_initial_key = k;
+      break;
+    }
+  }
+  state_.symbols_needs_initial_key_confirm =
+      !symbol_snap_.enabled &&
+      !FindConflictReasonForKey(symbol_snap_, "F8").empty();
+
   state_.effective_switches = plugin_snap_.switches;
   for (auto& sw : state_.effective_switches) {
     auto it = switch_edits_.find(sw.item_id);
@@ -574,7 +588,7 @@ bool PluginsSettingsController::SetSymbolsEnabled(bool enabled) {
   return true;
 }
 
-bool PluginsSettingsController::SetSymbolsExpandKey(
+bool PluginsSettingsController::EnableSymbolsWithInitialKey(
     const std::string& expand_key) {
   SyncLockFlags();
   if (!state_.symbols_editable) {
@@ -585,22 +599,31 @@ bool PluginsSettingsController::SetSymbolsExpandKey(
     EmitState();
     return false;
   }
+  // Key changes on an already-enabled feature belong exclusively to Shortcuts.
+  if (symbol_snap_.enabled) {
+    SetStatus("warn", "shortcuts_owns_symbol_key");
+    EmitState();
+    return false;
+  }
   if (!IsAllowedSymbolExpandKey(expand_key)) {
     SetStatus("error", "invalid_key", expand_key);
     EmitState();
     return false;
   }
+  const std::string conflict = FindConflictReasonForKey(symbol_snap_, expand_key);
+  if (!conflict.empty()) {
+    SetStatus("error", "key_conflict", conflict);
+    EmitState();
+    return false;
+  }
   if (!EnsureSymbolsDraft())
     return false;
+  symbols_draft_enabled_ = true;
   symbols_draft_key_ = expand_key;
   ++state_.draft_revision;
   RebuildDerivedViews();
   SyncDirtyFlag();
-  if (!state_.symbols_key_conflict_reason.empty()) {
-    SetStatus("warn", "key_conflict", state_.symbols_key_conflict_reason);
-  } else {
-    SetStatus("", "");
-  }
+  SetStatus("", "");
   EmitState();
   return true;
 }

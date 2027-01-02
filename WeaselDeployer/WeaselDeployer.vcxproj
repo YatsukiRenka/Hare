@@ -223,7 +223,12 @@
     <ClInclude Include="SettingsDeployment.h" />
     <ClInclude Include="SettingsDescriptors.h" />
     <ClInclude Include="SettingsRime.h" />
+    <ClInclude Include="SettingsRoute.h" />
     <ClInclude Include="SettingsWorker.h" />
+    <ClInclude Include="ShortcutKeys.h" />
+    <ClInclude Include="ShortcutSettings.h" />
+    <ClInclude Include="ShortcutsSettingsController.h" />
+    <ClInclude Include="ShortcutYaml.h" />
     <ClInclude Include="SkinCatalog.h" />
     <ClInclude Include="SkinImporter.h" />
     <ClInclude Include="SsfArchive.h" />

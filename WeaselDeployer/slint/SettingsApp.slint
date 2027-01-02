@@ -25,6 +25,23 @@ import {
     SchemasView,
 } from "SchemasView.slint";
 import { PluginLuaRow, PluginSwitchRow, PluginsView } from "PluginsView.slint";
+import {
+    ShortcutAltKeyCap,
+    ShortcutAsciiFlagRow,
+    ShortcutAsciiKeyRow,
+    ShortcutBindingPairRow,
+    ShortcutConflictRow,
+    ShortcutDirectSchemaRow,
+    ShortcutDirtyTargetChip,
+    ShortcutModeRow,
+    ShortcutPresetCardData,
+    ShortcutProcessorRow,
+    ShortcutReadonlyExtRow,
+    ShortcutRuleRow,
+    ShortcutSwitcherChip,
+    ShortcutSymbolKeyOption,
+    ShortcutsView,
+} from "ShortcutsView.slint";
 import { AppearanceFontItem, AppearanceStyleView } from "AppearanceStyleView.slint";
 import { SkinCatalogCardData, SkinsCatalogView } from "SkinsCatalogView.slint";
 import { SkinAssetItem, SkinEditorView, SkinSpriteSlotItem } from "SkinEditorView.slint";
@@ -43,6 +60,20 @@ export {
     ExternalToolRow,
     PluginSwitchRow,
     PluginLuaRow,
+    ShortcutModeRow,
+    ShortcutDirectSchemaRow,
+    ShortcutPresetCardData,
+    ShortcutBindingPairRow,
+    ShortcutProcessorRow,
+    ShortcutAsciiKeyRow,
+    ShortcutAsciiFlagRow,
+    ShortcutSwitcherChip,
+    ShortcutSymbolKeyOption,
+    ShortcutReadonlyExtRow,
+    ShortcutAltKeyCap,
+    ShortcutRuleRow,
+    ShortcutConflictRow,
+    ShortcutDirtyTargetChip,
     AppearanceFontItem,
     SkinCatalogCardData,
     SkinAssetItem,
@@ -186,18 +217,183 @@ component ShellSearchButton inherits Rectangle {
     }
 }
 
+component CompactNavBar inherits Rectangle {
+    in property <int> active-section: 0;
+    in property <int> sync-gen: 0;
+    in property <bool> dirty-cloud: false;
+    in property <bool> dirty-appearance: false;
+    in property <bool> dirty-schemas: false;
+    in property <bool> dirty-plugins: false;
+    in property <bool> dirty-shortcuts: false;
+    in property <bool> dirty-general: false;
+    in property <bool> dirty-import: false;
+    in property <bool> enabled: true;
+    callback navigate(int, int);
+    callback open-search();
+
+    private property <length> nav-x: 0px;
+    private property <length> nav-max-scroll: min(0px, nav-scroll.visible-width - nav-strip.preferred-width);
+    private property <bool> nav-overflows: nav-strip.preferred-width > (root.width - 96px);
+    private property <length> active-nav-x:
+        active-section == 0 ? nav-c-0.x :
+        active-section == 1 ? nav-c-1.x :
+        active-section == 2 ? nav-c-2.x :
+        active-section == 3 ? nav-c-3.x :
+        active-section == 4 ? nav-c-4.x :
+        active-section == 5 ? nav-c-5.x : nav-c-6.x;
+    private property <length> active-nav-w:
+        active-section == 0 ? nav-c-0.width :
+        active-section == 1 ? nav-c-1.width :
+        active-section == 2 ? nav-c-2.width :
+        active-section == 3 ? nav-c-3.width :
+        active-section == 4 ? nav-c-4.width :
+        active-section == 5 ? nav-c-5.width : nav-c-6.width;
+
+    public function reveal-active() {
+        if (root.active-nav-x - 12px < -root.nav-x) {
+            root.nav-x = min(0px, -(root.active-nav-x - 12px));
+        } else if (root.active-nav-x + root.active-nav-w + 12px > -root.nav-x + nav-scroll.visible-width) {
+            root.nav-x = max(root.nav-max-scroll, -(root.active-nav-x + root.active-nav-w + 12px - nav-scroll.visible-width));
+        }
+        root.nav-x = max(root.nav-max-scroll, min(0px, root.nav-x));
+    }
+
+    changed active-section => { root.reveal-active(); }
+    changed width => { root.reveal-active(); }
+    changed sync-gen => { root.reveal-active(); }
+
+    height: 48px;
+    background: Theme.bg-rail;
+
+    HorizontalLayout {
+        width: parent.width;
+        height: parent.height - 1px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+
+        if root.nav-overflows: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 32px;
+                border-radius: Theme.radius-sm;
+                border-width: left-focus.has-focus ? 2px : 1px;
+                border-color: left-focus.has-focus ? Theme.accent-primary : Theme.border-subtle;
+                background: left-touch.has-hover && root.enabled && root.nav-x < -1px ? Theme.bg-hover : Theme.bg-surface;
+                opacity: (!Theme.high-contrast && !(root.nav-x < -1px)) ? 0.45 : 1.0;
+                accessible-role: button;
+                accessible-label: L10n.a11y-nav-scroll-left;
+                accessible-enabled: root.enabled && root.nav-x < -1px;
+                left-focus := FocusScope {
+                    enabled: root.enabled && root.nav-x < -1px;
+                    key-pressed(event) => {
+                        if (event.text == " " || event.text == "\n") {
+                            root.nav-x = min(0px, nav-scroll.content-x + max(160px, nav-scroll.visible-width * 0.6));
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                left-touch := TouchArea {
+                    enabled: root.enabled && root.nav-x < -1px;
+                    mouse-cursor: root.enabled && root.nav-x < -1px ? pointer : default;
+                    clicked => {
+                        root.nav-x = min(0px, nav-scroll.content-x + max(160px, nav-scroll.visible-width * 0.6));
+                    }
+                }
+                Text { text: "<"; color: (root.enabled && root.nav-x < -1px) ? Theme.fg-primary : Theme.fg-disabled; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+
+        nav-scroll := ScrollView {
+            horizontal-stretch: 1;
+            content-width: nav-strip.preferred-width;
+            content-x: max(root.nav-max-scroll, min(0px, root.nav-x));
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            mouse-drag-pan-enabled: true;
+            changed visible-width => { root.reveal-active(); }
+            changed content-width => { root.reveal-active(); }
+
+            nav-strip := HorizontalLayout {
+                height: parent.height;
+                spacing: 4px;
+                alignment: start;
+                nav-c-0 := VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-cloud; active: root.active-section == 0; dirty: root.dirty-cloud; compact: true; enabled: root.enabled; clicked => { root.navigate(0, 0); } } }
+                nav-c-1 := VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-appearance; active: root.active-section == 1; dirty: root.dirty-appearance; compact: true; enabled: root.enabled; clicked => { root.navigate(1, 0); } } }
+                nav-c-2 := VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-schemas; active: root.active-section == 2; dirty: root.dirty-schemas; compact: true; enabled: root.enabled; clicked => { root.navigate(2, 0); } } }
+                nav-c-3 := VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-plugins; active: root.active-section == 3; dirty: root.dirty-plugins; compact: true; enabled: root.enabled; clicked => { root.navigate(3, 0); } } }
+                nav-c-4 := VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-shortcuts; active: root.active-section == 4; dirty: root.dirty-shortcuts; compact: true; enabled: root.enabled; clicked => { root.navigate(4, 0); } } }
+                nav-c-5 := VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-general; active: root.active-section == 5; dirty: root.dirty-general; compact: true; enabled: root.enabled; clicked => { root.navigate(5, 0); } } }
+                nav-c-6 := VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-import; active: root.active-section == 6; dirty: root.dirty-import; compact: true; enabled: root.enabled; clicked => { root.navigate(6, 0); } } }
+            }
+        }
+
+        if root.nav-overflows: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 32px;
+                border-radius: Theme.radius-sm;
+                border-width: right-focus.has-focus ? 2px : 1px;
+                border-color: right-focus.has-focus ? Theme.accent-primary : Theme.border-subtle;
+                background: right-touch.has-hover && root.enabled && root.nav-x > root.nav-max-scroll + 1px ? Theme.bg-hover : Theme.bg-surface;
+                opacity: (!Theme.high-contrast && !(root.nav-x > root.nav-max-scroll + 1px)) ? 0.45 : 1.0;
+                accessible-role: button;
+                accessible-label: L10n.a11y-nav-scroll-right;
+                accessible-enabled: root.enabled && root.nav-x > root.nav-max-scroll + 1px;
+                right-focus := FocusScope {
+                    enabled: root.enabled && root.nav-x > root.nav-max-scroll + 1px;
+                    key-pressed(event) => {
+                        if (event.text == " " || event.text == "\n") {
+                            root.nav-x = max(root.nav-max-scroll, nav-scroll.content-x - max(160px, nav-scroll.visible-width * 0.6));
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+                right-touch := TouchArea {
+                    enabled: root.enabled && root.nav-x > root.nav-max-scroll + 1px;
+                    mouse-cursor: root.enabled && root.nav-x > root.nav-max-scroll + 1px ? pointer : default;
+                    clicked => {
+                        root.nav-x = max(root.nav-max-scroll, nav-scroll.content-x - max(160px, nav-scroll.visible-width * 0.6));
+                    }
+                }
+                Text { text: ">"; color: (root.enabled && root.nav-x > root.nav-max-scroll + 1px) ? Theme.fg-primary : Theme.fg-disabled; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            ShellSearchButton {
+                label: L10n.search-short;
+                accessible-text: L10n.search-placeholder;
+                compact: true;
+                enabled: root.enabled;
+                clicked => { root.open-search(); }
+            }
+        }
+    }
+
+    Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border-subtle; }
+}
+
 export component SettingsApp inherits Window {
-    // Route: 0=Cloud, 1=Appearance, 2=Schemas, 3=Plugins, 4=General, 5=Import
+    // Route: 0=Cloud, 1=Appearance, 2=Schemas, 3=Plugins, 4=Shortcuts, 5=General, 6=Import
     in-out property <int> active-section: 0;
-    // Subview: 0=none/Style, 1=Schemas -> Dict, 2=Appearance -> Skins Catalog, 3=Appearance -> Skin Editor
+    // Subview: 0=none/Style, 1=Schemas -> Dict, 2=Appearance -> Skins Catalog, 3=Appearance -> Skin Editor, 4=General -> Advanced
     in-out property <int> active-subview: 0;
 
     in property <bool> dirty-cloud: false;
     in property <bool> dirty-appearance: false;
     in property <bool> dirty-schemas: false;
     in property <bool> dirty-plugins: false;
+    in property <bool> dirty-shortcuts: false;
     in property <bool> dirty-general: false;
     in property <bool> dirty-import: false;
+    in property <int> compact-nav-sync-gen: 0;
+    in property <bool> en-us-mode: false;
 
     in property <bool> global-busy: false;
     in property <string> footer-status: "";
@@ -281,11 +477,11 @@ export component SettingsApp inherits Window {
     in property <string> schemas-detail-author: "";
     in property <string> schemas-detail-desc: "";
     in property <[HotkeyChipData]> schemas-hotkeys: [];
-    in-out property <string> schemas-hotkey-input: "";
-    in property <string> schemas-hotkey-error: "";
-    in-out property <bool> schemas-capturing-hotkey: false;
+    in property <string> schemas-hotkey-warning: "";
+    in property <bool> schemas-hotkey-warning-error: false;
     in property <int> schemas-page-size: 5;
     in property <[PageSizeOverrideRow]> schemas-page-size-overrides: [];
+    in property <string> schemas-alt-keys-error: "";
     in property <string> schemas-hare-user-dir: "";
     in property <[ExternalToolRow]> schemas-tools: [];
     in property <bool> schemas-tool-confirm-visible: false;
@@ -308,12 +504,155 @@ export component SettingsApp inherits Window {
     in property <bool> plugins-symbols-conflict-locked: false;
     in property <string> plugins-symbols-conflict-owner: "";
     in property <bool> plugins-symbols-enabled: false;
-    in-out property <int> plugins-symbols-key-index: 2;
     in property <string> plugins-symbols-key-label: "F8";
     in property <string> plugins-symbols-key-conflict: "";
+    in property <bool> plugins-symbols-needs-initial-key-confirm: false;
+    in property <string> plugins-symbols-recommended-key: "";
     in property <string> plugins-symbols-ownership-badge: "";
     in property <string> plugins-target-filename: "";
     in property <string> plugins-symbols-diagnostic: "";
+
+    // Shortcuts properties
+    in property <bool> shortcuts-loaded: false;
+    in property <bool> shortcuts-loading: false;
+    in property <bool> shortcuts-has-schemas: true;
+    in property <bool> shortcuts-can-apply: false;
+    in property <int> shortcuts-sync-generation: 0;
+    in-out property <length> shortcuts-requested-scroll-y: 0px;
+    in-out property <int> shortcuts-scroll-gen: 0;
+    in property <int> shortcuts-scope: 1;
+    in property <[string]> shortcuts-schema-labels: [];
+    in property <int> shortcuts-selected-schema-index: 0;
+    in property <string> shortcuts-target-filename: "";
+    in property <string> shortcuts-effective-summary: "";
+    in property <bool> shortcuts-global-no-consumers: false;
+    in property <int> shortcuts-conflict-count: 0;
+    in property <bool> shortcuts-has-error-conflict: false;
+    in-out property <int> shortcuts-active-category: 0;
+    in property <[int]> shortcuts-category-conflict-counts: [0, 0, 0, 0, 0, 0];
+    in property <[bool]> shortcuts-category-has-errors: [false, false, false, false, false, false];
+    in property <bool> shortcuts-recovery-locked: false;
+    in property <string> shortcuts-recovery-backup-path: "";
+    in property <string> shortcuts-recovery-targets-text: "";
+    in property <bool> shortcuts-can-reconcile: false;
+    in property <bool> shortcuts-cross-conflict-visible: false;
+    in property <string> shortcuts-cross-conflict-text: "";
+    in property <string> shortcuts-cross-conflict-owner: "";
+    in property <bool> shortcuts-source-changed-visible: false;
+    in property <bool> shortcuts-ownership-conflict-visible: false;
+    in property <string> shortcuts-ownership-conflict-file: "";
+    in property <bool> shortcuts-drift-visible: false;
+    in property <string> shortcuts-drift-file: "";
+    in property <string> shortcuts-status-banner-text: "";
+    in property <string> shortcuts-status-banner-severity: "info";
+    in property <bool> shortcuts-capture-armed: false;
+    in property <bool> shortcuts-blocking-confirm-open: false;
+    in property <bool> shortcuts-ctx-capture-active: false;
+    in property <string> shortcuts-ctx-capture-title: "";
+    in property <int> shortcuts-capture-state: 0;
+    in property <string> shortcuts-capture-candidate-key: "";
+    in property <string> shortcuts-capture-target-filename: "";
+    in property <bool> shortcuts-capture-has-compat-pair: false;
+    in property <string> shortcuts-capture-compat-pair-key: "";
+    in-out property <bool> shortcuts-capture-include-compat-pair: false;
+    in property <string> shortcuts-capture-conflict-text: "";
+    in property <bool> shortcuts-capture-conflict-blocking: false;
+    in property <string> shortcuts-capture-unsupported-reason: "";
+    in property <int> shortcuts-capture-countdown: 10;
+    in property <bool> shortcuts-capture-validating: false;
+    in-out property <string> shortcuts-capture-manual-text: "";
+    in property <string> shortcuts-capture-manual-error: "";
+    in-out property <int> shortcuts-capture-arm-focus-gen: 0;
+    in-out property <int> shortcuts-capture-preview-focus-gen: 0;
+    in property <ShortcutModeRow> shortcuts-punct-row;
+    in property <string> shortcuts-paging-quick-summary: "";
+    in property <bool> shortcuts-paging-wheel-on: false;
+    in property <int> shortcuts-paging-quick-conflicts: 0;
+    in property <[ShortcutModeRow]> shortcuts-mode-rows: [];
+    in property <[ShortcutModeRow]> shortcuts-dynamic-switch-rows: [];
+    in property <string> shortcuts-next-schema-key: "";
+    in property <string> shortcuts-next-schema-origin: "";
+    in property <bool> shortcuts-next-schema-overridden: false;
+    in property <bool> shortcuts-next-schema-writable: true;
+    in property <[string]> shortcuts-enabled-schema-labels: [];
+    in-out property <int> shortcuts-direct-schema-index: 0;
+    in property <[ShortcutDirectSchemaRow]> shortcuts-direct-schema-rows: [];
+    in property <[ShortcutPresetCardData]> shortcuts-paging-presets: [];
+    in property <[ShortcutBindingPairRow]> shortcuts-custom-paging-rows: [];
+    in property <bool> shortcuts-paging-on-scroll: false;
+    in property <bool> shortcuts-paging-on-scroll-overridden: false;
+    in property <bool> shortcuts-paging-on-scroll-writable: true;
+    in property <[ShortcutBindingPairRow]> shortcuts-quick-cand-rows: [];
+    in property <bool> shortcuts-rotate-tab-enabled: false;
+    in property <int> shortcuts-rotate-tab-status: 0;
+    in property <string> shortcuts-rotate-tab-diff-text: "";
+    in property <bool> shortcuts-rotate-tab-writable: true;
+    in-out property <bool> shortcuts-selector-advanced-expanded: false;
+    in-out property <int> shortcuts-selector-layout-tab: 0;
+    in property <[ShortcutProcessorRow]> shortcuts-selector-rows: [];
+    in-out property <string> shortcuts-alt-select-keys-text: "";
+    in property <string> shortcuts-alt-select-keys-error: "";
+    in property <string> shortcuts-alt-select-keys-origin: "";
+    in property <bool> shortcuts-alt-select-keys-overridden: false;
+    in property <bool> shortcuts-alt-select-keys-writable: true;
+    in property <[ShortcutAltKeyCap]> shortcuts-alt-select-key-caps: [];
+    in property <string> shortcuts-alt-select-labels-text: "";
+    in property <bool> shortcuts-ascii-pin-confirm-open: false;
+    in property <string> shortcuts-ascii-pin-preview-text: "";
+    in property <bool> shortcuts-ascii-local-pinned: false;
+    in property <bool> shortcuts-ascii-writable: true;
+    in property <[ShortcutAsciiKeyRow]> shortcuts-ascii-primary-keys: [];
+    in property <[ShortcutAsciiFlagRow]> shortcuts-ascii-flags: [];
+    in-out property <bool> shortcuts-ascii-advanced-expanded: false;
+    in property <[ShortcutAsciiKeyRow]> shortcuts-ascii-advanced-keys: [];
+    in property <[ShortcutProcessorRow]> shortcuts-ascii-binding-rows: [];
+    in property <[ShortcutSwitcherChip]> shortcuts-switcher-chips: [];
+    in property <bool> shortcuts-switcher-overridden: false;
+    in property <bool> shortcuts-switcher-writable: true;
+    in property <string> shortcuts-switcher-error: "";
+    in property <bool> shortcuts-switcher-capture-active: false;
+    in-out property <string> shortcuts-switcher-input: "";
+    in property <bool> shortcuts-symbol-enabled: false;
+    in property <bool> shortcuts-symbol-writable: false;
+    in property <bool> shortcuts-symbol-ownership-readonly: false;
+    in property <string> shortcuts-symbol-current-key: "F8";
+    in property <string> shortcuts-symbol-status-badge: "";
+    in property <string> shortcuts-symbol-diagnostic: "";
+    in property <[ShortcutSymbolKeyOption]> shortcuts-symbol-key-options: [];
+    in property <string> shortcuts-symbol-target-file: "";
+    in property <[ShortcutPresetCardData]> shortcuts-editing-presets: [];
+    in property <bool> shortcuts-tab-conflict-visible: false;
+    in property <string> shortcuts-tab-conflict-text: "";
+    in property <string> shortcuts-tab-conflict-id: "";
+    in property <[ShortcutBindingPairRow]> shortcuts-editing-action-rows: [];
+    in-out property <bool> shortcuts-proc-advanced-expanded: false;
+    in-out property <int> shortcuts-proc-tab: 0;
+    in property <bool> shortcuts-chord-present: false;
+    in property <[ShortcutProcessorRow]> shortcuts-proc-rows: [];
+    in property <string> shortcuts-proc-add-error: "";
+    in property <[ShortcutReadonlyExtRow]> shortcuts-readonly-ext-rows: [];
+    in-out property <string> shortcuts-rule-search-query: "";
+    in property <int> shortcuts-rule-filter: 0;
+    in property <[int]> shortcuts-rule-filter-counts: [0, 0, 0, 0, 0, 0, 0];
+    in property <[ShortcutRuleRow]> shortcuts-rule-rows: [];
+    in property <bool> shortcuts-rule-editor-open: false;
+    in property <int> shortcuts-rule-editor-mode: 0;
+    in-out property <int> shortcuts-rule-editor-when-index: 2;
+    in-out property <int> shortcuts-rule-editor-action-index: 0;
+    in-out property <string> shortcuts-rule-editor-payload: "";
+    in property <bool> shortcuts-rule-editor-capture-active: false;
+    in-out property <string> shortcuts-rule-editor-accept: "";
+    in property <string> shortcuts-rule-editor-preview: "";
+    in property <string> shortcuts-rule-editor-target: "";
+    in property <string> shortcuts-rule-editor-error: "";
+    in property <bool> shortcuts-rule-editor-can-save: false;
+    in property <bool> shortcuts-disable-confirm-open: false;
+    in property <string> shortcuts-disable-confirm-detail: "";
+    in property <bool> shortcuts-delete-confirm-open: false;
+    in property <string> shortcuts-delete-confirm-detail: "";
+    in property <bool> shortcuts-conflicts-panel-open: false;
+    in property <[ShortcutConflictRow]> shortcuts-conflict-rows: [];
+    in property <[ShortcutDirtyTargetChip]> shortcuts-dirty-targets: [];
     in-out property <string> plugins-search-query: "";
     in property <int> plugins-filter-kind: 0;
     in property <int> plugins-count-all: 0;
@@ -661,10 +1000,8 @@ export component SettingsApp inherits Window {
     callback schemas-move(string, int);
     callback schemas-search-edited(string);
     callback schemas-detail-clicked(string);
-    callback schemas-hotkey-add(string);
-    callback schemas-hotkey-remove(int);
-    callback schemas-hotkey-reset-defaults();
-    callback schemas-hotkey-captured(bool, bool, bool, string);
+    callback schemas-open-shortcuts-hotkeys();
+    callback schemas-open-shortcuts-select-keys();
     callback schemas-page-size-changed(int);
     callback schemas-sync-override-toggled(string, bool);
     callback schemas-refresh-tools();
@@ -680,7 +1017,8 @@ export component SettingsApp inherits Window {
     callback plugins-discard();
     callback plugins-apply();
     callback plugins-symbols-enabled-toggled(bool);
-    callback plugins-symbols-key-selected(string);
+    callback plugins-enable-symbols-recommended();
+    callback plugins-open-shortcuts-symbol-key();
     callback plugins-discard-other-edit-symbols();
     callback plugins-discard-other-edit-plugins();
     callback plugins-save-other-draft();
@@ -689,6 +1027,79 @@ export component SettingsApp inherits Window {
     callback plugins-switch-value-selected(string, int);
     callback plugins-lua-toggled(string, bool);
     callback plugins-lua-expand-toggled(string);
+
+    // Shortcuts callbacks
+    callback shortcuts-discard();
+    callback shortcuts-apply();
+    callback shortcuts-scope-changed(int);
+    callback shortcuts-schema-selected(int);
+    callback shortcuts-category-selected(int);
+    callback shortcuts-open-conflicts();
+    callback shortcuts-open-advanced(int, string);
+    callback shortcuts-open-owner-section(string);
+    callback shortcuts-reload-disk();
+    callback shortcuts-reconcile-recovery();
+    callback shortcuts-rebase-source();
+    callback shortcuts-restore-all-inheritance();
+    callback shortcuts-start-row-capture(string);
+    callback shortcuts-start-switcher-capture();
+    callback shortcuts-start-rule-editor-capture();
+    callback shortcuts-cancel-capture();
+    callback shortcuts-key-captured(bool, bool, bool, bool, bool, bool, string);
+    callback shortcuts-confirm-capture(bool);
+    callback shortcuts-manual-key-applied(string);
+    callback shortcuts-manual-key-edited(string);
+    callback shortcuts-suggest-punct(string, bool);
+    callback shortcuts-mode-option-selected(string, int);
+    callback shortcuts-mode-binary-mode-selected(string, int);
+    callback shortcuts-restore-row(string);
+    callback shortcuts-clear-row(string);
+    callback shortcuts-add-direct-schema(int);
+    callback shortcuts-remove-direct-schema(string);
+    callback shortcuts-preset-toggled(int, bool);
+    callback shortcuts-custom-paging-condition-changed(string, int);
+    callback shortcuts-wheel-toggled(bool);
+    callback shortcuts-wheel-reset();
+    callback shortcuts-rotate-tab-toggled(bool);
+    callback shortcuts-processor-action-changed(string, int);
+    callback shortcuts-processor-remove(string);
+    callback shortcuts-processor-add(string, string, string, int);
+    callback shortcuts-processor-restore-map(string, string);
+    callback shortcuts-selector-layout-tab-changed(int);
+    callback shortcuts-proc-tab-changed(int);
+    callback shortcuts-alt-select-keys-edited(string);
+    callback shortcuts-alt-select-keys-reset();
+    callback shortcuts-ascii-key-changed(string, int);
+    callback shortcuts-ascii-flag-toggled(string, bool);
+    callback shortcuts-ascii-flag-reset(string);
+    callback shortcuts-ascii-map-restore();
+    callback shortcuts-ascii-pin-confirm();
+    callback shortcuts-ascii-pin-cancel();
+    callback shortcuts-switcher-add(string);
+    callback shortcuts-switcher-remove(int);
+    callback shortcuts-switcher-move(int, int);
+    callback shortcuts-switcher-restore();
+    callback shortcuts-symbol-key-selected(string);
+    callback shortcuts-resolve-tab-conflict(int);
+    callback shortcuts-rule-search-edited(string);
+    callback shortcuts-rule-search-cleared();
+    callback shortcuts-rule-filter-selected(int);
+    callback shortcuts-rule-open-add();
+    callback shortcuts-rule-action(string, string);
+    callback shortcuts-rule-editor-when-changed(int);
+    callback shortcuts-rule-editor-action-changed(int);
+    callback shortcuts-rule-editor-payload-edited(string);
+    callback shortcuts-rule-editor-accept-edited(string);
+    callback shortcuts-rule-editor-accept-applied(string);
+    callback shortcuts-rule-editor-save();
+    callback shortcuts-rule-editor-cancel();
+    callback shortcuts-disable-confirm-yes();
+    callback shortcuts-disable-confirm-no();
+    callback shortcuts-delete-confirm-yes();
+    callback shortcuts-delete-confirm-no();
+    callback shortcuts-conflict-resolve(string, string);
+    callback shortcuts-conflicts-panel-close();
+    callback shortcuts-discard-target(int, string);
 
     // Appearance callbacks
     callback ap-reload-disk();
@@ -830,10 +1241,11 @@ export component SettingsApp inherits Window {
     private property <bool> in-appearance-style: active-section == 1 && active-subview == 0;
     private property <bool> in-skin-catalog: active-section == 1 && active-subview == 2;
     private property <bool> in-skin-editor: active-section == 1 && active-subview == 3;
-    private property <bool> in-general-common: active-section == 4 && active-subview == 0;
-    private property <bool> in-general-advanced: active-section == 4 && active-subview == 4;
-    private property <bool> in-import-view: active-section == 5;
-    private property <bool> uses-split-workspace: in-appearance-style || in-skin-editor || in-general-common || in-general-advanced;
+    private property <bool> in-shortcuts-view: active-section == 4;
+    private property <bool> in-general-common: active-section == 5 && active-subview == 0;
+    private property <bool> in-general-advanced: active-section == 5 && active-subview == 4;
+    private property <bool> in-import-view: active-section == 6;
+    private property <bool> uses-split-workspace: in-appearance-style || in-skin-editor || in-shortcuts-view || in-general-common || in-general-advanced;
     private property <bool> bg-enabled: !root.close-modal-visible;
     private property <bool> current-section-dirty:
         in-dict-view ? false :
@@ -841,31 +1253,20 @@ export component SettingsApp inherits Window {
         active-section == 1 ? dirty-appearance :
         active-section == 2 ? dirty-schemas :
         active-section == 3 ? dirty-plugins :
-        active-section == 4 ? dirty-general : dirty-import;
-    private property <bool> any-dirty: dirty-cloud || dirty-appearance || dirty-schemas || dirty-plugins || dirty-general || dirty-import;
+        active-section == 4 ? dirty-shortcuts :
+        active-section == 5 ? dirty-general : dirty-import;
+    private property <bool> any-dirty: dirty-cloud || dirty-appearance || dirty-schemas || dirty-plugins || dirty-shortcuts || dirty-general || dirty-import;
     private property <bool> can-apply-schemas: root.dirty-schemas && !root.schemas-recovery-locked && !root.schemas-drift-locked && !root.schemas-conflict-locked && !root.schemas-conflict-reload-required && !root.schemas-redeploy-guard-open && !root.global-busy && root.bg-enabled;
     private property <bool> can-apply-plugins: root.dirty-plugins && !root.plugins-recovery-locked && !root.plugins-drift-locked && !root.plugins-conflict-reload-required && !root.plugins-switch-guard-open && !root.global-busy && root.bg-enabled;
+    private property <bool> can-apply-shortcuts: root.dirty-shortcuts && root.shortcuts-can-apply && !root.global-busy && root.bg-enabled;
     private property <bool> can-apply-appearance: root.dirty-appearance && !root.ap-recovery-locked && !root.ap-drift-locked && !root.ap-conflict-locked && !root.ap-conflict-reload-required && !root.global-busy && root.bg-enabled;
     private property <bool> can-save-skin: !root.skin-ed-shared-readonly && !root.skin-ed-slice-invalid && !root.skins-recovery-locked && !root.skins-drift-locked && !root.global-busy && root.bg-enabled;
     private property <bool> can-apply-skin-ed: !root.skin-ed-shared-readonly && !root.skin-ed-slice-invalid && !root.skins-recovery-locked && !root.skins-drift-locked && !root.skins-conflict-locked && !root.skins-conflict-reload-required && !root.global-busy && root.bg-enabled;
     private property <bool> can-apply-general: root.gen-dirty && !root.gen-has-errors && !root.gen-recovery-locked && !root.gen-drift-locked && !root.gen-conflict-reload-required && !root.global-busy && root.bg-enabled;
     private property <bool> can-apply-advanced: root.adv-editable && !root.adv-loading && !root.adv-oversized-readonly && root.adv-readonly-diagnostic == "" && !root.adv-recovery-locked && !root.adv-drift-locked && !root.adv-conflict-locked && !root.adv-conflict-reload-required && root.adv-guard-kind == 0 && !root.adv-empty-confirm-open && (!root.adv-mixed-eol || root.adv-confirm-mixed-eol) && !root.global-busy && root.bg-enabled;
-    private property <bool> compact-has-actions: active-section == 0 || in-schemas-view || active-section == 3 || in-appearance-style || in-skin-editor || in-general-common || in-general-advanced || in-import-view;
+    private property <bool> compact-has-actions: active-section == 0 || in-schemas-view || active-section == 3 || in-shortcuts-view || in-appearance-style || in-skin-editor || in-general-common || in-general-advanced || in-import-view;
     private property <bool> compact-footer-has-status: current-section-dirty || root.footer-status != "" || (!current-section-dirty && any-dirty);
     private property <length> content-col-width: is-wide ? min(1040px, root.width - 268px) : (root.width - (is-compact ? 32px : 268px));
-    private property <length> compact-nav-x: 0px;
-
-    changed active-section => {
-        if (root.active-section <= 1) {
-            root.compact-nav-x = 0px;
-        } else if (root.active-section == 2) {
-            root.compact-nav-x = -80px;
-        } else if (root.active-section == 3) {
-            root.compact-nav-x = -160px;
-        } else {
-            root.compact-nav-x = -280px;
-        }
-    }
 
     init => {
         Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
@@ -897,11 +1298,15 @@ export component SettingsApp inherits Window {
     public function open-general-search() {
         root.gen-search-focus-pending = true;
         root.gen-focus-search-gen += 1;
-        root.navigate(4, 0);
+        root.navigate(5, 0);
     }
 
     public function focus-advanced-editor() {
         root.adv-focus-editor-gen += 1;
+    }
+
+    public function focus-global-keys() {
+        global-keys.focus();
     }
 
     global-keys := FocusScope {
@@ -909,13 +1314,15 @@ export component SettingsApp inherits Window {
         y: 0px;
 
         key-pressed(event) => {
-            if (event.modifiers.control && !root.close-modal-visible) {
+            if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift &&
+                !root.close-modal-visible && !root.shortcuts-capture-armed && !root.shortcuts-blocking-confirm-open) {
                 if (event.text == "1") { root.navigate(0, 0); return accept; }
                 if (event.text == "2") { root.navigate(1, 0); return accept; }
                 if (event.text == "3") { root.navigate(2, 0); return accept; }
                 if (event.text == "4") { root.navigate(3, 0); return accept; }
                 if (event.text == "5") { root.navigate(4, 0); return accept; }
                 if (event.text == "6") { root.navigate(5, 0); return accept; }
+                if (event.text == "7") { root.navigate(6, 0); return accept; }
                 if (event.text == "k" || event.text == "K") {
                     root.open-general-search();
                     return accept;
@@ -934,6 +1341,7 @@ export component SettingsApp inherits Window {
                         if (root.in-skin-editor && root.can-apply-skin-ed && !root.skin-ed-leave-guard-open) { root.skin-ed-save-apply(); return accept; }
                         if (root.in-schemas-view && root.can-apply-schemas) { root.schemas-apply(); return accept; }
                         if (root.active-section == 3 && root.can-apply-plugins) { root.plugins-apply(); return accept; }
+                        if (root.in-shortcuts-view && root.can-apply-shortcuts) { root.shortcuts-apply(); return accept; }
                         if (root.in-general-common && root.can-apply-general) { root.gen-apply(); return accept; }
                         if (root.in-general-advanced && root.can-apply-advanced) { root.adv-apply(); return accept; }
                     }
@@ -950,117 +1358,19 @@ export component SettingsApp inherits Window {
             height: root.height;
 
             // Band 0 (Compact < 800px)
-            if is-compact: Rectangle {
-                height: 48px;
-                background: Theme.bg-rail;
-
-                HorizontalLayout {
-                    width: parent.width;
-                    height: parent.height - 1px;
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: 4px;
-
-                    if nav-strip.preferred-width > (root.width - 96px): VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 24px;
-                            height: 32px;
-                            border-radius: Theme.radius-sm;
-                            border-width: left-focus.has-focus ? 2px : 1px;
-                            border-color: left-focus.has-focus ? Theme.accent-primary : Theme.border-subtle;
-                            background: left-touch.has-hover && root.bg-enabled ? Theme.bg-hover : Theme.bg-surface;
-                            accessible-role: button;
-                            accessible-label: L10n.a11y-nav-scroll-left;
-                            accessible-enabled: root.bg-enabled;
-                            left-focus := FocusScope {
-                                enabled: root.bg-enabled;
-                                key-pressed(event) => {
-                                    if (event.text == " " || event.text == "\n") {
-                                        root.compact-nav-x = min(0px, nav-scroll.content-x + 160px);
-                                        return accept;
-                                    }
-                                    return reject;
-                                }
-                            }
-                            left-touch := TouchArea {
-                                enabled: root.bg-enabled;
-                                mouse-cursor: root.bg-enabled ? pointer : default;
-                                clicked => {
-                                    root.compact-nav-x = min(0px, nav-scroll.content-x + 160px);
-                                }
-                            }
-                            Text { text: "<"; color: Theme.fg-primary; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                        }
-                    }
-
-                    nav-scroll := ScrollView {
-                        horizontal-stretch: 1;
-                        content-width: nav-strip.preferred-width;
-                        content-x: max(min(0px, self.visible-width - nav-strip.preferred-width), min(0px, root.compact-nav-x));
-                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-                        mouse-drag-pan-enabled: true;
-
-                        nav-strip := HorizontalLayout {
-                            height: parent.height;
-                            spacing: 4px;
-                            alignment: start;
-                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-cloud; active: active-section == 0; dirty: dirty-cloud; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(0, 0); } } }
-                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-appearance; active: active-section == 1; dirty: dirty-appearance; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(1, 0); } } }
-                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-schemas; active: active-section == 2; dirty: dirty-schemas; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(2, 0); } } }
-                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-plugins; active: active-section == 3; dirty: dirty-plugins; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(3, 0); } } }
-                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-general; active: active-section == 4; dirty: dirty-general; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(4, 0); } } }
-                            VerticalLayout { alignment: center; ShellNavItem { label: L10n.nav-import; active: active-section == 5; dirty: dirty-import; compact: true; enabled: root.bg-enabled; clicked => { root.navigate(5, 0); } } }
-                        }
-                    }
-
-                    if nav-strip.preferred-width > (root.width - 96px): VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 24px;
-                            height: 32px;
-                            border-radius: Theme.radius-sm;
-                            border-width: right-focus.has-focus ? 2px : 1px;
-                            border-color: right-focus.has-focus ? Theme.accent-primary : Theme.border-subtle;
-                            background: right-touch.has-hover && root.bg-enabled ? Theme.bg-hover : Theme.bg-surface;
-                            accessible-role: button;
-                            accessible-label: L10n.a11y-nav-scroll-right;
-                            accessible-enabled: root.bg-enabled;
-                            right-focus := FocusScope {
-                                enabled: root.bg-enabled;
-                                key-pressed(event) => {
-                                    if (event.text == " " || event.text == "\n") {
-                                        root.compact-nav-x = max(min(0px, nav-scroll.visible-width - nav-strip.preferred-width), nav-scroll.content-x - 160px);
-                                        return accept;
-                                    }
-                                    return reject;
-                                }
-                            }
-                            right-touch := TouchArea {
-                                enabled: root.bg-enabled;
-                                mouse-cursor: root.bg-enabled ? pointer : default;
-                                clicked => {
-                                    root.compact-nav-x = max(min(0px, nav-scroll.visible-width - nav-strip.preferred-width), nav-scroll.content-x - 160px);
-                                }
-                            }
-                            Text { text: ">"; color: Theme.fg-primary; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                        }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        ShellSearchButton {
-                            label: L10n.search-short;
-                            accessible-text: L10n.search-placeholder;
-                            compact: true;
-                            enabled: root.bg-enabled;
-                            clicked => { root.open-general-search(); }
-                        }
-                    }
-                }
-
-                Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border-subtle; }
+            if is-compact: CompactNavBar {
+                active-section: root.active-section;
+                sync-gen: root.compact-nav-sync-gen;
+                dirty-cloud: root.dirty-cloud;
+                dirty-appearance: root.dirty-appearance;
+                dirty-schemas: root.dirty-schemas;
+                dirty-plugins: root.dirty-plugins;
+                dirty-shortcuts: root.dirty-shortcuts;
+                dirty-general: root.dirty-general;
+                dirty-import: root.dirty-import;
+                enabled: root.bg-enabled;
+                navigate(sec, sub) => { root.navigate(sec, sub); }
+                open-search => { root.open-general-search(); }
             }
 
             HorizontalLayout {
@@ -1091,8 +1401,9 @@ export component SettingsApp inherits Window {
                         ShellNavItem { label: L10n.nav-appearance; active: active-section == 1; dirty: dirty-appearance; enabled: root.bg-enabled; clicked => { root.navigate(1, 0); } }
                         ShellNavItem { label: L10n.nav-schemas; active: active-section == 2; dirty: dirty-schemas; enabled: root.bg-enabled; clicked => { root.navigate(2, 0); } }
                         ShellNavItem { label: L10n.nav-plugins; active: active-section == 3; dirty: dirty-plugins; enabled: root.bg-enabled; clicked => { root.navigate(3, 0); } }
-                        ShellNavItem { label: L10n.nav-general; active: active-section == 4; dirty: dirty-general; enabled: root.bg-enabled; clicked => { root.navigate(4, 0); } }
-                        ShellNavItem { label: L10n.nav-import; active: active-section == 5; dirty: dirty-import; enabled: root.bg-enabled; clicked => { root.navigate(5, 0); } }
+                        ShellNavItem { label: L10n.nav-shortcuts; active: active-section == 4; dirty: dirty-shortcuts; enabled: root.bg-enabled; clicked => { root.navigate(4, 0); } }
+                        ShellNavItem { label: L10n.nav-general; active: active-section == 5; dirty: dirty-general; enabled: root.bg-enabled; clicked => { root.navigate(5, 0); } }
+                        ShellNavItem { label: L10n.nav-import; active: active-section == 6; dirty: dirty-import; enabled: root.bg-enabled; clicked => { root.navigate(6, 0); } }
                     }
 
                     Rectangle { x: parent.width - 1px; width: 1px; height: 100%; background: Theme.border-subtle; }
@@ -1153,7 +1464,8 @@ export component SettingsApp inherits Window {
                                                   active-section == 1 ? L10n.nav-appearance :
                                                   active-section == 2 ? L10n.schemas-title :
                                                   active-section == 3 ? L10n.plugins-title :
-                                                  active-section == 4 ? L10n.nav-general : L10n.nav-import;
+                                                  active-section == 4 ? L10n.hk-title :
+                                                  active-section == 5 ? L10n.nav-general : L10n.nav-import;
                                             color: Theme.fg-primary;
                                             font-size: Theme.type-page-title;
                                             font-weight: 600;
@@ -1168,7 +1480,8 @@ export component SettingsApp inherits Window {
                                                   active-section == 0 ? L10n.cloud-subtitle :
                                                   active-section == 2 ? L10n.schemas-subtitle :
                                                   active-section == 3 ? L10n.plugins-subtitle :
-                                                  active-section == 4 ? L10n.gen-subtitle : L10n.imp-subtitle;
+                                                  active-section == 4 ? L10n.hk-subtitle :
+                                                  active-section == 5 ? L10n.gen-subtitle : L10n.imp-subtitle;
                                             color: Theme.fg-secondary;
                                             font-size: Theme.type-caption;
                                             wrap: word-wrap;
@@ -1194,7 +1507,7 @@ export component SettingsApp inherits Window {
                                         }
                                     }
 
-                                    if active-section == 4: VerticalLayout {
+                                    if active-section == 5: VerticalLayout {
                                         alignment: center;
                                         HorizontalLayout {
                                             spacing: 4px;
@@ -1202,13 +1515,13 @@ export component SettingsApp inherits Window {
                                                 label: L10n.gen-tab-common;
                                                 selected: in-general-common;
                                                 enabled: root.bg-enabled;
-                                                clicked => { root.navigate(4, 0); }
+                                                clicked => { root.navigate(5, 0); }
                                             }
                                             HareChip {
                                                 label: L10n.gen-tab-advanced;
                                                 selected: in-general-advanced;
                                                 enabled: root.bg-enabled;
-                                                clicked => { root.navigate(4, 4); }
+                                                clicked => { root.navigate(5, 4); }
                                             }
                                         }
                                     }
@@ -1559,6 +1872,227 @@ export component SettingsApp inherits Window {
                         apng-seek(i) => { root.skin-ed-apng-seek(i); }
                     }
 
+                    if in-shortcuts-view: ShortcutsView {
+                        vertical-stretch: 1;
+                        compact: root.is-compact;
+                        wide: root.is-wide;
+                        en-us-mode: root.en-us-mode;
+                        busy: root.global-busy;
+                        interactive: root.bg-enabled;
+                        loaded: root.shortcuts-loaded;
+                        loading: root.shortcuts-loading;
+                        has-schemas: root.shortcuts-has-schemas;
+                        sync-generation: root.shortcuts-sync-generation;
+                        requested-scroll-y: root.shortcuts-requested-scroll-y;
+                        scroll-gen: root.shortcuts-scroll-gen;
+                        focus-target: root.active-focus-target;
+                        focus-gen: root.active-focus-gen;
+                        scope: root.shortcuts-scope;
+                        schema-labels: root.shortcuts-schema-labels;
+                        selected-schema-index: root.shortcuts-selected-schema-index;
+                        target-filename: root.shortcuts-target-filename;
+                        effective-summary: root.shortcuts-effective-summary;
+                        global-no-consumers: root.shortcuts-global-no-consumers;
+                        conflict-count: root.shortcuts-conflict-count;
+                        has-error-conflict: root.shortcuts-has-error-conflict;
+                        active-category: root.shortcuts-active-category;
+                        category-conflict-counts: root.shortcuts-category-conflict-counts;
+                        category-has-errors: root.shortcuts-category-has-errors;
+                        recovery-locked: root.shortcuts-recovery-locked;
+                        recovery-backup-path: root.shortcuts-recovery-backup-path;
+                        recovery-targets-text: root.shortcuts-recovery-targets-text;
+                        can-reconcile: root.shortcuts-can-reconcile;
+                        cross-conflict-visible: root.shortcuts-cross-conflict-visible;
+                        cross-conflict-text: root.shortcuts-cross-conflict-text;
+                        cross-conflict-owner: root.shortcuts-cross-conflict-owner;
+                        source-changed-visible: root.shortcuts-source-changed-visible;
+                        ownership-conflict-visible: root.shortcuts-ownership-conflict-visible;
+                        ownership-conflict-file: root.shortcuts-ownership-conflict-file;
+                        drift-visible: root.shortcuts-drift-visible;
+                        drift-file: root.shortcuts-drift-file;
+                        status-banner-text: root.shortcuts-status-banner-text;
+                        status-banner-severity: root.shortcuts-status-banner-severity;
+                        ctx-capture-active: root.shortcuts-ctx-capture-active;
+                        ctx-capture-title: root.shortcuts-ctx-capture-title;
+                        capture-state: root.shortcuts-capture-state;
+                        capture-candidate-key: root.shortcuts-capture-candidate-key;
+                        capture-target-filename: root.shortcuts-capture-target-filename;
+                        capture-has-compat-pair: root.shortcuts-capture-has-compat-pair;
+                        capture-compat-pair-key: root.shortcuts-capture-compat-pair-key;
+                        capture-include-compat-pair <=> root.shortcuts-capture-include-compat-pair;
+                        capture-conflict-text: root.shortcuts-capture-conflict-text;
+                        capture-conflict-blocking: root.shortcuts-capture-conflict-blocking;
+                        capture-unsupported-reason: root.shortcuts-capture-unsupported-reason;
+                        capture-countdown: root.shortcuts-capture-countdown;
+                        capture-validating: root.shortcuts-capture-validating;
+                        capture-manual-text <=> root.shortcuts-capture-manual-text;
+                        capture-manual-error: root.shortcuts-capture-manual-error;
+                        capture-arm-focus-gen: root.shortcuts-capture-arm-focus-gen;
+                        capture-preview-focus-gen: root.shortcuts-capture-preview-focus-gen;
+                        punct-row: root.shortcuts-punct-row;
+                        paging-quick-summary: root.shortcuts-paging-quick-summary;
+                        paging-wheel-on: root.shortcuts-paging-wheel-on;
+                        paging-quick-conflicts: root.shortcuts-paging-quick-conflicts;
+                        mode-rows: root.shortcuts-mode-rows;
+                        dynamic-switch-rows: root.shortcuts-dynamic-switch-rows;
+                        next-schema-key: root.shortcuts-next-schema-key;
+                        next-schema-origin: root.shortcuts-next-schema-origin;
+                        next-schema-overridden: root.shortcuts-next-schema-overridden;
+                        next-schema-writable: root.shortcuts-next-schema-writable;
+                        enabled-schema-labels: root.shortcuts-enabled-schema-labels;
+                        direct-schema-index <=> root.shortcuts-direct-schema-index;
+                        direct-schema-rows: root.shortcuts-direct-schema-rows;
+                        paging-presets: root.shortcuts-paging-presets;
+                        custom-paging-rows: root.shortcuts-custom-paging-rows;
+                        paging-on-scroll: root.shortcuts-paging-on-scroll;
+                        paging-on-scroll-overridden: root.shortcuts-paging-on-scroll-overridden;
+                        paging-on-scroll-writable: root.shortcuts-paging-on-scroll-writable;
+                        quick-cand-rows: root.shortcuts-quick-cand-rows;
+                        rotate-tab-enabled: root.shortcuts-rotate-tab-enabled;
+                        rotate-tab-status: root.shortcuts-rotate-tab-status;
+                        rotate-tab-diff-text: root.shortcuts-rotate-tab-diff-text;
+                        rotate-tab-writable: root.shortcuts-rotate-tab-writable;
+                        selector-advanced-expanded <=> root.shortcuts-selector-advanced-expanded;
+                        selector-layout-tab <=> root.shortcuts-selector-layout-tab;
+                        selector-rows: root.shortcuts-selector-rows;
+                        alt-select-keys-text <=> root.shortcuts-alt-select-keys-text;
+                        alt-select-keys-error: root.shortcuts-alt-select-keys-error;
+                        alt-select-keys-origin: root.shortcuts-alt-select-keys-origin;
+                        alt-select-keys-overridden: root.shortcuts-alt-select-keys-overridden;
+                        alt-select-keys-writable: root.shortcuts-alt-select-keys-writable;
+                        alt-select-key-caps: root.shortcuts-alt-select-key-caps;
+                        alt-select-labels-text: root.shortcuts-alt-select-labels-text;
+                        ascii-pin-confirm-open: root.shortcuts-ascii-pin-confirm-open;
+                        ascii-pin-preview-text: root.shortcuts-ascii-pin-preview-text;
+                        ascii-local-pinned: root.shortcuts-ascii-local-pinned;
+                        ascii-writable: root.shortcuts-ascii-writable;
+                        ascii-primary-keys: root.shortcuts-ascii-primary-keys;
+                        ascii-flags: root.shortcuts-ascii-flags;
+                        ascii-advanced-expanded <=> root.shortcuts-ascii-advanced-expanded;
+                        ascii-advanced-keys: root.shortcuts-ascii-advanced-keys;
+                        ascii-binding-rows: root.shortcuts-ascii-binding-rows;
+                        switcher-chips: root.shortcuts-switcher-chips;
+                        switcher-overridden: root.shortcuts-switcher-overridden;
+                        switcher-writable: root.shortcuts-switcher-writable;
+                        switcher-error: root.shortcuts-switcher-error;
+                        switcher-capture-active: root.shortcuts-switcher-capture-active;
+                        switcher-input <=> root.shortcuts-switcher-input;
+                        symbol-enabled: root.shortcuts-symbol-enabled;
+                        symbol-writable: root.shortcuts-symbol-writable;
+                        symbol-ownership-readonly: root.shortcuts-symbol-ownership-readonly;
+                        symbol-current-key: root.shortcuts-symbol-current-key;
+                        symbol-status-badge: root.shortcuts-symbol-status-badge;
+                        symbol-diagnostic: root.shortcuts-symbol-diagnostic;
+                        symbol-key-options: root.shortcuts-symbol-key-options;
+                        symbol-target-file: root.shortcuts-symbol-target-file;
+                        editing-presets: root.shortcuts-editing-presets;
+                        tab-conflict-visible: root.shortcuts-tab-conflict-visible;
+                        tab-conflict-text: root.shortcuts-tab-conflict-text;
+                        tab-conflict-id: root.shortcuts-tab-conflict-id;
+                        editing-action-rows: root.shortcuts-editing-action-rows;
+                        proc-advanced-expanded <=> root.shortcuts-proc-advanced-expanded;
+                        proc-tab <=> root.shortcuts-proc-tab;
+                        chord-present: root.shortcuts-chord-present;
+                        proc-rows: root.shortcuts-proc-rows;
+                        proc-add-error: root.shortcuts-proc-add-error;
+                        readonly-ext-rows: root.shortcuts-readonly-ext-rows;
+                        rule-search-query <=> root.shortcuts-rule-search-query;
+                        rule-filter: root.shortcuts-rule-filter;
+                        rule-filter-counts: root.shortcuts-rule-filter-counts;
+                        rule-rows: root.shortcuts-rule-rows;
+                        rule-editor-open: root.shortcuts-rule-editor-open;
+                        rule-editor-mode: root.shortcuts-rule-editor-mode;
+                        rule-editor-when-index <=> root.shortcuts-rule-editor-when-index;
+                        rule-editor-action-index <=> root.shortcuts-rule-editor-action-index;
+                        rule-editor-payload <=> root.shortcuts-rule-editor-payload;
+                        rule-editor-capture-active: root.shortcuts-rule-editor-capture-active;
+                        rule-editor-accept <=> root.shortcuts-rule-editor-accept;
+                        rule-editor-preview: root.shortcuts-rule-editor-preview;
+                        rule-editor-target: root.shortcuts-rule-editor-target;
+                        rule-editor-error: root.shortcuts-rule-editor-error;
+                        rule-editor-can-save: root.shortcuts-rule-editor-can-save;
+                        disable-confirm-open: root.shortcuts-disable-confirm-open;
+                        disable-confirm-detail: root.shortcuts-disable-confirm-detail;
+                        delete-confirm-open: root.shortcuts-delete-confirm-open;
+                        delete-confirm-detail: root.shortcuts-delete-confirm-detail;
+                        conflicts-panel-open: root.shortcuts-conflicts-panel-open;
+                        conflict-rows: root.shortcuts-conflict-rows;
+                        dirty-targets: root.shortcuts-dirty-targets;
+                        focus-handled(id, ok) => { if (ok) { root.focused-control-id = id; } root.semantic-focus-applied(id, ok); }
+                        scope-changed(s) => { root.shortcuts-scope-changed(s); }
+                        schema-selected(i) => { root.shortcuts-schema-selected(i); }
+                        category-selected(c) => { root.shortcuts-category-selected(c); }
+                        open-conflicts => { root.shortcuts-open-conflicts(); }
+                        open-schemas => { root.navigate(2, 0); }
+                        open-plugins => { root.navigate(3, 0); }
+                        open-advanced(k, sid) => { root.shortcuts-open-advanced(k, sid); }
+                        open-owner-section(txt) => { root.shortcuts-open-owner-section(txt); }
+                        reload-disk => { root.shortcuts-reload-disk(); }
+                        reconcile-recovery => { root.shortcuts-reconcile-recovery(); }
+                        rebase-source => { root.shortcuts-rebase-source(); }
+                        restore-all-inheritance => { root.shortcuts-restore-all-inheritance(); }
+                        copy-path(v) => { root.copy-text(v); }
+                        start-row-capture(rid) => { root.shortcuts-start-row-capture(rid); }
+                        start-switcher-capture => { root.shortcuts-start-switcher-capture(); }
+                        start-rule-editor-capture => { root.shortcuts-start-rule-editor-capture(); }
+                        cancel-capture => { root.shortcuts-cancel-capture(); }
+                        key-captured(c, a, s, m, ag, rep, t) => { root.shortcuts-key-captured(c, a, s, m, ag, rep, t); }
+                        confirm-capture(inc) => { root.shortcuts-confirm-capture(inc); }
+                        manual-key-applied(t) => { root.shortcuts-manual-key-applied(t); }
+                        manual-key-edited(t) => { root.shortcuts-manual-key-edited(t); }
+                        suggest-punct(k, pair) => { root.shortcuts-suggest-punct(k, pair); }
+                        mode-option-selected(rid, idx) => { root.shortcuts-mode-option-selected(rid, idx); }
+                        mode-binary-mode-selected(rid, idx) => { root.shortcuts-mode-binary-mode-selected(rid, idx); }
+                        restore-row(rid) => { root.shortcuts-restore-row(rid); }
+                        clear-row(rid) => { root.shortcuts-clear-row(rid); }
+                        add-direct-schema(idx) => { root.shortcuts-add-direct-schema(idx); }
+                        remove-direct-schema(rid) => { root.shortcuts-remove-direct-schema(rid); }
+                        preset-toggled(pid, on) => { root.shortcuts-preset-toggled(pid, on); }
+                        custom-paging-condition-changed(rid, ci) => { root.shortcuts-custom-paging-condition-changed(rid, ci); }
+                        wheel-toggled(on) => { root.shortcuts-wheel-toggled(on); }
+                        wheel-reset => { root.shortcuts-wheel-reset(); }
+                        rotate-tab-toggled(on) => { root.shortcuts-rotate-tab-toggled(on); }
+                        processor-action-changed(rid, ai) => { root.shortcuts-processor-action-changed(rid, ai); }
+                        processor-remove(rid) => { root.shortcuts-processor-remove(rid); }
+                        processor-add(p, l, k, ai) => { root.shortcuts-processor-add(p, l, k, ai); }
+                        processor-restore-map(p, l) => { root.shortcuts-processor-restore-map(p, l); }
+                        selector-layout-tab-changed(t) => { root.shortcuts-selector-layout-tab-changed(t); }
+                        proc-tab-changed(t) => { root.shortcuts-proc-tab-changed(t); }
+                        alt-select-keys-edited(t) => { root.shortcuts-alt-select-keys-edited(t); }
+                        alt-select-keys-reset => { root.shortcuts-alt-select-keys-reset(); }
+                        ascii-key-changed(k, i) => { root.shortcuts-ascii-key-changed(k, i); }
+                        ascii-flag-toggled(f, v) => { root.shortcuts-ascii-flag-toggled(f, v); }
+                        ascii-flag-reset(f) => { root.shortcuts-ascii-flag-reset(f); }
+                        ascii-map-restore => { root.shortcuts-ascii-map-restore(); }
+                        ascii-pin-confirm => { root.shortcuts-ascii-pin-confirm(); }
+                        ascii-pin-cancel => { root.shortcuts-ascii-pin-cancel(); }
+                        switcher-add(k) => { root.shortcuts-switcher-add(k); }
+                        switcher-remove(i) => { root.shortcuts-switcher-remove(i); }
+                        switcher-move(i, d) => { root.shortcuts-switcher-move(i, d); }
+                        switcher-restore => { root.shortcuts-switcher-restore(); }
+                        symbol-key-selected(k) => { root.shortcuts-symbol-key-selected(k); }
+                        resolve-tab-conflict(w) => { root.shortcuts-resolve-tab-conflict(w); }
+                        rule-search-edited(q) => { root.shortcuts-rule-search-edited(q); }
+                        rule-search-cleared => { root.shortcuts-rule-search-cleared(); }
+                        rule-filter-selected(f) => { root.shortcuts-rule-filter-selected(f); }
+                        rule-open-add => { root.shortcuts-rule-open-add(); }
+                        rule-action(rid, act) => { root.shortcuts-rule-action(rid, act); }
+                        rule-editor-when-changed(wi) => { root.shortcuts-rule-editor-when-changed(wi); }
+                        rule-editor-action-changed(ai) => { root.shortcuts-rule-editor-action-changed(ai); }
+                        rule-editor-payload-edited(p) => { root.shortcuts-rule-editor-payload-edited(p); }
+                        rule-editor-accept-edited(t) => { root.shortcuts-rule-editor-accept-edited(t); }
+                        rule-editor-accept-applied(t) => { root.shortcuts-rule-editor-accept-applied(t); }
+                        rule-editor-save => { root.shortcuts-rule-editor-save(); }
+                        rule-editor-cancel => { root.shortcuts-rule-editor-cancel(); }
+                        disable-confirm-yes => { root.shortcuts-disable-confirm-yes(); }
+                        disable-confirm-no => { root.shortcuts-disable-confirm-no(); }
+                        delete-confirm-yes => { root.shortcuts-delete-confirm-yes(); }
+                        delete-confirm-no => { root.shortcuts-delete-confirm-no(); }
+                        conflict-resolve(cid, act) => { root.shortcuts-conflict-resolve(cid, act); }
+                        conflicts-panel-close => { root.shortcuts-conflicts-panel-close(); }
+                        discard-target(k, sid) => { root.shortcuts-discard-target(k, sid); }
+                    }
+
                     if in-general-common: GeneralSettingsView {
                         vertical-stretch: 1;
                         compact: root.is-compact;
@@ -1596,7 +2130,7 @@ export component SettingsApp inherits Window {
                         reset-clicked(id) => { root.gen-reset-clicked(id); }
                         action-clicked(id) => { root.gen-action-clicked(id); }
                         reload-disk => { root.gen-reload-disk(); }
-                        goto-advanced => { root.navigate(4, 4); }
+                        goto-advanced => { root.navigate(5, 4); }
                         copy-path(v) => { root.copy-text(v); }
                         search-focus-changed(f) => { root.gen-search-focused = f; }
                     }
@@ -1742,11 +2276,11 @@ export component SettingsApp inherits Window {
                                     detail-schema-author: root.schemas-detail-author;
                                     detail-schema-desc: root.schemas-detail-desc;
                                     hotkeys: root.schemas-hotkeys;
-                                    hotkey-input <=> root.schemas-hotkey-input;
-                                    hotkey-error: root.schemas-hotkey-error;
-                                    capturing-hotkey <=> root.schemas-capturing-hotkey;
+                                    hotkey-warning: root.schemas-hotkey-warning;
+                                    hotkey-warning-error: root.schemas-hotkey-warning-error;
                                     page-size: root.schemas-page-size;
                                     page-size-overrides: root.schemas-page-size-overrides;
+                                    alt-keys-error: root.schemas-alt-keys-error;
                                     hare-user-dir: root.schemas-hare-user-dir;
                                     tools: root.schemas-tools;
                                     tool-confirm-visible: root.schemas-tool-confirm-visible;
@@ -1764,10 +2298,8 @@ export component SettingsApp inherits Window {
                                     schema-move(id, d) => { root.schemas-move(id, d); }
                                     search-edited(q) => { root.schemas-search-edited(q); }
                                     detail-clicked(id) => { root.schemas-detail-clicked(id); }
-                                    hotkey-add(hk) => { root.schemas-hotkey-add(hk); }
-                                    hotkey-remove(idx) => { root.schemas-hotkey-remove(idx); }
-                                    hotkey-reset-defaults => { root.schemas-hotkey-reset-defaults(); }
-                                    hotkey-captured(c, a, s, t) => { root.schemas-hotkey-captured(c, a, s, t); }
+                                    open-shortcuts-hotkeys => { root.schemas-open-shortcuts-hotkeys(); }
+                                    open-shortcuts-select-keys => { root.schemas-open-shortcuts-select-keys(); }
                                     page-size-changed(v) => { root.schemas-page-size-changed(v); }
                                     sync-override-toggled(id, en) => { root.schemas-sync-override-toggled(id, en); }
                                     open-dict-management => { root.navigate(2, 1); }
@@ -1829,9 +2361,10 @@ export component SettingsApp inherits Window {
                                     symbols-conflict-locked: root.plugins-symbols-conflict-locked;
                                     symbols-conflict-owner: root.plugins-symbols-conflict-owner;
                                     symbols-enabled: root.plugins-symbols-enabled;
-                                    symbols-key-index <=> root.plugins-symbols-key-index;
                                     symbols-key-label: root.plugins-symbols-key-label;
                                     symbols-key-conflict: root.plugins-symbols-key-conflict;
+                                    symbols-needs-initial-key-confirm: root.plugins-symbols-needs-initial-key-confirm;
+                                    symbols-recommended-key: root.plugins-symbols-recommended-key;
                                     symbols-ownership-badge: root.plugins-symbols-ownership-badge;
                                     target-filename: root.plugins-target-filename;
                                     symbols-diagnostic: root.plugins-symbols-diagnostic;
@@ -1858,7 +2391,8 @@ export component SettingsApp inherits Window {
                                     reload-disk => { root.plugins-reload-disk(); }
                                     copy-path(v) => { root.copy-text(v); }
                                     symbols-enabled-toggled(en) => { root.plugins-symbols-enabled-toggled(en); }
-                                    symbols-key-selected(k) => { root.plugins-symbols-key-selected(k); }
+                                    enable-symbols-recommended => { root.plugins-enable-symbols-recommended(); }
+                                    open-shortcuts-symbol-key => { root.plugins-open-shortcuts-symbol-key(); }
                                     discard-other-edit-symbols => { root.plugins-discard-other-edit-symbols(); }
                                     discard-other-edit-plugins => { root.plugins-discard-other-edit-plugins(); }
                                     save-other-draft => { root.plugins-save-other-draft(); }
@@ -2068,6 +2602,13 @@ export component SettingsApp inherits Window {
                                 VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-deploy; enabled: root.can-apply-plugins; clicked => { root.plugins-apply(); } } }
                             }
 
+                            if in-shortcuts-view: HorizontalLayout {
+                                horizontal-stretch: 0;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; HareSecondaryButton { text: L10n.btn-undo; enabled: root.dirty-shortcuts && !root.global-busy && root.bg-enabled; clicked => { root.shortcuts-discard(); } } }
+                                VerticalLayout { alignment: center; HarePrimaryButton { text: L10n.btn-save-deploy; enabled: root.can-apply-shortcuts; clicked => { root.shortcuts-apply(); } } }
+                            }
+
                             if in-general-common: HorizontalLayout {
                                 horizontal-stretch: 0;
                                 spacing: 8px;
@@ -2181,6 +2722,13 @@ export component SettingsApp inherits Window {
                                 spacing: 8px;
                                 HareSecondaryButton { text: L10n.btn-undo; compact: true; enabled: root.dirty-plugins && !root.global-busy && root.bg-enabled; clicked => { root.plugins-discard(); } }
                                 HarePrimaryButton { text: L10n.btn-save-deploy; compact: true; enabled: root.can-apply-plugins; clicked => { root.plugins-apply(); } }
+                            }
+
+                            if in-shortcuts-view: HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                HareSecondaryButton { text: L10n.btn-undo; compact: true; enabled: root.dirty-shortcuts && !root.global-busy && root.bg-enabled; clicked => { root.shortcuts-discard(); } }
+                                HarePrimaryButton { text: L10n.btn-save-deploy; compact: true; enabled: root.can-apply-shortcuts; clicked => { root.shortcuts-apply(); } }
                             }
 
                             if in-general-common: HorizontalLayout {

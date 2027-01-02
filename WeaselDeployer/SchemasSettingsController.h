@@ -59,6 +59,9 @@ struct SchemasViewState {
 
   std::string hotkey_error_code;
   std::string hotkey_error_detail;
+  std::string alt_keys_error_schema;
+  int alt_keys_required_len = 0;
+  int alt_keys_actual_len = 0;
   std::string schema_search_query;
   std::string detail_schema_id;
 
@@ -116,10 +119,6 @@ class SchemasSettingsController {
 
   void ToggleSchema(const std::string& schema_id, bool enabled);
   void MoveEnabledSchema(const std::string& schema_id, int delta);
-  bool SetHotkeys(const std::vector<std::string>& hotkeys);
-  bool AddHotkey(const std::string& hotkey);
-  void RemoveHotkey(size_t index);
-  void ResetDefaultHotkeys();
   void SetPageSize(int page_size);
   bool ToggleSyncPageSizeSchema(const std::string& schema_id, bool sync);
   void SetSchemaSearchQuery(const std::string& query);
@@ -150,6 +149,7 @@ class SchemasSettingsController {
   void SyncLockFlags();
   void RebuildDerivedViews();
   void RevalidateHotkeysForEnabledDraft();
+  bool RevalidateAltSelectKeysForDraft();
   void SyncDirtyFlag(bool emit_callback = true);
   void RestoreDraftFromSnapshot();
   bool CheckUserDirDrift();
@@ -165,7 +165,6 @@ class SchemasSettingsController {
   std::string last_revision_;
   std::string active_draft_token_;
   bool schemas_modified_ = false;
-  bool hotkeys_modified_ = false;
   bool page_size_modified_ = false;
   bool last_emitted_dirty_ = false;
   SchemasViewState state_;

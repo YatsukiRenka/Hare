@@ -14,52 +14,19 @@
 #include "PluginsSettingsController.h"
 #include "SchemasSettingsController.h"
 #include "SettingsRime.h"
+#include "SettingsRoute.h"
 #include "SettingsWorker.h"
+#include "ShortcutsSettingsController.h"
 #include "SkinsSettingsController.h"
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace hare {
-
-enum class SettingsSection {
-  kCloudSync = 0,
-  kAppearance = 1,
-  kSchemas = 2,
-  kPlugins = 3,
-  kGeneral = 4,
-  kImport = 5,
-};
-
-enum class SettingsSubview {
-  kNone = 0,
-  kSchemasDictManagement = 1,
-  kAppearanceSkinsCatalog = 2,
-  kAppearanceSkinEditor = 3,
-  kGeneralAdvanced = 4,
-};
-
-struct SettingsRoute {
-  SettingsSection section = SettingsSection::kCloudSync;
-  SettingsSubview subview = SettingsSubview::kNone;
-  std::string target_schema_id;
-  std::string focus_item;
-
-  bool SameView(const SettingsRoute& other) const {
-    return section == other.section && subview == other.subview;
-  }
-  bool operator==(const SettingsRoute& other) const {
-    return section == other.section && subview == other.subview &&
-           target_schema_id == other.target_schema_id &&
-           focus_item == other.focus_item;
-  }
-  bool operator!=(const SettingsRoute& other) const {
-    return !(*this == other);
-  }
-};
 
 enum class CloseDecision {
   kAllowImmediate,
@@ -92,6 +59,8 @@ struct SettingsSessionCallbacks {
   // Phase 4 controller state observers & optional adapters.
   std::function<void(const GeneralViewState&)> on_general_changed;
   std::function<void(const ImportViewState&)> on_import_changed;
+  // Shortcuts workspace observer.
+  std::function<void(const ShortcutsViewState&)> on_shortcuts_changed;
   std::function<UserDirectoryResolution()> resolve_weasel_source_dir;
   std::optional<uint64_t> available_bytes_override_for_test;
   std::function<UINT()> get_window_dpi;
@@ -158,6 +127,7 @@ class SettingsSession {
   DictionaryController& Dictionary() { return dict_; }
   SchemasSettingsController& Schemas() { return schemas_; }
   PluginsSettingsController& Plugins() { return plugins_; }
+  ShortcutsSettingsController& Shortcuts() { return shortcuts_; }
   AppearanceSettingsController& Appearance() { return appearance_; }
   SkinsSettingsController& Skins() { return skins_; }
   GeneralSettingsController& General() { return general_; }
@@ -172,6 +142,11 @@ class SettingsSession {
   void SyncGeneralDirty();
   void InvalidateGeneralForTarget(std::optional<ConfigTarget> target,
                                   bool preserve_dirty_drafts);
+  void InvalidateShortcutsForTarget(const std::vector<ConfigTarget>& targets,
+                                    bool preserve_dirty_drafts);
+  bool EnsureRecoveryScanAsync();
+  void RegisterUnresolvedBatches(
+      const std::vector<UnresolvedBatchInfo>& batches);
   void TriggerLazyLoadForRoute();
   void EnterClosingSequence();
 
@@ -184,6 +159,7 @@ class SettingsSession {
   DictionaryController dict_;
   SchemasSettingsController schemas_;
   PluginsSettingsController plugins_;
+  ShortcutsSettingsController shortcuts_;
   AppearanceSettingsController appearance_;
   SkinsSettingsController skins_;
   GeneralSettingsController general_;
@@ -197,13 +173,17 @@ class SettingsSession {
   bool dict_auto_refreshed_ = false;
   bool schemas_auto_loaded_ = false;
   bool plugins_auto_loaded_ = false;
+  bool shortcuts_auto_loaded_ = false;
   bool appearance_auto_loaded_ = false;
   bool skins_auto_loaded_ = false;
   bool general_auto_loaded_ = false;
   bool advanced_auto_loaded_ = false;
   std::string pending_adv_schema_target_;
   bool import_auto_loaded_ = false;
+  bool recovery_scan_done_ = false;
+  bool recovery_scan_in_flight_ = false;
   bool shutdown_done_ = false;
+  std::shared_ptr<bool> alive_;
 };
 
 }  // namespace hare

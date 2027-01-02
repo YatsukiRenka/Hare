@@ -5,6 +5,7 @@
 
 #include "ImportDeployment.h"
 #include "SettingsRime.h"
+#include "SettingsRoute.h"
 #include "SettingsWorker.h"
 #include "UserDataImport.h"
 

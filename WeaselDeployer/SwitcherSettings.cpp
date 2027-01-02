@@ -1157,6 +1157,49 @@ SwitcherSnapshot ReadSwitcherSettings(RimeApi* rime,
 
   // Dependency fingerprint across enabled order, hotkeys, page_size,
   // Stage 8 expand_key bindings across schemas (H9), and default.custom.yaml SHA-256.
+  // Also record effective alternative_select_keys & page_size for cross-validation.
+  if (rime && RIME_PROVIDED(rime, config_open) &&
+      RIME_PROVIDED(rime, config_close) &&
+      RIME_PROVIDED(rime, config_get_string)) {
+    RimeConfigGuard def_cfg{rime};
+    if (rime->config_open("default", &def_cfg.cfg)) {
+      def_cfg.open = true;
+      char abuf[128] = {};
+      if (rime->config_get_string(&def_cfg.cfg, "menu/alternative_select_keys",
+                                  abuf, sizeof(abuf)) &&
+          abuf[0] != '\0') {
+        snap.global_alternative_select_keys = abuf;
+      }
+    }
+  }
+  if (rime && RIME_PROVIDED(rime, schema_open) &&
+      RIME_PROVIDED(rime, config_close)) {
+    for (const auto& sc : snap.schemas) {
+      if (!sc.source_available)
+        continue;
+      RimeConfigGuard sc_cfg{rime};
+      if (rime->schema_open(sc.schema_id.c_str(), &sc_cfg.cfg)) {
+        sc_cfg.open = true;
+        int eff_ps = snap.global_page_size;
+        if (RIME_PROVIDED(rime, config_get_int)) {
+          int v = 0;
+          if (rime->config_get_int(&sc_cfg.cfg, "menu/page_size", &v) && v > 0)
+            eff_ps = v;
+        }
+        snap.schema_effective_page_size[sc.schema_id] = eff_ps;
+        if (RIME_PROVIDED(rime, config_get_string)) {
+          char abuf[128] = {};
+          if (rime->config_get_string(&sc_cfg.cfg,
+                                      "menu/alternative_select_keys", abuf,
+                                      sizeof(abuf)) &&
+              abuf[0] != '\0') {
+            snap.schema_alternative_select_keys[sc.schema_id] = abuf;
+          }
+        }
+      }
+    }
+  }
+
   uint64_t fp = 14695981039346656037ULL;
   fp = Fnv1a64(fp, snap.default_custom_sha256);
   fp = Fnv1a64(fp, "|S:");
@@ -1381,6 +1424,43 @@ SwitcherPatchPlan PlanSwitcherChanges(
       yaml_plan.ops.push_back(
           PatchOp::SetPatchInt("menu/page_size", changes.page_size));
       plan.expected_page_size = changes.page_size;
+    }
+  }
+
+  // Cross-validate alternative_select_keys length >= effective page_size for
+  // every post-commit enabled schema (SPEC-shortcuts.md §3.4).
+  {
+    const std::vector<std::string>& post_enabled =
+        changes.update_schema_list ? changes.enabled_schema_ids
+                                   : snapshot.enabled_schema_ids;
+    const int next_global_ps =
+        changes.update_page_size ? changes.page_size : snapshot.global_page_size;
+    std::set<std::string> sync_set(changes.sync_page_size_schemas.begin(),
+                                   changes.sync_page_size_schemas.end());
+    std::map<std::string, int> ov_ps;
+    for (const auto& ov : snapshot.page_size_overrides) {
+      ov_ps[ov.schema_id] = ov.effective_page_size;
+    }
+    for (const auto& sid : post_enabled) {
+      int eff_ps = next_global_ps;
+      if (sync_set.count(sid) == 0) {
+        const auto oit = ov_ps.find(sid);
+        if (oit != ov_ps.end() && oit->second > 0) {
+          eff_ps = oit->second;
+        }
+      }
+      std::string alt_keys = snapshot.global_alternative_select_keys;
+      const auto ait = snapshot.schema_alternative_select_keys.find(sid);
+      if (ait != snapshot.schema_alternative_select_keys.end()) {
+        alt_keys = ait->second;
+      }
+      if (!alt_keys.empty() && static_cast<int>(alt_keys.size()) < eff_ps) {
+        plan.error_code = ConfigTransactionCode::kValidationFailed;
+        plan.diagnostic = "alternative_select_keys_too_short: " + sid +
+                          " (length " + std::to_string(alt_keys.size()) +
+                          " < page_size " + std::to_string(eff_ps) + ")";
+        return plan;
+      }
     }
   }
 
@@ -1839,6 +1919,7 @@ SwitcherApplyResult ExecuteSwitcherApplyTransaction(
         rb_req.expected_snapshot = rit->tx_res.published_snapshot;
         rb_req.expected_sha256 = rit->tx_res.published_sha256;
         rb_req.proposed_bytes = e->orig_bytes;
+        rb_req.skip_unresolved_batch_check = true;
         rb_req.verify_deployed = [e](RimeApi* r, std::string* err) {
           return VerifySchemaPageSizeState(r, e->schema_id, e->baseline_eff_ps,
                                            e->baseline_explicit_int, err);
@@ -1904,6 +1985,7 @@ SwitcherApplyResult ExecuteSwitcherApplyTransaction(
         rb_req.expected_snapshot = step1_res.published_snapshot;
         rb_req.expected_sha256 = step1_res.published_sha256;
         rb_req.proposed_bytes = orig_bytes;
+        rb_req.skip_unresolved_batch_check = true;
         rb_req.verify_deployed = verify_default_rollback;
         const auto rb_res = ExecuteSettingsTransaction(rb_req, rime, rb_hooks);
         if (!rb_res.Succeeded() || !rb_res.final_snapshot_matches_published) {

@@ -26,8 +26,13 @@
 #include "SettingsDeployment.h"
 #include "SettingsDescriptors.h"
 #include "SettingsRime.h"
+#include "SettingsRoute.h"
 #include "SettingsSession.h"
 #include "SettingsWorker.h"
+#include "ShortcutKeys.h"
+#include "ShortcutSettings.h"
+#include "ShortcutsSettingsController.h"
+#include "ShortcutYaml.h"
 #include "SkinPanel.h"
 #include "SkinStore.h"
 #include "SwitcherSettings.h"
@@ -347,6 +352,7 @@ bool RunResourcesAndWorkerCase(const fs::path& repo_root,
       "SchemasView.slint",
       "DictionaryView.slint",
       "PluginsView.slint",
+      "ShortcutsView.slint",
       "GeneralSettingsView.slint",
       "AdvancedEditorView.slint",
       "ImportView.slint",
@@ -370,10 +376,12 @@ bool RunResourcesAndWorkerCase(const fs::path& repo_root,
     const size_t p_app = app_slint.find("L10n.nav-appearance");
     const size_t p_sch = app_slint.find("L10n.nav-schemas");
     const size_t p_plg = app_slint.find("L10n.nav-plugins");
+    const size_t p_shortcuts = app_slint.find("L10n.nav-shortcuts");
     const size_t p_gen = app_slint.find("L10n.nav-general");
     const size_t p_imp = app_slint.find("L10n.nav-import");
     CHECK(p_cloud != std::string::npos && p_cloud < p_app && p_app < p_sch &&
-          p_sch < p_plg && p_plg < p_gen && p_gen < p_imp);
+          p_sch < p_plg && p_plg < p_shortcuts && p_shortcuts < p_gen &&
+          p_gen < p_imp);
   }
   CHECK(!fs::exists(repo_root / L"WeaselDeployer" / L"settings.html"));
 
@@ -3853,7 +3861,7 @@ bool RunDescriptorsSearchAndAdvancedTextCase(const fs::path& repo_root,
               "query '皮肤' must find skin workspace under appearance");
     CHECK_MSG(has_match("符号", "plugins", "symbols"),
               "query '符号' must find symbols in plugins");
-    CHECK_MSG(has_match("Shift", "general", "shift_l"),
+    CHECK_MSG(has_match("Shift", "shortcuts", "shift_l"),
               "query 'Shift' must find ascii_composer Shift setting");
     CHECK_MSG(has_match("声调", "general", "wx.tone"),
               "query '声调' must find contributed schema descriptor");
@@ -9853,6 +9861,4673 @@ bool RunSubcaseInChildProcess(const std::string& case_name,
   return wait == WAIT_OBJECT_0 && exit_code == 0;
 }
 
+// ============================================================================
+// Shortcuts Milestone A Real-librime Integration Cases (SPEC-shortcuts.md §10.1)
+// ============================================================================
+
+static constexpr const char* kBasicTableSchemaDict =
+    "---\n"
+    "name: sc_demo\n"
+    "version: \"1.0\"\n"
+    "sort: by_weight\n"
+    "...\n"
+    "甲\ta\t100\n"
+    "乙\ta\t90\n"
+    "丙\ta\t80\n"
+    "丁\ta\t70\n"
+    "戊\ta\t60\n"
+    "己\ta\t50\n"
+    "庚\ta\t40\n"
+    "辛\ta\t30\n"
+    "甲乙\tab\t100\n"
+    "巴\tb\t90\n"
+    "草\tc\t90\n"
+    "你好\tnihao\t100\n";
+
+void WriteMinimalShortcutsFixtures(const IsolatedEnv& env) {
+  WriteTextFile(env.shared_dir / L"key_bindings.yaml",
+                "emacs_editing:\n"
+                "  __append:\n"
+                "    - { when: composing, accept: Control+p, send: Up }\n"
+                "    - { when: composing, accept: Control+n, send: Down }\n"
+                "    - { when: composing, accept: Control+b, send: Left }\n"
+                "    - { when: composing, accept: Control+f, send: Right }\n"
+                "    - { when: composing, accept: Control+a, send: Home }\n"
+                "    - { when: composing, accept: Control+e, send: End }\n"
+                "    - { when: composing, accept: Control+d, send: Delete }\n"
+                "    - { when: composing, accept: Control+k, send: Shift+Delete }\n"
+                "    - { when: composing, accept: Control+h, send: BackSpace }\n"
+                "    - { when: composing, accept: Control+g, send: Escape }\n"
+                "    - { when: composing, accept: Control+bracketleft, send: Escape }\n"
+                "    - { when: composing, accept: Control+y, send: Page_Up }\n"
+                "    - { when: composing, accept: Alt+v, send: Page_Up }\n"
+                "    - { when: composing, accept: Control+v, send: Page_Down }\n"
+                "move_by_word_with_tab:\n"
+                "  __append:\n"
+                "    - { when: composing, accept: ISO_Left_Tab, send: Shift+Left }\n"
+                "    - { when: composing, accept: Shift+Tab, send: Shift+Left }\n"
+                "    - { when: composing, accept: Tab, send: Shift+Right }\n"
+                "paging_with_minus_equal:\n"
+                "  __append:\n"
+                "    - { when: has_menu, accept: minus, send: Page_Up }\n"
+                "    - { when: has_menu, accept: equal, send: Page_Down }\n"
+                "paging_with_comma_period:\n"
+                "  __append:\n"
+                "    - { when: paging, accept: comma, send: Page_Up }\n"
+                "    - { when: has_menu, accept: period, send: Page_Down }\n"
+                "paging_with_brackets:\n"
+                "  __append:\n"
+                "    - { when: paging, accept: bracketleft, send: Page_Up }\n"
+                "    - { when: has_menu, accept: bracketright, send: Page_Down }\n"
+                "numbered_mode_switch:\n"
+                "  __append:\n"
+                "    - { when: always, accept: Control+Shift+1, select: .next }\n"
+                "    - { when: always, accept: Control+Shift+2, toggle: ascii_mode }\n"
+                "    - { when: always, accept: Control+Shift+3, toggle: full_shape }\n"
+                "    - { when: always, accept: Control+Shift+exclam, select: .next }\n"
+                "    - { when: always, accept: Control+Shift+at, toggle: ascii_mode }\n"
+                "    - { when: always, accept: Control+Shift+numbersign, toggle: full_shape }\n"
+                "rotate_candidate_with_tab:\n"
+                "  ISO_Left_Tab: previous_candidate\n"
+                "  Shift+Tab: previous_candidate\n"
+                "  Tab: next_candidate\n");
+  WriteTextFile(env.shared_dir / L"default.yaml",
+                "config_version: '0.50'\n"
+                "schema_list:\n"
+                "  - schema: sc_alpha\n"
+                "  - schema: sc_beta\n"
+                "switcher:\n"
+                "  hotkeys:\n"
+                "    - Control+grave\n"
+                "    - F4\n"
+                "  save_options:\n"
+                "    - ascii_punct\n"
+                "    - full_shape\n"
+                "    - ascii_mode\n"
+                "menu:\n"
+                "  page_size: 4\n"
+                "key_binder:\n"
+                "  bindings:\n"
+                "    __patch:\n"
+                "      - key_bindings:/paging_with_minus_equal\n"
+                "      - key_bindings:/numbered_mode_switch\n"
+                "selector:\n"
+                "  __patch:\n"
+                "    bindings:\n"
+                "      __include: key_bindings:/rotate_candidate_with_tab\n"
+                "    linear/bindings:\n"
+                "      __include: key_bindings:/rotate_candidate_with_tab\n"
+                "    vertical/bindings:\n"
+                "      __include: key_bindings:/rotate_candidate_with_tab\n"
+                "    vertical/linear/bindings:\n"
+                "      __include: key_bindings:/rotate_candidate_with_tab\n"
+                "ascii_composer:\n"
+                "  good_old_caps_lock: true\n"
+                "  inline_uppercase: false\n"
+                "  inline_keypad: false\n"
+                "  switch_key:\n"
+                "    Shift_L: inline_ascii\n"
+                "    Shift_R: commit_text\n"
+                "    Control_L: noop\n"
+                "    Control_R: noop\n"
+                "    Caps_Lock: clear\n"
+                "    Eisu_toggle: clear\n");
+  WriteTextFile(env.shared_dir / L"weasel.yaml",
+                "config_version: '0.30'\n"
+                "style:\n"
+                "  paging_on_scroll: true\n");
+  WriteTextFile(env.shared_dir / L"sc_demo.dict.yaml", kBasicTableSchemaDict);
+  WriteTextFile(env.shared_dir / L"sc_alpha.schema.yaml",
+                "schema:\n"
+                "  schema_id: sc_alpha\n"
+                "  name: Alpha\n"
+                "switches:\n"
+                "  - name: ascii_mode\n"
+                "    reset: 0\n"
+                "    states: [ZH, EN]\n"
+                "  - name: full_shape\n"
+                "    states: [Half, Full]\n"
+                "  - name: ascii_punct\n"
+                "    states: [CN, EN]\n"
+                "  - options: [s2s, s2t, s2hk, s2tw]\n"
+                "    states: [S, T, HK, TW]\n"
+                "    reset: 0\n"
+                "engine:\n"
+                "  processors:\n"
+                "    - ascii_composer\n"
+                "    - key_binder\n"
+                "    - speller\n"
+                "    - selector\n"
+                "    - navigator\n"
+                "    - express_editor\n"
+                "  segmentors:\n"
+                "    - abc_segmentor\n"
+                "    - fallback_segmentor\n"
+                "  translators:\n"
+                "    - table_translator\n"
+                "speller:\n"
+                "  alphabet: abcdefghijklmnopqrstuvwxyz\n"
+                "translator:\n"
+                "  dictionary: sc_demo\n"
+                "  prism: sc_alpha\n"
+                "key_binder:\n"
+                "  import_preset: default\n"
+                "  extra_map:\n"
+                "    alpha: true\n"
+                "    beta: [1, 2]\n"
+                "  bindings:\n"
+                "    - { when: always, accept: Control+period, toggle: ascii_punct }\n");
+  WriteTextFile(env.shared_dir / L"sc_beta.schema.yaml",
+                "schema:\n"
+                "  schema_id: sc_beta\n"
+                "  name: Beta\n"
+                "switches:\n"
+                "  - name: ascii_mode\n"
+                "    reset: 0\n"
+                "    states: [ZH, EN]\n"
+                "  - name: ascii_punct\n"
+                "    states: [CN, EN]\n"
+                "engine:\n"
+                "  processors:\n"
+                "    - ascii_composer\n"
+                "    - key_binder\n"
+                "    - speller\n"
+                "    - selector\n"
+                "    - navigator\n"
+                "    - express_editor\n"
+                "  segmentors:\n"
+                "    - abc_segmentor\n"
+                "    - fallback_segmentor\n"
+                "  translators:\n"
+                "    - table_translator\n"
+                "speller:\n"
+                "  alphabet: abcdefghijklmnopqrstuvwxyz\n"
+                "translator:\n"
+                "  dictionary: sc_demo\n"
+                "  prism: sc_beta\n"
+                "key_binder:\n"
+                "  import_preset: default\n");
+}
+
+bool DeployShortcutsFixtures(LoadedRime& rime, const IsolatedEnv& env) {
+  RimeTraits traits = env.MakeTraits();
+  rime.api->setup(&traits);
+  rime.api->deployer_initialize(&traits);
+  if (!rime.api->deploy_config_file("default.yaml", "config_version"))
+    return false;
+  if (!rime.api->deploy_config_file("weasel.yaml", "config_version"))
+    return false;
+  return rime.api->run_task("workspace_update") != False;
+}
+
+bool RunShortcutsMergeSemanticsCase(const fs::path& repo_root,
+                                    const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_merge_semantics (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "shortcuts_merge_semantics"))
+    return false;
+  WriteMinimalShortcutsFixtures(env);
+
+  // Named preset + no-import + parent __include + explicit root __patch.
+  WriteTextFile(env.shared_dir / L"custom_preset.yaml",
+                "key_binder:\n"
+                "  bindings:\n"
+                "    - { when: always, accept: F9, toggle: ascii_punct }\n");
+  WriteTextFile(env.shared_dir / L"sc_named.schema.yaml",
+                "schema:\n"
+                "  schema_id: sc_named\n"
+                "  name: Named\n"
+                "engine:\n"
+                "  processors:\n"
+                "    - key_binder\n"
+                "    - speller\n"
+                "    - selector\n"
+                "    - express_editor\n"
+                "  segmentors: [abc_segmentor]\n"
+                "  translators: [table_translator]\n"
+                "translator:\n"
+                "  dictionary: sc_demo\n"
+                "  prism: sc_named\n"
+                "key_binder:\n"
+                "  import_preset: custom_preset\n"
+                "  bindings:\n"
+                "    - { when: always, accept: F10, toggle: full_shape }\n");
+  WriteTextFile(env.shared_dir / L"sc_child.schema.yaml",
+                "__include: sc_alpha.schema:/\n"
+                "__patch:\n"
+                "  - sc_child.custom:/patch?\n"
+                "schema:\n"
+                "  schema_id: sc_child\n"
+                "  name: Child\n"
+                "translator:\n"
+                "  prism: sc_child\n");
+  // Include sc_local_win and sc_no_custom before the single deploy pass so
+  // librime compiles all fixtures cleanly without re-initializing.
+  WriteTextFile(env.shared_dir / L"sc_local_win.schema.yaml",
+                "schema:\n"
+                "  schema_id: sc_local_win\n"
+                "  name: LocalWin\n"
+                "switches:\n"
+                "  - name: ascii_punct\n"
+                "    states: [CN, EN]\n"
+                "  - name: full_shape\n"
+                "    states: [Half, Full]\n"
+                "engine:\n"
+                "  processors: [ascii_composer, key_binder, speller, selector, express_editor]\n"
+                "  segmentors: [abc_segmentor]\n"
+                "  translators: [table_translator]\n"
+                "translator: { dictionary: sc_demo, prism: sc_local_win }\n"
+                "key_binder:\n"
+                "  import_preset: default\n"
+                "  bindings:\n"
+                "    - { when: always, accept: F5, toggle: full_shape }\n");
+  WriteTextFile(env.shared_dir / L"sc_no_custom.schema.yaml",
+                "__patch:\n"
+                "  - key_bindings:/emacs_editing\n"
+                "schema:\n"
+                "  schema_id: sc_no_custom\n"
+                "  name: NoCustom\n"
+                "engine: { processors: [key_binder, speller, selector, express_editor], segmentors: [abc_segmentor], translators: [table_translator] }\n"
+                "translator: { dictionary: sc_demo, prism: sc_no_custom }\n");
+  // Verify actual YAML null suppresses key_binder/import_preset in librime 1.19.0!
+  WriteTextFile(env.user_dir / L"default.custom.yaml",
+                "patch:\n"
+                "  schema_list:\n"
+                "    - { schema: sc_alpha }\n"
+                "    - { schema: sc_beta }\n"
+                "    - { schema: sc_named }\n"
+                "    - { schema: sc_child }\n"
+                "    - { schema: sc_local_win }\n"
+                "    - { schema: sc_no_custom }\n"
+                "  key_binder/bindings/+:\n"
+                "    - { when: always, accept: F7, toggle: ascii_punct }\n");
+  WriteTextFile(env.user_dir / L"sc_alpha.custom.yaml",
+                "patch:\n"
+                "  key_binder/import_preset: ~\n"
+                "  key_binder/bindings:\n"
+                "    - { when: always, accept: Control+period, toggle: ascii_punct }\n");
+  WriteTextFile(env.user_dir / L"sc_child.custom.yaml",
+                "patch:\n"
+                "  key_binder/bindings/+:\n"
+                "    - { when: always, accept: F6, toggle: full_shape }\n");
+
+  CHECK(DeployShortcutsFixtures(rime, env));
+  // Verify sc_alpha detached from default via YAML null (only 1 rule, NOT default prefix!).
+  RimeConfig cfg = {nullptr};
+  CHECK(rime.api->schema_open("sc_alpha", &cfg));
+  const size_t alpha_n = rime.api->config_list_size(&cfg, "key_binder/bindings");
+  rime.api->config_close(&cfg);
+  CHECK_MSG(alpha_n == 1u,
+            "YAML null import_preset must suppress default prefix; got " +
+                std::to_string(alpha_n));
+
+  // Verify sc_beta still inherits default + default.custom append (F7).
+  CHECK(rime.api->schema_open("sc_beta", &cfg));
+  const size_t beta_n = rime.api->config_list_size(&cfg, "key_binder/bindings");
+  rime.api->config_close(&cfg);
+  CHECK_MSG(beta_n == 9u,
+            "sc_beta must inherit 8 default rules + 1 appended F7; got " +
+                std::to_string(beta_n));
+
+  // Verify sc_named has custom_preset (F9) + local (F10).
+  CHECK(rime.api->schema_open("sc_named", &cfg));
+  const size_t named_n = rime.api->config_list_size(&cfg, "key_binder/bindings");
+  rime.api->config_close(&cfg);
+  CHECK(named_n == 2u);
+
+  // Verify sc_child inherited sc_alpha + explicit root __patch included sc_child.custom (F6).
+  CHECK(rime.api->schema_open("sc_child", &cfg));
+  const size_t child_n = rime.api->config_list_size(&cfg, "key_binder/bindings");
+  rime.api->config_close(&cfg);
+  CHECK_MSG(child_n >= 2u, "sc_child must include custom appended F6");
+
+  // ReadShortcutSettings must attribute sc_alpha, sc_beta, sc_named without writes.
+  hare::ShortcutReadRequest req;
+  req.user_dir = env.user_dir;
+  req.shared_dir = env.shared_dir;
+  const auto snap = hare::ReadShortcutSettings(rime.api, nullptr, req);
+  CHECK(snap.ok);
+  CHECK(snap.schemas.at("sc_alpha").import_preset_suppressed);
+  CHECK(snap.schemas.at("sc_alpha").effective_rules.size() == 1u);
+  CHECK(snap.schemas.at("sc_beta").effective_rules.size() == 9u);
+
+  // P1-09: Schema whose explicit __patch omits its custom.yaml MUST refuse write.
+  hare::ShortcutMutation bad_nc;
+  bad_nc.op = hare::ShortcutMutationOp::kAddRule;
+  bad_nc.target = {hare::ConfigTargetKind::kSchema, "sc_no_custom"};
+  bad_nc.schema_id = "sc_no_custom";
+  bad_nc.condition_text = "always";
+  bad_nc.key_text = "F6";
+  bad_nc.action_kind = hare::ShortcutActionKind::kToggle;
+  bad_nc.payload = "ascii_punct";
+  const auto nc_vr = hare::ValidateShortcutMutation(snap, {}, bad_nc);
+  CHECK_MSG(!nc_vr.ok && nc_vr.code == "custom_patch_not_included",
+            "Expected custom_patch_not_included refusal");
+
+  // P1-06: Global F5->ascii_punct MUST lose to sc_local_win local F5->full_shape!
+  {
+    hare::ShortcutDraftSet gd;
+    hare::ShortcutMutation gm;
+    gm.op = hare::ShortcutMutationOp::kAddRule;
+    gm.target = {hare::ConfigTargetKind::kDefault, ""};
+    gm.condition_text = "always";
+    gm.key_text = "F5";
+    gm.action_kind = hare::ShortcutActionKind::kToggle;
+    gm.payload = "ascii_punct";
+    gd[{hare::ConfigTargetKind::kDefault, ""}].mutations.push_back(gm);
+    const auto gproj = hare::ProjectShortcutDrafts(snap, gd);
+    const auto& lw_rules = gproj.schemas.at("sc_local_win").effective_rules;
+    std::string winner_payload;
+    for (const auto& r : lw_rules) {
+      if (r.event.canonical == "F5" && !r.shadowed)
+        winner_payload = r.action.payload;
+    }
+    CHECK_MSG(winner_payload == "full_shape",
+              "Preview must match librime order (local full_shape beats global "
+              "ascii_punct); got " + winner_payload);
+    // P1-07: Unconfirmed newly introduced rule_shadowed must block save as kError!
+    bool blocked_shadow = false;
+    for (const auto& c : gproj.conflicts) {
+      if (c.code == "rule_shadowed" && c.normalized_event == "F5" &&
+          c.severity == hare::ShortcutConflictSeverity::kError) {
+        blocked_shadow = true;
+      }
+    }
+    CHECK_MSG(blocked_shadow,
+              "Unconfirmed new rule_shadowed must be kError");
+    // Explicit override intent downgrades to kReview (allowed).
+    gd[{hare::ConfigTargetKind::kDefault, ""}].mutations[0].explicit_override_intent = true;
+    const auto gproj_ok = hare::ProjectShortcutDrafts(snap, gd);
+    bool err_after_intent = false;
+    for (const auto& c : gproj_ok.conflicts) {
+      if (c.code == "rule_shadowed" && c.normalized_event == "F5" &&
+          c.severity == hare::ShortcutConflictSeverity::kError) {
+        err_after_intent = true;
+      }
+    }
+    CHECK_MSG(!err_after_intent,
+              "explicit_override_intent must allow confirmed override");
+
+    // Partial paging preset (- / = when minus already present) must NOT duplicate minus!
+    hare::ShortcutDraftSet pd;
+    hare::ShortcutMutation pm;
+    pm.op = hare::ShortcutMutationOp::kSetPreset;
+    pm.target = {hare::ConfigTargetKind::kSchema, "sc_alpha"};
+    pm.schema_id = "sc_alpha";
+    pm.preset_id = hare::ShortcutPresetId::kPagingMinusEqual;
+    pm.bool_value = true;
+    pd[{hare::ConfigTargetKind::kSchema, "sc_alpha"}].mutations.push_back(pm);
+    const auto pproj = hare::ProjectShortcutDrafts(snap, pd);
+    int minus_cnt = 0;
+    int equal_cnt = 0;
+    for (const auto& r : pproj.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "minus" && !r.disabled_managed) ++minus_cnt;
+      if (r.event.canonical == "equal" && !r.disabled_managed) ++equal_cnt;
+    }
+    CHECK(equal_cnt == 1);
+    CHECK_MSG(minus_cnt == 1, "Partial preset must not duplicate minus");
+
+    // Actually deploy F5 global rule and confirm librime toggles full_shape (NOT ascii_punct)!
+    WriteTextFile(env.user_dir / L"default.custom.yaml",
+                  "patch:\n"
+                  "  schema_list:\n"
+                  "    - { schema: sc_local_win }\n"
+                  "  key_binder/bindings/+:\n"
+                  "    - { when: always, accept: F5, toggle: ascii_punct }\n");
+    CHECK(DeployShortcutsFixtures(rime, env));
+    RimeTraits traits = env.MakeTraits();
+    rime.api->finalize();
+    rime.api->setup(&traits);
+    rime.api->initialize(&traits);
+    const RimeSessionId sid = rime.api->create_session();
+    CHECK(sid != 0 && rime.api->select_schema(sid, "sc_local_win") != False);
+    rime.api->process_key(sid, 0xFFC2, 0);  // F5
+    CHECK(rime.api->get_option(sid, "full_shape"));
+    CHECK(!rime.api->get_option(sid, "ascii_punct"));
+    rime.api->destroy_session(sid);
+  }
+
+  rime.api->join_maintenance_thread();
+  rime.api->finalize();
+  std::cout << "[PASS] shortcuts_merge_semantics\n";
+  return true;
+}
+
+bool RunShortcutsEffectiveRulesCase(const fs::path& repo_root,
+                                    const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_effective_rules (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "shortcuts_effective_rules"))
+    return false;
+  WriteMinimalShortcutsFixtures(env);
+  WriteTextFile(env.user_dir / L"sc_alpha.custom.yaml",
+                "patch:\n"
+                "  key_binder/bindings/+:\n"
+                "    - { when: always, accept: Control+Shift+3, toggle: ascii_punct }\n"
+                "    - { when: always, accept: Control+Shift+numbersign, toggle: ascii_punct }\n"
+                "    - { when: always, accept: F8, toggle: s2t }\n"
+                "    - { when: always, accept: F9, set_option: s2tw }\n"
+                "    - { when: always, accept: F10, select: .next }\n"
+                "    - { when: always, accept: F11, select: sc_alpha }\n");
+  CHECK(DeployShortcutsFixtures(rime, env));
+
+  RimeTraits traits = env.MakeTraits();
+  rime.api->finalize();
+  rime.api->setup(&traits);
+  rime.api->initialize(&traits);
+  const RimeSessionId sid = rime.api->create_session();
+  CHECK(sid != 0);
+  CHECK(rime.api->select_schema(sid, "sc_alpha") != False);
+
+  // Control+period toggles ascii_punct.
+  CHECK(!rime.api->get_option(sid, "ascii_punct"));
+  rime.api->process_key(sid, 0x002E, 4);  // Control+period
+  CHECK(rime.api->get_option(sid, "ascii_punct"));
+
+  // Last-rule-wins: Control+Shift+3 toggles ascii_punct (NOT full_shape!).
+  CHECK(!rime.api->get_option(sid, "full_shape"));
+  rime.api->process_key(sid, '3', 5);  // Control+Shift+3
+  CHECK(!rime.api->get_option(sid, "ascii_punct"));
+  CHECK(!rime.api->get_option(sid, "full_shape"));
+
+  // Radio group: toggle: s2t cycles s2s -> s2t; set_option: s2tw selects s2tw.
+  rime.api->process_key(sid, 0xFFC5, 0);  // F8
+  CHECK(rime.api->get_option(sid, "s2t"));
+  rime.api->process_key(sid, 0xFFC6, 0);  // F9
+  CHECK(rime.api->get_option(sid, "s2tw"));
+
+  // select: .next switches sc_alpha -> sc_beta.
+  rime.api->process_key(sid, 0xFFC7, 0);  // F10
+  char sc_buf[64] = {};
+  CHECK(rime.api->get_current_schema(sid, sc_buf, sizeof(sc_buf)));
+  CHECK(std::string(sc_buf) == "sc_beta");
+
+  rime.api->destroy_session(sid);
+  rime.api->finalize();
+  std::cout << "[PASS] shortcuts_effective_rules\n";
+  return true;
+}
+
+bool RunShortcutsCandidateNavigationCase(const fs::path& repo_root,
+                                         const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_candidate_navigation (" << ArchName()
+            << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "shortcuts_candidate_navigation"))
+    return false;
+  WriteMinimalShortcutsFixtures(env);
+  WriteTextFile(env.user_dir / L"sc_alpha.custom.yaml",
+                "patch:\n"
+                "  menu/alternative_select_keys: \"6789\"\n"
+                "  menu/alternative_select_labels: [①, ②, ③, ④]\n"
+                "  key_binder/bindings/+:\n"
+                "    - { when: has_menu, accept: semicolon, send: \"7\" }\n");
+  CHECK(DeployShortcutsFixtures(rime, env));
+
+  RimeTraits traits = env.MakeTraits();
+  rime.api->finalize();
+  rime.api->setup(&traits);
+  rime.api->initialize(&traits);
+  const RimeSessionId sid = rime.api->create_session();
+  CHECK(sid != 0);
+  CHECK(rime.api->select_schema(sid, "sc_alpha") != False);
+
+  // Type 'a' -> menu with 8 candidates across 2 pages (page_size 4).
+  rime.api->process_key(sid, 'a', 0);
+  RimeContext ctx = {};
+  RIME_STRUCT_INIT(RimeContext, ctx);
+  CHECK(rime.api->get_context(sid, &ctx));
+  CHECK(ctx.menu.page_no == 0);
+  CHECK(ctx.menu.select_keys && std::string(ctx.menu.select_keys) == "6789");
+  rime.api->free_context(&ctx);
+
+  // Tab rotates highlight 0 -> 1; ISO_Left_Tab rotates 1 -> 0.
+  rime.api->process_key(sid, 0xFF09, 0);  // Tab
+  RIME_STRUCT_INIT(RimeContext, ctx);
+  CHECK(rime.api->get_context(sid, &ctx));
+  CHECK(ctx.menu.highlighted_candidate_index == 1);
+  rime.api->free_context(&ctx);
+  rime.api->process_key(sid, 0xFE20, 0);  // ISO_Left_Tab
+  RIME_STRUCT_INIT(RimeContext, ctx);
+  CHECK(rime.api->get_context(sid, &ctx));
+  CHECK(ctx.menu.highlighted_candidate_index == 0);
+  rime.api->free_context(&ctx);
+
+  // '=' advances to page 1; '-' returns to page 0.
+  rime.api->process_key(sid, '=', 0);
+  RIME_STRUCT_INIT(RimeContext, ctx);
+  CHECK(rime.api->get_context(sid, &ctx));
+  CHECK(ctx.menu.page_no == 1);
+  rime.api->free_context(&ctx);
+  rime.api->process_key(sid, '-', 0);
+  RIME_STRUCT_INIT(RimeContext, ctx);
+  CHECK(rime.api->get_context(sid, &ctx));
+  CHECK(ctx.menu.page_no == 0);
+  rime.api->free_context(&ctx);
+
+  // semicolon sends '7' -> selects 2nd candidate ("乙") under select_keys "6789"!
+  rime.api->process_key(sid, ';', 0);
+  RimeCommit commit = {};
+  RIME_STRUCT_INIT(RimeCommit, commit);
+  CHECK(rime.api->get_commit(sid, &commit));
+  CHECK(commit.text && std::string(commit.text) == "乙");
+  rime.api->free_commit(&commit);
+
+  // Cross-validation rejects page_size increase above alternative_select_keys length.
+  CHECK(!hare::ValidateAlternativeSelectKeys("678", 4).ok);
+  CHECK(hare::ValidateAlternativeSelectKeys("6789", 4).ok);
+  CHECK(!hare::ValidateAlternativeSelectKeys("6689", 4).ok);
+
+  rime.api->destroy_session(sid);
+  rime.api->finalize();
+  std::cout << "[PASS] shortcuts_candidate_navigation\n";
+  return true;
+}
+
+bool RunShortcutsAsciiComposerCase(const fs::path& repo_root,
+                                   const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_ascii_composer (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "shortcuts_ascii_composer"))
+    return false;
+  WriteMinimalShortcutsFixtures(env);
+  // Test Caps_Lock coercion warning & map-wide fallback preservation.
+  WriteTextFile(env.user_dir / L"sc_alpha.custom.yaml",
+                "patch:\n"
+                "  ascii_composer/switch_key:\n"
+                "    Shift_L: commit_code\n"
+                "    Caps_Lock: inline_ascii\n");
+  CHECK(DeployShortcutsFixtures(rime, env));
+
+  hare::ShortcutReadRequest rreq;
+  rreq.user_dir = env.user_dir;
+  rreq.shared_dir = env.shared_dir;
+  const auto snap = hare::ReadShortcutSettings(rime.api, nullptr, rreq);
+  CHECK(snap.ok);
+  CHECK(snap.schemas.at("sc_alpha").ascii_switch_keys.at("Shift_L") ==
+        "commit_code");
+  // Map-wide override suppresses default entries not listed.
+  CHECK(snap.schemas.at("sc_alpha").ascii_switch_keys.count("Shift_R") == 0u);
+  const auto proj = hare::ProjectShortcutDrafts(snap, {});
+  bool found_caps_warn = false;
+  for (const auto& c : proj.conflicts) {
+    if (c.code == "caps_lock_coerced" && c.schema_id == "sc_alpha")
+      found_caps_warn = true;
+  }
+  CHECK_MSG(found_caps_warn, "Caps_Lock inline_ascii must trigger review warning");
+
+  // New Caps_Lock edit rejects coerced value.
+  hare::ShortcutMutation bad_caps;
+  bad_caps.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+  bad_caps.target = {hare::ConfigTargetKind::kSchema, "sc_alpha"};
+  bad_caps.field_key = "Caps_Lock";
+  bad_caps.payload = "inline_ascii";
+  CHECK(!hare::ValidateShortcutMutation(snap, {}, bad_caps).ok);
+
+  // Real librime modifier tap test: press+release Shift_L toggles ascii_mode.
+  RimeTraits traits = env.MakeTraits();
+  rime.api->finalize();
+  rime.api->setup(&traits);
+  rime.api->initialize(&traits);
+  const RimeSessionId sid = rime.api->create_session();
+  CHECK(sid != 0);
+  CHECK(rime.api->select_schema(sid, "sc_alpha") != False);
+  CHECK(!rime.api->get_option(sid, "ascii_mode"));
+  rime.api->process_key(sid, 0xFFE1, 0);               // Shift_L press
+  rime.api->process_key(sid, 0xFFE1, (1 << 30));       // Shift_L release
+  CHECK(rime.api->get_option(sid, "ascii_mode"));
+
+  rime.api->destroy_session(sid);
+  rime.api->finalize();
+
+  // P1-05: Two consecutive schema-level ascii_composer/switch_key saves via
+  // PlanShortcutChanges + ExecuteShortcutApplyTransaction preserving unknown
+  // key and comment!
+  {
+    IsolatedEnv env2;
+    if (!env2.Init(repo_root, run_id, "shortcuts_ascii_consecutive"))
+      return false;
+    WriteMinimalShortcutsFixtures(env2);
+    WriteTextFile(env2.user_dir / L"sc_alpha.custom.yaml",
+                  "patch:\n"
+                  "  # keep ascii comment\n"
+                  "  ascii_composer/switch_key:\n"
+                  "    Custom_Key: clear\n"
+                  "    Shift_L: inline_ascii\n");
+    CHECK(DeployShortcutsFixtures(rime, env2));
+
+    auto make_hooks = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareAsciiConsec-" +
+          std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+
+    hare::ShortcutReadRequest rr;
+    rr.user_dir = env2.user_dir;
+    rr.shared_dir = env2.shared_dir;
+    auto snap1 = hare::ReadShortcutSettings(rime.api, nullptr, rr);
+    CHECK(snap1.ok);
+    const hare::ConfigTarget ct{hare::ConfigTargetKind::kSchema, "sc_alpha"};
+
+    hare::ShortcutApplyRequest req1;
+    req1.user_dir = env2.user_dir;
+    req1.shared_dir = env2.shared_dir;
+    req1.expected_dependency_fingerprint = snap1.combined_dependency_fingerprint;
+    req1.expected_snapshots[ct] = snap1.documents.at(ct).doc.file_snapshot;
+    req1.expected_sha256s[ct] = snap1.documents.at(ct).doc.sha256;
+    hare::ShortcutMutation m1;
+    m1.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+    m1.target = ct;
+    m1.schema_id = "sc_alpha";
+    m1.field_key = "Shift_L";
+    m1.payload = "commit_code";
+    req1.drafts[ct].mutations.push_back(m1);
+    const auto r1 = hare::ExecuteShortcutApplyTransaction(req1, rime.api,
+                                                          nullptr, make_hooks());
+    CHECK_MSG(r1.Succeeded() && r1.has_trusted_refresh, r1.diagnostic);
+
+    hare::ShortcutApplyRequest req2;
+    req2.user_dir = env2.user_dir;
+    req2.shared_dir = env2.shared_dir;
+    req2.expected_dependency_fingerprint =
+        r1.refreshed_snapshot.combined_dependency_fingerprint;
+    req2.expected_snapshots[ct] =
+        r1.refreshed_snapshot.documents.at(ct).doc.file_snapshot;
+    req2.expected_sha256s[ct] = r1.refreshed_snapshot.documents.at(ct).doc.sha256;
+    hare::ShortcutMutation m2;
+    m2.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+    m2.target = ct;
+    m2.schema_id = "sc_alpha";
+    m2.field_key = "Control_R";
+    m2.payload = "noop";
+    req2.drafts[ct].mutations.push_back(m2);
+    const auto r2 = hare::ExecuteShortcutApplyTransaction(req2, rime.api,
+                                                          nullptr, make_hooks());
+    CHECK_MSG(r2.Succeeded() && r2.has_trusted_refresh, r2.diagnostic);
+    const std::string saved =
+        ReadTextFile(env2.user_dir / L"sc_alpha.custom.yaml");
+    CHECK(saved.find("# keep ascii comment") != std::string::npos);
+    CHECK(saved.find("Custom_Key: clear") != std::string::npos);
+    CHECK(saved.find("Shift_L: commit_code") != std::string::npos);
+    CHECK(saved.find("Control_R: noop") != std::string::npos);
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  std::cout << "[PASS] shortcuts_ascii_composer\n";
+  return true;
+}
+
+bool RunShortcutsLosslessYamlCase(const fs::path& repo_root,
+                                  const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_lossless_yaml (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+
+  const std::string orig =
+      "\xEF\xBB\xBF# 头部注释\r\n"
+      "patch:\r\n"
+      "  # 保留的注释\r\n"
+      "  key_binder/bindings/+:\r\n"
+      "    - { when: composing, accept: F1, send: Escape } # inline\r\n"
+      "  unrelated_key: \"keep_me\"\r\n"
+      "hare_stage9:\r\n"
+      "  version: 1\r\n";
+
+  hare::ShortcutBindingItem add;
+  add.when = "always";
+  add.accept = "Control+period";
+  add.action = "toggle";
+  add.payload = "ascii_punct";
+
+  hare::ShortcutManagedMetadata meta;
+  meta.mode = hare::ShortcutManagedMode::kAppend;
+  meta.target = "sc_alpha.custom.yaml";
+  meta.base_fingerprint = "base_fp";
+  hare::ShortcutManagedEntry me;
+  me.id = "m1";
+  me.op = "add";
+  me.semantic_id = hare::ComputeBindingSemanticId(add.when, add.accept,
+                                                  add.action, add.payload);
+  me.accept = add.accept;
+  me.when = add.when;
+  me.action = add.action;
+  me.payload = add.payload;
+  meta.entries.push_back(me);
+
+  const auto app = hare::AppendShortcutBindingsLossless(
+      orig, hare::ConfigTargetKind::kSchema, {add}, &meta, rime.api);
+  CHECK_MSG(app.status == hare::PatchStatus::kOk && app.changed, app.diagnostic);
+  CHECK(app.patched_yaml.rfind("\xEF\xBB\xBF", 0) == 0);
+  CHECK(app.patched_yaml.find("# 头部注释\r\n") != std::string::npos);
+  CHECK(app.patched_yaml.find("# 保留的注释\r\n") != std::string::npos);
+  CHECK(app.patched_yaml.find("# inline") != std::string::npos);
+  CHECK(app.patched_yaml.find("unrelated_key: \"keep_me\"") != std::string::npos);
+  CHECK(app.patched_yaml.find("hare_stage9:") != std::string::npos);
+
+  const hare::ConfigTarget t{hare::ConfigTargetKind::kSchema, "sc_alpha"};
+  const auto parsed_meta = hare::ParseShortcutManagedMetadata(app.patched_yaml, t);
+  CHECK(parsed_meta.present && parsed_meta.valid && !parsed_meta.ownership_conflict);
+
+  // Tampering with managed binding triggers ownership_conflict.
+  std::string tampered = app.patched_yaml;
+  const size_t pos = tampered.find("ascii_punct");
+  CHECK(pos != std::string::npos);
+  tampered.replace(pos, 11u, "full_shape!");
+  const auto bad_meta = hare::ParseShortcutManagedMetadata(tampered, t);
+  CHECK(bad_meta.ownership_conflict);
+
+  // Restore inheritance removes hare_shortcuts metadata and restores EXACT
+  // original bytes (BOM, CRLF, comments, and user F1 rule)!
+  const auto restored =
+      hare::RestoreShortcutInheritance(app.patched_yaml, t, rime.api);
+  CHECK_MSG(restored.status == hare::PatchStatus::kOk, restored.diagnostic);
+  CHECK(restored.patched_yaml.find("hare_shortcuts:") == std::string::npos);
+  CHECK(restored.patched_yaml.find("unrelated_key: \"keep_me\"") !=
+        std::string::npos);
+  CHECK(restored.patched_yaml.find("accept: F1") != std::string::npos);
+  CHECK(restored.patched_yaml.find("# inline") != std::string::npos);
+  CHECK_MSG(restored.patched_yaml == orig,
+            "kAppend restore must match original bytes verbatim!\nGOT:\n" +
+                restored.patched_yaml + "\nWANT:\n" + orig);
+
+  // Also test existing direct `key_binder/bindings` list append + restore.
+  const std::string orig_direct =
+      "patch:\r\n"
+      "  key_binder/bindings:\r\n"
+      "    - { when: composing, accept: F1, send: Escape } # user\r\n";
+  const auto app_dir = hare::AppendShortcutBindingsLossless(
+      orig_direct, hare::ConfigTargetKind::kSchema, {add}, &meta, rime.api);
+  CHECK_MSG(app_dir.status == hare::PatchStatus::kOk && app_dir.changed,
+            app_dir.diagnostic);
+  CHECK(app_dir.patched_yaml.find("ascii_punct") != std::string::npos);
+  const auto rest_dir =
+      hare::RestoreShortcutInheritance(app_dir.patched_yaml, t, rime.api);
+  CHECK_MSG(rest_dir.status == hare::PatchStatus::kOk, rest_dir.diagnostic);
+  CHECK_MSG(rest_dir.patched_yaml == orig_direct,
+            "Direct-list append restore must match original bytes verbatim!");
+
+  // P1-02: Exercise PlanShortcutChanges + ExecuteShortcutApplyTransaction for
+  // kAddRule, kEditRule, kDisableRule, kRestoreRule, kDeleteRule, kRebaseProjection,
+  // and combined kRestoreInheritance + kSetSwitcherHotkeys!
+  {
+    IsolatedEnv env;
+    if (!env.Init(repo_root, run_id, "shortcuts_lossless_mutations"))
+      return false;
+    WriteMinimalShortcutsFixtures(env);
+    CHECK(DeployShortcutsFixtures(rime, env));
+    auto make_hooks = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareLosslessMut-" +
+          std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget ct{hare::ConfigTargetKind::kSchema, "sc_alpha"};
+    const hare::ConfigTarget def_t{hare::ConfigTargetKind::kDefault, ""};
+    hare::ShortcutReadRequest rr;
+    rr.user_dir = env.user_dir;
+    rr.shared_dir = env.shared_dir;
+
+    auto run_tx = [&](const hare::ShortcutSnapshot& s,
+                      const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks());
+    };
+
+    // 1. Add managed rule F6 -> full_shape
+    auto s0 = hare::ReadShortcutSettings(rime.api, nullptr, rr);
+    CHECK(s0.ok);
+    hare::ShortcutDraftSet d1;
+    hare::ShortcutMutation m_add;
+    m_add.op = hare::ShortcutMutationOp::kAddRule;
+    m_add.target = ct;
+    m_add.schema_id = "sc_alpha";
+    m_add.condition_text = "always";
+    m_add.key_text = "F6";
+    m_add.action_kind = hare::ShortcutActionKind::kToggle;
+    m_add.payload = "full_shape";
+    d1[ct].mutations.push_back(m_add);
+    auto r1 = run_tx(s0, d1);
+    CHECK_MSG(r1.Succeeded() && r1.has_trusted_refresh, r1.diagnostic);
+
+    // 2. Edit managed rule F6 -> F7 (ascii_mode)
+    std::string f6_id;
+    for (const auto& r : r1.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F6" && r.origin == hare::ShortcutOrigin::kHareManaged)
+        f6_id = r.id;
+    }
+    CHECK(!f6_id.empty());
+    hare::ShortcutDraftSet d2;
+    hare::ShortcutMutation m_edit = m_add;
+    m_edit.op = hare::ShortcutMutationOp::kEditRule;
+    m_edit.rule_id = f6_id;
+    m_edit.key_text = "F7";
+    m_edit.payload = "ascii_mode";
+    d2[ct].mutations.push_back(m_edit);
+    auto r2 = run_tx(r1.refreshed_snapshot, d2);
+    CHECK_MSG(r2.Succeeded() && r2.has_trusted_refresh, r2.diagnostic);
+
+    // 3. Disable managed rule F7
+    std::string f7_id;
+    for (const auto& r : r2.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F7" && r.origin == hare::ShortcutOrigin::kHareManaged)
+        f7_id = r.id;
+    }
+    CHECK(!f7_id.empty());
+    hare::ShortcutDraftSet d3;
+    hare::ShortcutMutation m_dis;
+    m_dis.op = hare::ShortcutMutationOp::kDisableRule;
+    m_dis.target = ct;
+    m_dis.schema_id = "sc_alpha";
+    m_dis.rule_id = f7_id;
+    d3[ct].mutations.push_back(m_dis);
+    auto r3 = run_tx(r2.refreshed_snapshot, d3);
+    CHECK_MSG(r3.Succeeded() && r3.has_trusted_refresh, r3.diagnostic);
+
+    // 4. Re-enable disabled managed rule F7 via kRestoreRule
+    std::string f7_dis_id;
+    for (const auto& r : r3.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F7" && r.disabled_managed)
+        f7_dis_id = r.id;
+    }
+    CHECK(!f7_dis_id.empty());
+    hare::ShortcutDraftSet d4;
+    hare::ShortcutMutation m_res;
+    m_res.op = hare::ShortcutMutationOp::kRestoreRule;
+    m_res.target = ct;
+    m_res.schema_id = "sc_alpha";
+    m_res.rule_id = f7_dis_id;
+    d4[ct].mutations.push_back(m_res);
+    auto r4 = run_tx(r3.refreshed_snapshot, d4);
+    CHECK_MSG(r4.Succeeded() && r4.has_trusted_refresh, r4.diagnostic);
+    bool f7_back = false;
+    for (const auto& r : r4.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F7" && !r.disabled_managed)
+        f7_back = true;
+    }
+    CHECK(f7_back);
+
+    // 5. Combined kRestoreInheritance + kAddRule on same target!
+    hare::ShortcutDraftSet d5;
+    hare::ShortcutMutation m_ri;
+    m_ri.op = hare::ShortcutMutationOp::kRestoreInheritance;
+    m_ri.target = ct;
+    m_ri.schema_id = "sc_alpha";
+    hare::ShortcutMutation m_f9 = m_add;
+    m_f9.key_text = "F9";
+    m_f9.payload = "full_shape";
+    d5[ct].mutations.push_back(m_ri);
+    d5[ct].mutations.push_back(m_f9);
+    auto r5 = run_tx(r4.refreshed_snapshot, d5);
+    CHECK_MSG(r5.Succeeded() && r5.has_trusted_refresh, r5.diagnostic);
+    bool saw_f7 = false, saw_f9 = false;
+    for (const auto& r : r5.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F7") saw_f7 = true;
+      if (r.event.canonical == "F9") saw_f9 = true;
+    }
+    CHECK(!saw_f7 && saw_f9);
+
+    // 6. Global projection + kRebaseProjection check
+    std::string def_minus_id;
+    for (const auto& r : r5.refreshed_snapshot.global.default_effective_rules) {
+      if (r.event.canonical == "minus")
+        def_minus_id = r.id;
+    }
+    CHECK(!def_minus_id.empty());
+    hare::ShortcutDraftSet d6;
+    hare::ShortcutMutation m_gd;
+    m_gd.op = hare::ShortcutMutationOp::kDisableRule;
+    m_gd.target = def_t;
+    m_gd.rule_id = def_minus_id;
+    m_gd.confirm_projection = true;
+    d6[def_t].mutations.push_back(m_gd);
+    auto r6 = run_tx(r5.refreshed_snapshot, d6);
+    CHECK_MSG(r6.Succeeded() && r6.has_trusted_refresh, r6.diagnostic);
+    hare::ShortcutDraftSet d7;
+    hare::ShortcutMutation m_rb;
+    m_rb.op = hare::ShortcutMutationOp::kRebaseProjection;
+    m_rb.target = def_t;
+    m_rb.confirm_projection = true;
+    d7[def_t].mutations.push_back(m_rb);
+    const auto p_rb =
+        hare::PlanShortcutChanges(r6.refreshed_snapshot, d7, rime.api);
+    CHECK_MSG(p_rb.ok, p_rb.diagnostic);
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  // R2-P1-01 + R2-P1-02 + R2-P1-03 + R2-P1-04: Run in a fresh finalized Rime
+  // instance bound to env_r2.
+  {
+    IsolatedEnv env_r2;
+    if (!env_r2.Init(repo_root, run_id, "shortcuts_r2_restore_rebase"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_r2);
+    WriteTextFile(
+        env_r2.user_dir / L"sc_alpha.custom.yaml",
+        "patch:\n  key_binder/bindings/+:\n"
+        "    - { when: composing, accept: F1, send: Escape } # user\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r2));
+    auto make_hooks2 = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareR2Restore-" + std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget ct{hare::ConfigTargetKind::kSchema, "sc_alpha"};
+    const hare::ConfigTarget def_t{hare::ConfigTargetKind::kDefault, ""};
+    hare::ShortcutReadRequest rr2;
+    rr2.user_dir = env_r2.user_dir;
+    rr2.shared_dir = env_r2.shared_dir;
+    auto tx2 = [&](const hare::ShortcutSnapshot& s,
+                   const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env_r2.user_dir;
+      req.shared_dir = env_r2.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks2());
+    };
+
+    auto snap0 = hare::ReadShortcutSettings(rime.api, nullptr, rr2);
+    CHECK(snap0.ok);
+    // Disable inherited `minus` on sc_alpha (triggers detached projection!)
+    std::string sc_minus_id;
+    for (const auto& r : snap0.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.origin == hare::ShortcutOrigin::kDefault) {
+        sc_minus_id = r.id;
+      }
+    }
+    CHECK(!sc_minus_id.empty());
+    hare::ShortcutDraftSet dd;
+    hare::ShortcutMutation m_det;
+    m_det.op = hare::ShortcutMutationOp::kDisableRule;
+    m_det.target = ct;
+    m_det.schema_id = "sc_alpha";
+    m_det.rule_id = sc_minus_id;
+    m_det.confirm_projection = true;
+    dd[ct].mutations.push_back(m_det);
+    auto res_det = tx2(snap0, dd);
+    CHECK_MSG(res_det.Succeeded() && res_det.has_trusted_refresh,
+              res_det.diagnostic);
+
+    // R2-P1-03: Upstream key_bindings.yaml + default.yaml change -> real
+    // kRebaseProjection!
+    std::string kb_yaml;
+    hare::ReadTargetFileSnapshot(env_r2.shared_dir / L"key_bindings.yaml",
+                                 &kb_yaml, nullptr);
+    const std::string anchor = "  __append:\n    - { when: always, accept: Control+Shift+1,";
+    const size_t ap = kb_yaml.find(anchor);
+    CHECK(ap != std::string::npos);
+    if (ap != std::string::npos) {
+      kb_yaml.insert(
+          ap + 12u,
+          "    - { when: always, accept: F10, toggle: full_shape }\n");
+      WriteTextFile(env_r2.shared_dir / L"key_bindings.yaml", kb_yaml);
+    }
+    std::string def_yaml;
+    hare::ReadTargetFileSnapshot(env_r2.shared_dir / L"default.yaml", &def_yaml,
+                                 nullptr);
+    WriteTextFile(env_r2.shared_dir / L"default.yaml",
+                  def_yaml + "\n# upstream drift\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r2));
+    auto snap_drift = hare::ReadShortcutSettings(rime.api, nullptr, rr2);
+    CHECK(snap_drift.ok && snap_drift.documents.at(ct).source_changed);
+    hare::ShortcutDraftSet drb;
+    hare::ShortcutMutation m_rebase;
+    m_rebase.op = hare::ShortcutMutationOp::kRebaseProjection;
+    m_rebase.target = ct;
+    m_rebase.schema_id = "sc_alpha";
+    m_rebase.confirm_projection = true;
+    drb[ct].mutations.push_back(m_rebase);
+    auto res_rb = tx2(snap_drift, drb);
+    CHECK_MSG(res_rb.Succeeded() && res_rb.has_trusted_refresh,
+              res_rb.diagnostic);
+    bool saw_f1 = false;
+    bool saw_f10 = false;
+    bool saw_minus = false;
+    for (const auto& r :
+         res_rb.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F1")
+        saw_f1 = true;
+      if (r.event.canonical == "F10")
+        saw_f10 = true;
+      if (r.event.canonical == "minus" && !r.disabled_managed)
+        saw_minus = true;
+    }
+    // R3-P1-01: Rebase preserves hand-written F1, includes upstream F10, and
+    // keeps excluded `minus` absent!
+    CHECK_MSG(saw_f1 && saw_f10 && !saw_minus,
+              "rebase expected F1=1 F10=1 minus=0");
+
+    // R2-P1-01 + R2-P1-02: Restore detached projection -> NO overlap error,
+    // hand-written F1 rule preserved in YAML AND real readback passes!
+    hare::ShortcutDraftSet drest;
+    hare::ShortcutMutation m_rst;
+    m_rst.op = hare::ShortcutMutationOp::kRestoreInheritance;
+    m_rst.target = ct;
+    m_rst.schema_id = "sc_alpha";
+    drest[ct].mutations.push_back(m_rst);
+    auto res_rst = tx2(res_rb.refreshed_snapshot, drest);
+    CHECK_MSG(res_rst.Succeeded() && res_rst.has_trusted_refresh,
+              res_rst.diagnostic);
+    std::string restored_bytes;
+    hare::ReadTargetFileSnapshot(env_r2.user_dir / L"sc_alpha.custom.yaml",
+                                 &restored_bytes, nullptr);
+    CHECK(restored_bytes.find("accept: F1") != std::string::npos);
+
+    // R2-P1-04: Simultaneous global (default.custom.yaml) + schema
+    // (sc_alpha.custom.yaml) rule add in ONE Apply while sc_alpha still
+    // inherits `default`!
+    hare::ShortcutDraftSet dboth;
+    hare::ShortcutMutation m_g;
+    m_g.op = hare::ShortcutMutationOp::kAddRule;
+    m_g.target = def_t;
+    m_g.condition_text = "always";
+    m_g.key_text = "F11";
+    m_g.action_kind = hare::ShortcutActionKind::kToggle;
+    m_g.payload = "ascii_punct";
+    hare::ShortcutMutation m_s;
+    m_s.op = hare::ShortcutMutationOp::kAddRule;
+    m_s.target = ct;
+    m_s.schema_id = "sc_alpha";
+    m_s.condition_text = "always";
+    m_s.key_text = "F12";
+    m_s.action_kind = hare::ShortcutActionKind::kToggle;
+    m_s.payload = "full_shape";
+    dboth[def_t].mutations.push_back(m_g);
+    dboth[ct].mutations.push_back(m_s);
+    auto res_both = tx2(res_rst.refreshed_snapshot, dboth);
+    CHECK_MSG(res_both.Succeeded() && res_both.has_trusted_refresh,
+              res_both.diagnostic);
+    bool saw_f11 = false, saw_f12 = false;
+    for (const auto& r :
+         res_both.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F11")
+        saw_f11 = true;
+      if (r.event.canonical == "F12")
+        saw_f12 = true;
+    }
+    CHECK(saw_f11 && saw_f12);
+
+    // R3-P1-03 + R4-P1-02: TRUE pre-existing `rule_shadowed` conflicts on
+    // sc_alpha (both default.yaml `minus` AND imported default.custom.yaml
+    // Hare-managed `F11`, each shadowed by a DIFFERENT local action!) must NOT
+    // falsely escalate to kError on an unrelated global rule add!
+    {
+      bool f11_is_managed_default = false;
+      for (const auto& r :
+           res_both.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+        if (r.event.canonical == "F11" &&
+            r.origin == hare::ShortcutOrigin::kHareManaged &&
+            r.source_path == "default.custom.yaml" &&
+            r.preset_origin == "default") {
+          f11_is_managed_default = true;
+        }
+      }
+      CHECK(f11_is_managed_default);
+
+      hare::ShortcutDraftSet d_pre;
+      hare::ShortcutMutation m_loc_minus;
+      m_loc_minus.op = hare::ShortcutMutationOp::kAddRule;
+      m_loc_minus.target = ct;
+      m_loc_minus.schema_id = "sc_alpha";
+      m_loc_minus.condition_text = "has_menu";
+      m_loc_minus.key_text = "minus";
+      m_loc_minus.action_kind = hare::ShortcutActionKind::kSend;
+      m_loc_minus.payload = "Page_Down";  // Differs from default's Page_Up!
+      m_loc_minus.explicit_override_intent = true;
+      hare::ShortcutMutation m_loc_f11;
+      m_loc_f11.op = hare::ShortcutMutationOp::kAddRule;
+      m_loc_f11.target = ct;
+      m_loc_f11.schema_id = "sc_alpha";
+      m_loc_f11.condition_text = "always";
+      m_loc_f11.key_text = "F11";
+      m_loc_f11.action_kind = hare::ShortcutActionKind::kToggle;
+      m_loc_f11.payload = "full_shape";  // Differs from F11 ascii_punct!
+      m_loc_f11.explicit_override_intent = true;
+      d_pre[ct].mutations.push_back(m_loc_minus);
+      d_pre[ct].mutations.push_back(m_loc_f11);
+      auto r_pre = tx2(res_both.refreshed_snapshot, d_pre);
+      CHECK_MSG(r_pre.Succeeded() && r_pre.has_trusted_refresh,
+                r_pre.diagnostic);
+
+      // Verify BOTH real baseline `rule_shadowed` conflicts exist!
+      const auto base_proj =
+          hare::ProjectShortcutDrafts(r_pre.refreshed_snapshot, {}, nullptr);
+      bool saw_minus_shadow = false;
+      bool saw_f11_shadow = false;
+      for (const auto& c : base_proj.conflicts) {
+        if (c.schema_id == "sc_alpha" && c.code == "rule_shadowed" &&
+            c.normalized_event == "minus" && c.condition_text == "has_menu") {
+          saw_minus_shadow = true;
+        }
+        if (c.schema_id == "sc_alpha" && c.code == "rule_shadowed" &&
+            c.normalized_event == "F11" && c.condition_text == "always") {
+          saw_f11_shadow = true;
+        }
+      }
+      CHECK_MSG(saw_minus_shadow && saw_f11_shadow,
+                "expected real rule_shadowed for both minus and F11");
+
+      hare::ShortcutDraftSet d_unrel;
+      hare::ShortcutMutation m_f3;
+      m_f3.op = hare::ShortcutMutationOp::kAddRule;
+      m_f3.target = def_t;
+      m_f3.condition_text = "always";
+      m_f3.key_text = "F3";
+      m_f3.action_kind = hare::ShortcutActionKind::kToggle;
+      m_f3.payload = "ascii_mode";
+      d_unrel[def_t].mutations.push_back(m_f3);
+      const auto unrel_proj = hare::ProjectShortcutDrafts(
+          r_pre.refreshed_snapshot, d_unrel, nullptr);
+      CHECK(!unrel_proj.has_new_error_conflict);
+      auto r_unrel = tx2(r_pre.refreshed_snapshot, d_unrel);
+      CHECK_MSG(r_unrel.Succeeded() && r_unrel.has_trusted_refresh,
+                r_unrel.diagnostic);
+      res_both = r_unrel;
+    }
+
+    // R3-P1-02: Schema inherited-disable drafted FIRST (using sc_alpha's
+    // baseline rule ID) + unrelated global rule addition saved in ONE batch!
+    {
+      std::string minus_id;
+      for (const auto& r :
+           res_both.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+        if (r.event.canonical == "minus" &&
+            r.origin == hare::ShortcutOrigin::kDefault) {
+          minus_id = r.id;
+          break;
+        }
+      }
+      CHECK(!minus_id.empty());
+      hare::ShortcutDraftSet d_cross;
+      hare::ShortcutMutation m_dis_inh;
+      m_dis_inh.op = hare::ShortcutMutationOp::kDisableRule;
+      m_dis_inh.target = ct;
+      m_dis_inh.schema_id = "sc_alpha";
+      m_dis_inh.rule_id = minus_id;
+      m_dis_inh.confirm_projection = true;
+      d_cross[ct].mutations.push_back(m_dis_inh);
+      hare::ShortcutMutation m_g2;
+      m_g2.op = hare::ShortcutMutationOp::kAddRule;
+      m_g2.target = def_t;
+      m_g2.condition_text = "always";
+      m_g2.key_text = "F2";
+      m_g2.action_kind = hare::ShortcutActionKind::kToggle;
+      m_g2.payload = "full_shape";
+      d_cross[def_t].mutations.push_back(m_g2);
+      auto r_cross = tx2(res_both.refreshed_snapshot, d_cross);
+      CHECK_MSG(r_cross.Succeeded() && r_cross.has_trusted_refresh,
+                r_cross.diagnostic);
+      // Restore sc_alpha inheritance so the subsequent R2-P1-03 inherited-rule
+      // edit test starts from an inheriting schema again.
+      hare::ShortcutDraftSet d_rst2;
+      hare::ShortcutMutation m_rst2;
+      m_rst2.op = hare::ShortcutMutationOp::kRestoreInheritance;
+      m_rst2.target = ct;
+      m_rst2.schema_id = "sc_alpha";
+      d_rst2[ct].mutations.push_back(m_rst2);
+      auto r_rst2 = tx2(r_cross.refreshed_snapshot, d_rst2);
+      CHECK_MSG(r_rst2.Succeeded() && r_rst2.has_trusted_refresh,
+                r_rst2.diagnostic);
+      res_both = r_rst2;
+    }
+
+    // R2-P1-03: Real inherited-rule kEditRule through
+    // ExecuteShortcutApplyTransaction!
+    std::string eq_id;
+    for (const auto& r :
+         res_both.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "equal" &&
+          r.origin == hare::ShortcutOrigin::kDefault) {
+        eq_id = r.id;
+      }
+    }
+    CHECK(!eq_id.empty());
+    hare::ShortcutDraftSet ded;
+    hare::ShortcutMutation m_ed_inh;
+    m_ed_inh.op = hare::ShortcutMutationOp::kEditRule;
+    m_ed_inh.target = ct;
+    m_ed_inh.schema_id = "sc_alpha";
+    m_ed_inh.rule_id = eq_id;
+    m_ed_inh.condition_text = "composing";
+    m_ed_inh.key_text = "bracketright";
+    m_ed_inh.action_kind = hare::ShortcutActionKind::kSend;
+    m_ed_inh.payload = "Page_Down";
+    m_ed_inh.confirm_projection = true;
+    ded[ct].mutations.push_back(m_ed_inh);
+    auto res_ed_inh = tx2(res_both.refreshed_snapshot, ded);
+    CHECK_MSG(res_ed_inh.Succeeded() && res_ed_inh.has_trusted_refresh,
+              res_ed_inh.diagnostic);
+    bool saw_repl = false;
+    for (const auto& r :
+         res_ed_inh.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "bracketright" &&
+          r.condition == hare::ShortcutCondition::kComposing &&
+          r.action.payload == "Page_Down") {
+        saw_repl = true;
+      }
+    }
+    CHECK(saw_repl);
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  // R4-P1-01 + R4-P1-02 (kLocalProjection boundary): Exact per-file occurrence
+  // attribution preserves hand-written `# user-keep` duplicate on managed
+  // delete, and kLocalProjection never duplicates imported default.custom.yaml
+  // Hare-managed rules!
+  {
+    IsolatedEnv env_r4;
+    if (!env_r4.Init(repo_root, run_id, "shortcuts_r4_dup_and_boundary"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_r4);
+    WriteTextFile(
+        env_r4.shared_dir / L"sc_alpha.schema.yaml",
+        "schema:\n  schema_id: sc_alpha\n  name: Alpha\n"
+        "switches:\n"
+        "  - name: ascii_mode\n    states: [CN, EN]\n"
+        "  - name: full_shape\n    states: [Half, Full]\n"
+        "  - name: ascii_punct\n    states: [CN, EN]\n"
+        "engine:\n"
+        "  processors: [ascii_composer, key_binder, speller, selector, "
+        "express_editor]\n"
+        "  segmentors: [abc_segmentor]\n"
+        "  translators: [table_translator]\n"
+        "translator: { dictionary: sc_demo, prism: sc_alpha }\n"
+        "key_binder:\n"
+        "  import_preset: default\n"
+        "  bindings:\n"
+        "    - { when: always, accept: F7, toggle: full_shape }\n");
+    WriteTextFile(
+        env_r4.user_dir / L"sc_alpha.custom.yaml",
+        "patch:\n  key_binder/bindings/+:\n"
+        "    - { when: always, accept: F1, send: Escape } # user-keep\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r4));
+    auto make_hooks4 = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareR4Dup-" + std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget ct{hare::ConfigTargetKind::kSchema, "sc_alpha"};
+    const hare::ConfigTarget def_t{hare::ConfigTargetKind::kDefault, ""};
+    hare::ShortcutReadRequest rr4;
+    rr4.user_dir = env_r4.user_dir;
+    rr4.shared_dir = env_r4.shared_dir;
+    auto tx4 = [&](const hare::ShortcutSnapshot& s,
+                   const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env_r4.user_dir;
+      req.shared_dir = env_r4.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks4());
+    };
+
+    auto s0 = hare::ReadShortcutSettings(rime.api, nullptr, rr4);
+    CHECK(s0.ok);
+    // Append semantically identical managed F1 rule alongside user-keep F1.
+    hare::ShortcutDraftSet d_add;
+    hare::ShortcutMutation m_f1;
+    m_f1.op = hare::ShortcutMutationOp::kAddRule;
+    m_f1.target = ct;
+    m_f1.schema_id = "sc_alpha";
+    m_f1.condition_text = "always";
+    m_f1.key_text = "F1";
+    m_f1.action_kind = hare::ShortcutActionKind::kSend;
+    m_f1.payload = "Escape";
+    d_add[ct].mutations.push_back(m_f1);
+    auto r_add = tx4(s0, d_add);
+    CHECK_MSG(r_add.Succeeded() && r_add.has_trusted_refresh, r_add.diagnostic);
+
+    std::vector<hare::ShortcutRule> f1_rules;
+    for (const auto& r :
+         r_add.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F1" && !r.disabled_managed)
+        f1_rules.push_back(r);
+    }
+    CHECK_MSG(f1_rules.size() == 2u, "expected 2 F1 rules");
+    CHECK(f1_rules[0].origin == hare::ShortcutOrigin::kUserCustom);
+    CHECK(f1_rules[1].origin == hare::ShortcutOrigin::kHareManaged);
+
+    // Delete managed F1 (occ 1) and verify `# user-keep` survives intact!
+    hare::ShortcutDraftSet d_del;
+    hare::ShortcutMutation m_del;
+    m_del.op = hare::ShortcutMutationOp::kDeleteRule;
+    m_del.target = ct;
+    m_del.schema_id = "sc_alpha";
+    m_del.rule_id = f1_rules[1].id;
+    d_del[ct].mutations.push_back(m_del);
+    auto r_del = tx4(r_add.refreshed_snapshot, d_del);
+    CHECK_MSG(r_del.Succeeded() && r_del.has_trusted_refresh, r_del.diagnostic);
+    std::string after_del_bytes;
+    hare::ReadTargetFileSnapshot(env_r4.user_dir / L"sc_alpha.custom.yaml",
+                                 &after_del_bytes, nullptr);
+    CHECK(after_del_bytes.find("# user-keep") != std::string::npos);
+    int remaining_f1 = 0;
+    for (const auto& r :
+         r_del.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F1" && !r.disabled_managed) {
+        CHECK(r.origin == hare::ShortcutOrigin::kUserCustom);
+        ++remaining_f1;
+      }
+    }
+    CHECK(remaining_f1 == 1);
+
+    // R4-P1-02: Add global Hare-managed F11, then disable schema-local F7
+    // (kLocalProjection) -> F11 must NOT be duplicated into sc_alpha.custom!
+    hare::ShortcutDraftSet d_g11;
+    hare::ShortcutMutation m_g11;
+    m_g11.op = hare::ShortcutMutationOp::kAddRule;
+    m_g11.target = def_t;
+    m_g11.condition_text = "always";
+    m_g11.key_text = "F11";
+    m_g11.action_kind = hare::ShortcutActionKind::kToggle;
+    m_g11.payload = "ascii_punct";
+    d_g11[def_t].mutations.push_back(m_g11);
+    auto r_g11 = tx4(r_del.refreshed_snapshot, d_g11);
+    CHECK_MSG(r_g11.Succeeded() && r_g11.has_trusted_refresh, r_g11.diagnostic);
+
+    std::string f7_id;
+    for (const auto& r :
+         r_g11.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F7" &&
+          r.origin == hare::ShortcutOrigin::kSchema) {
+        f7_id = r.id;
+      }
+    }
+    CHECK(!f7_id.empty());
+    hare::ShortcutDraftSet d_lp;
+    hare::ShortcutMutation m_dis_f7;
+    m_dis_f7.op = hare::ShortcutMutationOp::kDisableRule;
+    m_dis_f7.target = ct;
+    m_dis_f7.schema_id = "sc_alpha";
+    m_dis_f7.rule_id = f7_id;
+    m_dis_f7.confirm_projection = true;
+    d_lp[ct].mutations.push_back(m_dis_f7);
+    auto r_lp = tx4(r_g11.refreshed_snapshot, d_lp);
+    CHECK_MSG(r_lp.Succeeded() && r_lp.has_trusted_refresh, r_lp.diagnostic);
+    std::string lp_bytes;
+    hare::ReadTargetFileSnapshot(env_r4.user_dir / L"sc_alpha.custom.yaml",
+                                 &lp_bytes, nullptr);
+    CHECK(lp_bytes.find("accept: F11") == std::string::npos);
+    int f11_count = 0;
+    for (const auto& r :
+         r_lp.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F11" && !r.disabled_managed) {
+        CHECK(r.origin == hare::ShortcutOrigin::kHareManaged);
+        CHECK(r.preset_origin == "default");
+        ++f11_count;
+      }
+    }
+    CHECK(f11_count == 1);
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  // Wave R5 (R5-P1-01, R5-P1-02, R5-P1-03, R5-P2-01): Real-librime production
+  // transaction regressions for projection delete/disable+rebase, restore
+  // without duplication, schema-local __include boundary, and unified source
+  // fingerprint parity with default.custom.yaml!
+  {
+    IsolatedEnv env_r5;
+    if (!env_r5.Init(repo_root, run_id, "shortcuts_r5_wave"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_r5);
+    WriteTextFile(
+        env_r5.shared_dir / L"local_frag.yaml",
+        "local_binds:\n"
+        "  - { when: always, accept: F5, toggle: full_shape }\n");
+    WriteTextFile(
+        env_r5.shared_dir / L"sc_beta.schema.yaml",
+        "schema:\n  schema_id: sc_beta\n  name: Beta\n"
+        "switches:\n"
+        "  - name: ascii_mode\n    states: [CN, EN]\n"
+        "  - name: full_shape\n    states: [Half, Full]\n"
+        "  - name: ascii_punct\n    states: [CN, EN]\n"
+        "engine:\n"
+        "  processors: [ascii_composer, key_binder, speller, selector, "
+        "express_editor]\n"
+        "  segmentors: [abc_segmentor]\n"
+        "  translators: [table_translator]\n"
+        "translator: { dictionary: sc_demo, prism: sc_beta }\n"
+        "key_binder:\n  import_preset: default\n");
+    WriteTextFile(
+        env_r5.shared_dir / L"sc_inc.schema.yaml",
+        "schema:\n  schema_id: sc_inc\n  name: IncludedLocal\n"
+        "switches:\n"
+        "  - name: ascii_mode\n    states: [CN, EN]\n"
+        "  - name: full_shape\n    states: [Half, Full]\n"
+        "  - name: ascii_punct\n    states: [CN, EN]\n"
+        "engine:\n"
+        "  processors: [ascii_composer, key_binder, speller, selector, "
+        "express_editor]\n"
+        "  segmentors: [abc_segmentor]\n"
+        "  translators: [table_translator]\n"
+        "translator: { dictionary: sc_demo, prism: sc_inc }\n"
+        "key_binder:\n"
+        "  import_preset: default\n"
+        "  bindings:\n"
+        "    __include: local_frag:/local_binds\n"
+        "    __append:\n"
+        "      - { when: always, accept: F4, toggle: ascii_punct }\n");
+    WriteTextFile(env_r5.user_dir / L"default.custom.yaml",
+                  "patch:\n"
+                  "  schema_list:\n"
+                  "    - { schema: sc_alpha }\n"
+                  "    - { schema: sc_beta }\n"
+                  "    - { schema: sc_inc }\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r5));
+
+    auto make_hooks5 = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareR5Wave-" + std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget def_t{hare::ConfigTargetKind::kDefault, ""};
+    const hare::ConfigTarget alpha_t{hare::ConfigTargetKind::kSchema,
+                                     "sc_alpha"};
+    const hare::ConfigTarget beta_t{hare::ConfigTargetKind::kSchema, "sc_beta"};
+    const hare::ConfigTarget inc_t{hare::ConfigTargetKind::kSchema, "sc_inc"};
+    hare::ShortcutReadRequest rr5;
+    rr5.user_dir = env_r5.user_dir;
+    rr5.shared_dir = env_r5.shared_dir;
+    auto tx5 = [&](const hare::ShortcutSnapshot& s,
+                   const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env_r5.user_dir;
+      req.shared_dir = env_r5.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks5());
+    };
+    auto count_accept_in_file = [](const std::string& yaml,
+                                   const std::string& accept) {
+      const std::string needle = "accept: " + accept;
+      size_t count = 0;
+      size_t pos = 0;
+      while ((pos = yaml.find(needle, pos)) != std::string::npos) {
+        ++count;
+        pos += needle.size();
+      }
+      return count;
+    };
+
+    auto s0 = hare::ReadShortcutSettings(rime.api, nullptr, rr5);
+    CHECK(s0.ok);
+
+    // Add a Hare-managed rule to default.custom.yaml so R5-P2-01 verifies
+    // fingerprint parity when default.custom.yaml contains managed rules!
+    hare::ShortcutDraftSet d_g11;
+    hare::ShortcutMutation m_g11;
+    m_g11.op = hare::ShortcutMutationOp::kAddRule;
+    m_g11.target = def_t;
+    m_g11.condition_text = "always";
+    m_g11.key_text = "F11";
+    m_g11.action_kind = hare::ShortcutActionKind::kToggle;
+    m_g11.payload = "ascii_punct";
+    d_g11[def_t].mutations.push_back(m_g11);
+    auto r_g11 = tx5(s0, d_g11);
+    CHECK_MSG(r_g11.Succeeded() && r_g11.has_trusted_refresh, r_g11.diagnostic);
+
+    // --- R5-P1-01 + R5-P2-01 ---
+    // Disable inherited `minus` -> enter detached projection on sc_alpha.
+    std::string alpha_minus_id;
+    for (const auto& r :
+         r_g11.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.origin == hare::ShortcutOrigin::kDefault) {
+        alpha_minus_id = r.id;
+        break;
+      }
+    }
+    CHECK(!alpha_minus_id.empty());
+    hare::ShortcutDraftSet d_a_proj;
+    hare::ShortcutMutation m_a_dis;
+    m_a_dis.op = hare::ShortcutMutationOp::kDisableRule;
+    m_a_dis.target = alpha_t;
+    m_a_dis.schema_id = "sc_alpha";
+    m_a_dis.rule_id = alpha_minus_id;
+    m_a_dis.confirm_projection = true;
+    d_a_proj[alpha_t].mutations.push_back(m_a_dis);
+    auto r_a_proj = tx5(r_g11.refreshed_snapshot, d_a_proj);
+    CHECK_MSG(r_a_proj.Succeeded() && r_a_proj.has_trusted_refresh,
+              r_a_proj.diagnostic);
+
+    // Add 2 managed rules (#1: F8, #2: F9) inside detached projection.
+    hare::ShortcutDraftSet d_a_add2;
+    hare::ShortcutMutation m_f8;
+    m_f8.op = hare::ShortcutMutationOp::kAddRule;
+    m_f8.target = alpha_t;
+    m_f8.schema_id = "sc_alpha";
+    m_f8.condition_text = "always";
+    m_f8.key_text = "F8";
+    m_f8.action_kind = hare::ShortcutActionKind::kToggle;
+    m_f8.payload = "ascii_punct";
+    hare::ShortcutMutation m_f9 = m_f8;
+    m_f9.key_text = "F9";
+    m_f9.payload = "full_shape";
+    d_a_add2[alpha_t].mutations.push_back(m_f8);
+    d_a_add2[alpha_t].mutations.push_back(m_f9);
+    auto r_a_add2 = tx5(r_a_proj.refreshed_snapshot, d_a_add2);
+    CHECK_MSG(r_a_add2.Succeeded() && r_a_add2.has_trusted_refresh,
+              r_a_add2.diagnostic);
+
+    // Delete #1 (F8) and Disable #2 (F9) inside detached projection.
+    std::string f8_id, f9_id;
+    for (const auto& r :
+         r_a_add2.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.disabled_managed)
+        continue;
+      if (r.event.canonical == "F8" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged) {
+        f8_id = r.id;
+      }
+      if (r.event.canonical == "F9" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged) {
+        f9_id = r.id;
+      }
+    }
+    CHECK(!f8_id.empty() && !f9_id.empty());
+    hare::ShortcutDraftSet d_a_dd;
+    hare::ShortcutMutation m_del_f8;
+    m_del_f8.op = hare::ShortcutMutationOp::kDeleteRule;
+    m_del_f8.target = alpha_t;
+    m_del_f8.schema_id = "sc_alpha";
+    m_del_f8.rule_id = f8_id;
+    hare::ShortcutMutation m_dis_f9;
+    m_dis_f9.op = hare::ShortcutMutationOp::kDisableRule;
+    m_dis_f9.target = alpha_t;
+    m_dis_f9.schema_id = "sc_alpha";
+    m_dis_f9.rule_id = f9_id;
+    d_a_dd[alpha_t].mutations.push_back(m_del_f8);
+    d_a_dd[alpha_t].mutations.push_back(m_dis_f9);
+    auto r_a_dd = tx5(r_a_add2.refreshed_snapshot, d_a_dd);
+    CHECK_MSG(r_a_dd.Succeeded() && r_a_dd.has_trusted_refresh,
+              r_a_dd.diagnostic);
+
+    // Confirm metadata: F8 deleted, F9 disabled (enabled: false).
+    std::string alpha_dd_yaml;
+    hare::ReadTargetFileSnapshot(env_r5.user_dir / L"sc_alpha.custom.yaml",
+                                 &alpha_dd_yaml, nullptr);
+    const auto alpha_dd_meta =
+        hare::ParseShortcutManagedMetadata(alpha_dd_yaml, alpha_t);
+    bool meta_saw_f8 = false, meta_saw_f9_disabled = false;
+    for (const auto& me : alpha_dd_meta.entries) {
+      if (me.accept == "F8")
+        meta_saw_f8 = true;
+      if (me.accept == "F9" && !me.enabled)
+        meta_saw_f9_disabled = true;
+    }
+    CHECK(!meta_saw_f8 && meta_saw_f9_disabled);
+
+    // Upstream key_bindings.yaml + default.yaml change adds F10.
+    std::string kb_yaml5;
+    hare::ReadTargetFileSnapshot(env_r5.shared_dir / L"key_bindings.yaml",
+                                 &kb_yaml5, nullptr);
+    const std::string kb_anchor =
+        "  __append:\n    - { when: always, accept: Control+Shift+1,";
+    const size_t ap5 = kb_yaml5.find(kb_anchor);
+    CHECK(ap5 != std::string::npos);
+    if (ap5 != std::string::npos) {
+      kb_yaml5.insert(
+          ap5 + 12u,
+          "    - { when: always, accept: F10, toggle: ascii_mode }\n");
+      WriteTextFile(env_r5.shared_dir / L"key_bindings.yaml", kb_yaml5);
+    }
+    std::string def_yaml5;
+    hare::ReadTargetFileSnapshot(env_r5.shared_dir / L"default.yaml",
+                                 &def_yaml5, nullptr);
+    WriteTextFile(env_r5.shared_dir / L"default.yaml",
+                  def_yaml5 + "\n# r5-upstream-bump\n");
+    WriteTextFile(env_r5.user_dir / L"build" / L"default.yaml",
+                  "__build_info:\n  rime_version: '0.0.0'\n");
+    CHECK(rime.api->deploy_config_file("default.yaml", "config_version") !=
+          False);
+    auto s_drift = hare::ReadShortcutSettings(rime.api, nullptr, rr5);
+    CHECK(s_drift.ok && s_drift.documents.at(alpha_t).source_changed);
+
+    // Rebase sc_alpha: F10 appears, minus stays absent, F8 stays deleted (NOT
+    // resurrected!), F9 stays disabled (NOT active!), and source_changed==false!
+    hare::ShortcutDraftSet d_rb;
+    hare::ShortcutMutation m_rb;
+    m_rb.op = hare::ShortcutMutationOp::kRebaseProjection;
+    m_rb.target = alpha_t;
+    m_rb.schema_id = "sc_alpha";
+    m_rb.confirm_projection = true;
+    d_rb[alpha_t].mutations.push_back(m_rb);
+    auto r_rb = tx5(s_drift, d_rb);
+    CHECK_MSG(r_rb.Succeeded() && r_rb.has_trusted_refresh, r_rb.diagnostic);
+
+    bool rb_f10 = false, rb_minus = false, rb_f8 = false;
+    bool rb_f9_active = false, rb_f9_disabled = false;
+    for (const auto& r :
+         r_rb.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F10" && !r.disabled_managed)
+        rb_f10 = true;
+      if (r.event.canonical == "minus" && !r.disabled_managed)
+        rb_minus = true;
+      if (r.event.canonical == "F8")
+        rb_f8 = true;
+      if (r.event.canonical == "F9") {
+        if (r.disabled_managed)
+          rb_f9_disabled = true;
+        else
+          rb_f9_active = true;
+      }
+    }
+    CHECK_MSG(rb_f10 && !rb_minus && !rb_f8 && !rb_f9_active && rb_f9_disabled,
+              "R5-P1-01 rebase check failed");
+
+    // R5-P2-01: Immediate re-read right after Rebase (with F11 still in
+    // default.custom.yaml) strictly yields source_changed == false!
+    auto s_post_rb = hare::ReadShortcutSettings(rime.api, nullptr, rr5);
+    CHECK_MSG(s_post_rb.ok && !s_post_rb.documents.at(alpha_t).source_changed,
+              "R5-P2-01 expected source_changed=false right after rebase");
+
+    // Adding F12 to default.custom.yaml flips source_changed back to true!
+    hare::ShortcutDraftSet d_g12;
+    hare::ShortcutMutation m_g12 = m_g11;
+    m_g12.key_text = "F12";
+    m_g12.payload = "full_shape";
+    d_g12[def_t].mutations.push_back(m_g12);
+    auto r_g12 = tx5(s_post_rb, d_g12);
+    CHECK_MSG(r_g12.Succeeded() && r_g12.has_trusted_refresh, r_g12.diagnostic);
+    CHECK(r_g12.refreshed_snapshot.documents.at(alpha_t).source_changed);
+
+    // --- R5-P1-02 ---
+    // sc_beta: Add managed F6 -> Disable F6 -> Enter detached projection ->
+    // Re-enable F6 -> assert strict readback PASS & EXACTLY 1 occurrence!
+    {
+      hare::ShortcutDraftSet d_b_add;
+      hare::ShortcutMutation m_f6;
+      m_f6.op = hare::ShortcutMutationOp::kAddRule;
+      m_f6.target = beta_t;
+      m_f6.schema_id = "sc_beta";
+      m_f6.condition_text = "always";
+      m_f6.key_text = "F6";
+      m_f6.action_kind = hare::ShortcutActionKind::kToggle;
+      m_f6.payload = "ascii_punct";
+      d_b_add[beta_t].mutations.push_back(m_f6);
+      auto r_b_add = tx5(r_g12.refreshed_snapshot, d_b_add);
+      CHECK_MSG(r_b_add.Succeeded() && r_b_add.has_trusted_refresh,
+                r_b_add.diagnostic);
+
+      std::string b_f6_id;
+      for (const auto& r :
+           r_b_add.refreshed_snapshot.schemas.at("sc_beta").effective_rules) {
+        if (r.event.canonical == "F6" &&
+            r.origin == hare::ShortcutOrigin::kHareManaged) {
+          b_f6_id = r.id;
+        }
+      }
+      CHECK(!b_f6_id.empty());
+      hare::ShortcutDraftSet d_b_dis;
+      hare::ShortcutMutation m_b_dis;
+      m_b_dis.op = hare::ShortcutMutationOp::kDisableRule;
+      m_b_dis.target = beta_t;
+      m_b_dis.schema_id = "sc_beta";
+      m_b_dis.rule_id = b_f6_id;
+      d_b_dis[beta_t].mutations.push_back(m_b_dis);
+      auto r_b_dis = tx5(r_b_add.refreshed_snapshot, d_b_dis);
+      CHECK_MSG(r_b_dis.Succeeded() && r_b_dis.has_trusted_refresh,
+                r_b_dis.diagnostic);
+
+      std::string b_minus_id;
+      for (const auto& r :
+           r_b_dis.refreshed_snapshot.schemas.at("sc_beta").effective_rules) {
+        if (r.event.canonical == "minus" &&
+            r.origin == hare::ShortcutOrigin::kDefault) {
+          b_minus_id = r.id;
+          break;
+        }
+      }
+      CHECK(!b_minus_id.empty());
+      hare::ShortcutDraftSet d_b_proj;
+      hare::ShortcutMutation m_b_proj;
+      m_b_proj.op = hare::ShortcutMutationOp::kDisableRule;
+      m_b_proj.target = beta_t;
+      m_b_proj.schema_id = "sc_beta";
+      m_b_proj.rule_id = b_minus_id;
+      m_b_proj.confirm_projection = true;
+      d_b_proj[beta_t].mutations.push_back(m_b_proj);
+      auto r_b_proj = tx5(r_b_dis.refreshed_snapshot, d_b_proj);
+      CHECK_MSG(r_b_proj.Succeeded() && r_b_proj.has_trusted_refresh,
+                r_b_proj.diagnostic);
+
+      std::string b_f6_disabled_id;
+      for (const auto& r :
+           r_b_proj.refreshed_snapshot.schemas.at("sc_beta").effective_rules) {
+        if (r.event.canonical == "F6" && r.disabled_managed) {
+          b_f6_disabled_id = r.id;
+        }
+      }
+      CHECK(!b_f6_disabled_id.empty());
+      hare::ShortcutDraftSet d_b_rst;
+      hare::ShortcutMutation m_b_rst;
+      m_b_rst.op = hare::ShortcutMutationOp::kRestoreRule;
+      m_b_rst.target = beta_t;
+      m_b_rst.schema_id = "sc_beta";
+      m_b_rst.rule_id = b_f6_disabled_id;
+      d_b_rst[beta_t].mutations.push_back(m_b_rst);
+      auto r_b_rst = tx5(r_b_proj.refreshed_snapshot, d_b_rst);
+      CHECK_MSG(r_b_rst.Succeeded() && r_b_rst.has_trusted_refresh,
+                r_b_rst.diagnostic);
+
+      std::string beta_yaml;
+      hare::ReadTargetFileSnapshot(env_r5.user_dir / L"sc_beta.custom.yaml",
+                                   &beta_yaml, nullptr);
+      CHECK_MSG(count_accept_in_file(beta_yaml, "F6") == 1u,
+                "R5-P1-02 expected F6 once in sc_beta.custom.yaml");
+      int active_f6 = 0;
+      for (const auto& r :
+           r_b_rst.refreshed_snapshot.schemas.at("sc_beta").effective_rules) {
+        if (r.event.canonical == "F6" && !r.disabled_managed) {
+          CHECK(r.origin == hare::ShortcutOrigin::kHareManaged);
+          ++active_f6;
+        }
+      }
+      CHECK(active_f6 == 1);
+      r_g12 = r_b_rst;
+    }
+
+    // --- R5-P1-03 ---
+    // sc_inc: import_preset: default + schema-local __include fragment (F5) +
+    // schema-local __append rule (F4). Verify local projection keeps F5 and
+    // editing F5 stays in local_projection (NOT detached_projection)!
+    {
+      std::string inc_f4_id, inc_f5_id;
+      for (const auto& r :
+           r_g12.refreshed_snapshot.schemas.at("sc_inc").effective_rules) {
+        if (r.event.canonical == "F5") {
+          CHECK(r.origin == hare::ShortcutOrigin::kSchema);
+          CHECK(r.source_path == "local_frag.yaml");
+          CHECK(r.preset_origin.empty());
+          inc_f5_id = r.id;
+        }
+        if (r.event.canonical == "F4") {
+          inc_f4_id = r.id;
+        }
+      }
+      CHECK(!inc_f4_id.empty() && !inc_f5_id.empty());
+
+      // Disable F4 -> must enter local_projection and preserve F5!
+      hare::ShortcutDraftSet d_i_dis;
+      hare::ShortcutMutation m_i_dis;
+      m_i_dis.op = hare::ShortcutMutationOp::kDisableRule;
+      m_i_dis.target = inc_t;
+      m_i_dis.schema_id = "sc_inc";
+      m_i_dis.rule_id = inc_f4_id;
+      m_i_dis.confirm_projection = true;
+      d_i_dis[inc_t].mutations.push_back(m_i_dis);
+      auto r_i_dis = tx5(r_g12.refreshed_snapshot, d_i_dis);
+      CHECK_MSG(r_i_dis.Succeeded() && r_i_dis.has_trusted_refresh,
+                r_i_dis.diagnostic);
+      std::string inc_yaml1;
+      hare::ReadTargetFileSnapshot(env_r5.user_dir / L"sc_inc.custom.yaml",
+                                   &inc_yaml1, nullptr);
+      CHECK(inc_yaml1.find("mode: local_projection") != std::string::npos);
+      CHECK(inc_yaml1.find("import_preset") == std::string::npos);
+      CHECK(count_accept_in_file(inc_yaml1, "F5") == 1u);
+      CHECK(inc_yaml1.find("accept: F11") == std::string::npos);
+
+      // Edit F5 -> F7 -> must STAY in local_projection (not detached)!
+      std::string inc_f5_id2;
+      for (const auto& r :
+           r_i_dis.refreshed_snapshot.schemas.at("sc_inc").effective_rules) {
+        if (r.event.canonical == "F5" && !r.disabled_managed)
+          inc_f5_id2 = r.id;
+      }
+      CHECK(!inc_f5_id2.empty());
+      hare::ShortcutDraftSet d_i_ed;
+      hare::ShortcutMutation m_i_ed;
+      m_i_ed.op = hare::ShortcutMutationOp::kEditRule;
+      m_i_ed.target = inc_t;
+      m_i_ed.schema_id = "sc_inc";
+      m_i_ed.rule_id = inc_f5_id2;
+      m_i_ed.condition_text = "always";
+      m_i_ed.key_text = "F7";
+      m_i_ed.action_kind = hare::ShortcutActionKind::kToggle;
+      m_i_ed.payload = "full_shape";
+      m_i_ed.confirm_projection = true;
+      d_i_ed[inc_t].mutations.push_back(m_i_ed);
+      auto r_i_ed = tx5(r_i_dis.refreshed_snapshot, d_i_ed);
+      CHECK_MSG(r_i_ed.Succeeded() && r_i_ed.has_trusted_refresh,
+                r_i_ed.diagnostic);
+      std::string inc_yaml2;
+      hare::ReadTargetFileSnapshot(env_r5.user_dir / L"sc_inc.custom.yaml",
+                                   &inc_yaml2, nullptr);
+      CHECK(inc_yaml2.find("mode: local_projection") != std::string::npos);
+      CHECK(inc_yaml2.find("import_preset") == std::string::npos);
+      CHECK(count_accept_in_file(inc_yaml2, "F7") == 1u);
+      CHECK(inc_yaml2.find("accept: F11") == std::string::npos);
+      bool saw_f7 = false;
+      for (const auto& r :
+           r_i_ed.refreshed_snapshot.schemas.at("sc_inc").effective_rules) {
+        if (r.event.canonical == "F7" && !r.disabled_managed)
+          saw_f7 = true;
+      }
+      CHECK(saw_f7);
+    }
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  // Wave R6 (R6-P1-01, R6-P1-02, R6-P2-01): Real-librime production transaction
+  // regressions for same-batch [Rebase, Disable], per-source-bucket exclusion
+  // on duplicated default+local rule in local_projection, and same-batch
+  // [RestoreInheritance, AddRule] fingerprint parity!
+  {
+    IsolatedEnv env_r6;
+    if (!env_r6.Init(repo_root, run_id, "shortcuts_r6_wave"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_r6);
+    WriteTextFile(
+        env_r6.shared_dir / L"sc_dup_loc.schema.yaml",
+        "schema:\n  schema_id: sc_dup_loc\n  name: DupLocal\n"
+        "switches:\n"
+        "  - name: ascii_mode\n    states: [CN, EN]\n"
+        "  - name: full_shape\n    states: [Half, Full]\n"
+        "  - name: ascii_punct\n    states: [CN, EN]\n"
+        "engine:\n"
+        "  processors: [ascii_composer, key_binder, speller, selector, "
+        "express_editor]\n"
+        "  segmentors: [abc_segmentor]\n"
+        "  translators: [table_translator]\n"
+        "translator: { dictionary: sc_demo, prism: sc_dup_loc }\n"
+        "key_binder:\n"
+        "  import_preset: default\n"
+        "  bindings:\n"
+        "    - { when: has_menu, accept: minus, send: Page_Up }\n");
+    WriteTextFile(env_r6.user_dir / L"default.custom.yaml",
+                  "patch:\n"
+                  "  schema_list:\n"
+                  "    - { schema: sc_alpha }\n"
+                  "    - { schema: sc_dup_loc }\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r6));
+
+    auto make_hooks6 = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareR6Wave-" + std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget alpha_t{hare::ConfigTargetKind::kSchema,
+                                     "sc_alpha"};
+    const hare::ConfigTarget dup_t{hare::ConfigTargetKind::kSchema,
+                                   "sc_dup_loc"};
+    hare::ShortcutReadRequest rr6;
+    rr6.user_dir = env_r6.user_dir;
+    rr6.shared_dir = env_r6.shared_dir;
+    auto tx6 = [&](const hare::ShortcutSnapshot& s,
+                   const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env_r6.user_dir;
+      req.shared_dir = env_r6.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks6());
+    };
+    auto bump_upstream_key = [&](const std::string& accept,
+                                 const std::string& payload,
+                                 const char* comment) -> bool {
+      std::string kb_yaml;
+      hare::ReadTargetFileSnapshot(env_r6.shared_dir / L"key_bindings.yaml",
+                                   &kb_yaml, nullptr);
+      const std::string anchor = "numbered_mode_switch:\n  __append:\n";
+      const size_t ap = kb_yaml.find(anchor);
+      CHECK(ap != std::string::npos);
+      kb_yaml.insert(ap + anchor.size(),
+                     "    - { when: always, accept: " + accept +
+                         ", toggle: " + payload + " }\n");
+      WriteTextFile(env_r6.shared_dir / L"key_bindings.yaml", kb_yaml);
+      std::string def_yaml;
+      hare::ReadTargetFileSnapshot(env_r6.shared_dir / L"default.yaml",
+                                   &def_yaml, nullptr);
+      WriteTextFile(env_r6.shared_dir / L"default.yaml",
+                    def_yaml + "\n" + comment + "\n");
+      WriteTextFile(env_r6.user_dir / L"build" / L"default.yaml",
+                    "__build_info:\n  rime_version: '0.0.0'\n");
+      CHECK(rime.api->deploy_config_file("default.yaml", "config_version") !=
+            False);
+      CHECK(rime.api->run_task("workspace_update") != False);
+      return true;
+    };
+
+    auto s0 = hare::ReadShortcutSettings(rime.api, nullptr, rr6);
+    CHECK(s0.ok);
+
+    // --- R6-P1-01: Detached projection + managed F8 -> upstream #1 ->
+    // same batch [kRebaseProjection, kDisableRule(F8)] -> upstream #2 ->
+    // kRebaseProjection -> F8 stays disabled and NEVER resurrects! ---
+    std::string alpha_minus_id;
+    for (const auto& r : s0.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.origin == hare::ShortcutOrigin::kDefault) {
+        alpha_minus_id = r.id;
+        break;
+      }
+    }
+    CHECK(!alpha_minus_id.empty());
+    hare::ShortcutDraftSet d_det;
+    hare::ShortcutMutation m_det;
+    m_det.op = hare::ShortcutMutationOp::kDisableRule;
+    m_det.target = alpha_t;
+    m_det.schema_id = "sc_alpha";
+    m_det.rule_id = alpha_minus_id;
+    m_det.confirm_projection = true;
+    d_det[alpha_t].mutations.push_back(m_det);
+    auto r_det = tx6(s0, d_det);
+    CHECK_MSG(r_det.Succeeded() && r_det.has_trusted_refresh, r_det.diagnostic);
+
+    hare::ShortcutDraftSet d_f8;
+    hare::ShortcutMutation m_f8;
+    m_f8.op = hare::ShortcutMutationOp::kAddRule;
+    m_f8.target = alpha_t;
+    m_f8.schema_id = "sc_alpha";
+    m_f8.condition_text = "always";
+    m_f8.key_text = "F8";
+    m_f8.action_kind = hare::ShortcutActionKind::kToggle;
+    m_f8.payload = "ascii_punct";
+    d_f8[alpha_t].mutations.push_back(m_f8);
+    auto r_f8 = tx6(r_det.refreshed_snapshot, d_f8);
+    CHECK_MSG(r_f8.Succeeded() && r_f8.has_trusted_refresh, r_f8.diagnostic);
+
+    CHECK(bump_upstream_key("F10", "ascii_mode", "# r6-upstream-1"));
+    auto s_d1 = hare::ReadShortcutSettings(rime.api, nullptr, rr6);
+    CHECK(s_d1.ok && s_d1.documents.at(alpha_t).source_changed);
+
+    std::string f8_id;
+    for (const auto& r : s_d1.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F8" && !r.disabled_managed &&
+          r.origin == hare::ShortcutOrigin::kHareManaged) {
+        f8_id = r.id;
+      }
+    }
+    CHECK(!f8_id.empty());
+
+    hare::ShortcutDraftSet d_rb_dis;
+    hare::ShortcutMutation m_rb1;
+    m_rb1.op = hare::ShortcutMutationOp::kRebaseProjection;
+    m_rb1.target = alpha_t;
+    m_rb1.schema_id = "sc_alpha";
+    m_rb1.confirm_projection = true;
+    hare::ShortcutMutation m_dis_f8;
+    m_dis_f8.op = hare::ShortcutMutationOp::kDisableRule;
+    m_dis_f8.target = alpha_t;
+    m_dis_f8.schema_id = "sc_alpha";
+    m_dis_f8.rule_id = f8_id;
+    d_rb_dis[alpha_t].mutations.push_back(m_rb1);
+    d_rb_dis[alpha_t].mutations.push_back(m_dis_f8);
+    auto r_rb_dis = tx6(s_d1, d_rb_dis);
+    CHECK_MSG(r_rb_dis.Succeeded() && r_rb_dis.has_trusted_refresh,
+              r_rb_dis.diagnostic);
+
+    std::string alpha_yaml_mid;
+    hare::ReadTargetFileSnapshot(env_r6.user_dir / L"sc_alpha.custom.yaml",
+                                 &alpha_yaml_mid, nullptr);
+    const auto alpha_meta_mid =
+        hare::ParseShortcutManagedMetadata(alpha_yaml_mid, alpha_t);
+    bool f8_meta_disabled = false;
+    for (const auto& me : alpha_meta_mid.entries) {
+      if (me.accept == "F8" && !me.enabled)
+        f8_meta_disabled = true;
+    }
+    CHECK_MSG(f8_meta_disabled,
+              "R6-P1-01 expected F8 metadata disabled after [Rebase, Disable]");
+
+    CHECK(bump_upstream_key("F9", "full_shape", "# r6-upstream-2"));
+    auto s_d2 = hare::ReadShortcutSettings(rime.api, nullptr, rr6);
+    CHECK(s_d2.ok && s_d2.documents.at(alpha_t).source_changed);
+    hare::ShortcutDraftSet d_rb2;
+    d_rb2[alpha_t].mutations.push_back(m_rb1);
+    auto r_rb2 = tx6(s_d2, d_rb2);
+    CHECK_MSG(r_rb2.Succeeded() && r_rb2.has_trusted_refresh, r_rb2.diagnostic);
+    bool r6_f9 = false, r6_f10 = false, r6_minus = false;
+    bool r6_f8_active = false, r6_f8_disabled = false;
+    for (const auto& r :
+         r_rb2.refreshed_snapshot.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "F9" && !r.disabled_managed)
+        r6_f9 = true;
+      if (r.event.canonical == "F10" && !r.disabled_managed)
+        r6_f10 = true;
+      if (r.event.canonical == "minus" && !r.disabled_managed)
+        r6_minus = true;
+      if (r.event.canonical == "F8") {
+        if (r.disabled_managed)
+          r6_f8_disabled = true;
+        else
+          r6_f8_active = true;
+      }
+    }
+    CHECK_MSG(
+        r6_f9 && r6_f10 && !r6_minus && !r6_f8_active && r6_f8_disabled,
+        "R6-P1-01 F8 resurrected or upstream missing after 2nd rebase");
+
+    // --- R6-P2-01: Detached schema -> same batch [kRestoreInheritance,
+    // kAddRule(F6)] -> immediate re-read yields source_changed == false! ---
+    hare::ShortcutDraftSet d_rst_add;
+    hare::ShortcutMutation m_rst;
+    m_rst.op = hare::ShortcutMutationOp::kRestoreInheritance;
+    m_rst.target = alpha_t;
+    m_rst.schema_id = "sc_alpha";
+    hare::ShortcutMutation m_f6 = m_f8;
+    m_f6.key_text = "F6";
+    d_rst_add[alpha_t].mutations.push_back(m_rst);
+    d_rst_add[alpha_t].mutations.push_back(m_f6);
+    auto r_rst_add = tx6(r_rb2.refreshed_snapshot, d_rst_add);
+    CHECK_MSG(r_rst_add.Succeeded() && r_rst_add.has_trusted_refresh,
+              r_rst_add.diagnostic);
+    auto s_post_rst = hare::ReadShortcutSettings(rime.api, nullptr, rr6);
+    CHECK_MSG(s_post_rst.ok && !s_post_rst.documents.at(alpha_t).source_changed,
+              "R6-P2-01 expected source_changed=false after [Restore, Add]");
+    bool rst_minus = false, rst_f6 = false;
+    for (const auto& r :
+         s_post_rst.schemas.at("sc_alpha").effective_rules) {
+      if (r.event.canonical == "minus" && !r.disabled_managed)
+        rst_minus = true;
+      if (r.event.canonical == "F6" && !r.disabled_managed &&
+          r.origin == hare::ShortcutOrigin::kHareManaged) {
+        rst_f6 = true;
+      }
+    }
+    CHECK(rst_minus && rst_f6);
+
+    // --- R6-P1-02: Schema with import_preset: default + identical local
+    // `has_menu + minus -> Page_Up`: disable ONLY local copy (local_projection)
+    // -> upstream schema change -> Rebase -> local copy stays excluded! ---
+    int base_minus_cnt = 0;
+    std::string dup_loc_minus_id;
+    for (const auto& r :
+         s_post_rst.schemas.at("sc_dup_loc").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.condition == hare::ShortcutCondition::kHasMenu &&
+          r.action.payload == "Page_Up" && !r.disabled_managed) {
+        ++base_minus_cnt;
+        if (r.origin == hare::ShortcutOrigin::kSchema) {
+          dup_loc_minus_id = r.id;
+        }
+      }
+    }
+    CHECK(base_minus_cnt == 2 && !dup_loc_minus_id.empty());
+
+    hare::ShortcutDraftSet d_dup_dis;
+    hare::ShortcutMutation m_dup_dis;
+    m_dup_dis.op = hare::ShortcutMutationOp::kDisableRule;
+    m_dup_dis.target = dup_t;
+    m_dup_dis.schema_id = "sc_dup_loc";
+    m_dup_dis.rule_id = dup_loc_minus_id;
+    m_dup_dis.confirm_projection = true;
+    d_dup_dis[dup_t].mutations.push_back(m_dup_dis);
+    auto r_dup_dis = tx6(s_post_rst, d_dup_dis);
+    CHECK_MSG(r_dup_dis.Succeeded() && r_dup_dis.has_trusted_refresh,
+              r_dup_dis.diagnostic);
+
+    std::string dup_yaml1;
+    hare::ReadTargetFileSnapshot(env_r6.user_dir / L"sc_dup_loc.custom.yaml",
+                                 &dup_yaml1, nullptr);
+    CHECK(dup_yaml1.find("mode: local_projection") != std::string::npos);
+    const auto dup_meta1 =
+        hare::ParseShortcutManagedMetadata(dup_yaml1, dup_t);
+    CHECK(dup_meta1.excluded.size() == 1u &&
+          dup_meta1.excluded[0].source == "schema" &&
+          dup_meta1.excluded[0].occurrence == 0u);
+    int after_dis_minus_cnt = 0;
+    for (const auto& r :
+         r_dup_dis.refreshed_snapshot.schemas.at("sc_dup_loc").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.condition == hare::ShortcutCondition::kHasMenu &&
+          r.action.payload == "Page_Up" && !r.disabled_managed) {
+        CHECK(r.origin == hare::ShortcutOrigin::kDefault);
+        ++after_dis_minus_cnt;
+      }
+    }
+    CHECK(after_dis_minus_cnt == 1);
+
+    // Upstream change in sc_dup_loc.schema.yaml appends F7.
+    std::string dup_schema_yaml;
+    hare::ReadTargetFileSnapshot(env_r6.shared_dir / L"sc_dup_loc.schema.yaml",
+                                 &dup_schema_yaml, nullptr);
+    dup_schema_yaml += "    - { when: always, accept: F7, toggle: full_shape }\n";
+    WriteTextFile(env_r6.shared_dir / L"sc_dup_loc.schema.yaml",
+                  dup_schema_yaml);
+    WriteTextFile(env_r6.user_dir / L"build" / L"sc_dup_loc.schema.yaml",
+                  "__build_info:\n  rime_version: '0.0.0'\n");
+    CHECK(rime.api->run_task("workspace_update") != False);
+    auto s_dup_drift = hare::ReadShortcutSettings(rime.api, nullptr, rr6);
+    CHECK(s_dup_drift.ok && s_dup_drift.documents.at(dup_t).source_changed);
+
+    hare::ShortcutDraftSet d_dup_rb;
+    hare::ShortcutMutation m_dup_rb;
+    m_dup_rb.op = hare::ShortcutMutationOp::kRebaseProjection;
+    m_dup_rb.target = dup_t;
+    m_dup_rb.schema_id = "sc_dup_loc";
+    m_dup_rb.confirm_projection = true;
+    d_dup_rb[dup_t].mutations.push_back(m_dup_rb);
+    auto r_dup_rb = tx6(s_dup_drift, d_dup_rb);
+    CHECK_MSG(r_dup_rb.Succeeded() && r_dup_rb.has_trusted_refresh,
+              r_dup_rb.diagnostic);
+
+    std::string dup_yaml2;
+    hare::ReadTargetFileSnapshot(env_r6.user_dir / L"sc_dup_loc.custom.yaml",
+                                 &dup_yaml2, nullptr);
+    CHECK(dup_yaml2.find("mode: local_projection") != std::string::npos);
+    int after_rb_minus_cnt = 0;
+    bool dup_saw_f7 = false;
+    for (const auto& r :
+         r_dup_rb.refreshed_snapshot.schemas.at("sc_dup_loc").effective_rules) {
+      if (r.event.canonical == "F7" && !r.disabled_managed)
+        dup_saw_f7 = true;
+      if (r.event.canonical == "minus" &&
+          r.condition == hare::ShortcutCondition::kHasMenu &&
+          r.action.payload == "Page_Up" && !r.disabled_managed) {
+        CHECK(r.origin == hare::ShortcutOrigin::kDefault);
+        ++after_rb_minus_cnt;
+      }
+    }
+    CHECK_MSG(dup_saw_f7 && after_rb_minus_cnt == 1,
+              "R6-P1-02 excluded local minus reappeared after rebase");
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  // Wave R7 (R7-P1-01, R7-P1-02): Real-librime production transaction
+  // regressions for two-pass ID preservation against identical upstream rules,
+  // per-source-bucket exclusion restore on duplicated local rules, and exact
+  // full-ID restore among multiple disabled same-semantic managed entries!
+  {
+    IsolatedEnv env_r7;
+    if (!env_r7.Init(repo_root, run_id, "shortcuts_r7_wave"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_r7);
+    auto write_schema_r7 = [&](const char* sid, const char* body_bindings) {
+      WriteTextFile(
+          env_r7.shared_dir / (std::string(sid) + ".schema.yaml"),
+          std::string("schema:\n  schema_id: ") + sid +
+              "\n  name: " + sid +
+              "\nswitches:\n"
+              "  - name: ascii_mode\n    states: [CN, EN]\n"
+              "  - name: full_shape\n    states: [Half, Full]\n"
+              "  - name: ascii_punct\n    states: [CN, EN]\n"
+              "engine:\n"
+              "  processors: [ascii_composer, key_binder, speller, selector, "
+              "express_editor]\n"
+              "  segmentors: [abc_segmentor]\n"
+              "  translators: [table_translator]\n"
+              "translator: { dictionary: sc_demo, prism: " +
+              sid +
+              " }\n"
+              "key_binder:\n"
+              "  import_preset: default\n"
+              "  bindings:\n" +
+              body_bindings);
+    };
+    write_schema_r7("sc_r7_id",
+                    "    - { when: always, accept: F9, toggle: full_shape }\n");
+    write_schema_r7(
+        "sc_r7_dup2",
+        "    - { when: has_menu, accept: minus, send: Page_Up }\n"
+        "    - { when: has_menu, accept: minus, send: Page_Up }\n"
+        "    - { when: always, accept: F9, toggle: full_shape }\n");
+    write_schema_r7("sc_r7_mgr",
+                    "    - { when: always, accept: F9, toggle: full_shape }\n");
+    WriteTextFile(env_r7.user_dir / L"default.custom.yaml",
+                  "patch:\n"
+                  "  schema_list:\n"
+                  "    - { schema: sc_r7_id }\n"
+                  "    - { schema: sc_r7_dup2 }\n"
+                  "    - { schema: sc_r7_mgr }\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r7));
+
+    auto make_hooks7 = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareR7Wave-" + std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget r7_id_t{hare::ConfigTargetKind::kSchema,
+                                     "sc_r7_id"};
+    const hare::ConfigTarget r7_dup2_t{hare::ConfigTargetKind::kSchema,
+                                       "sc_r7_dup2"};
+    const hare::ConfigTarget r7_mgr_t{hare::ConfigTargetKind::kSchema,
+                                      "sc_r7_mgr"};
+    hare::ShortcutReadRequest rr7;
+    rr7.user_dir = env_r7.user_dir;
+    rr7.shared_dir = env_r7.shared_dir;
+    auto tx7 = [&](const hare::ShortcutSnapshot& s,
+                   const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env_r7.user_dir;
+      req.shared_dir = env_r7.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks7());
+    };
+    auto rebuild_schema_r7 = [&](const char* sid) -> bool {
+      WriteTextFile(env_r7.user_dir / L"build" /
+                        (std::string(sid) + ".schema.yaml"),
+                    "__build_info:\n  rime_version: '0.0.0'\n");
+      CHECK(rime.api->run_task("workspace_update") != False);
+      return true;
+    };
+
+    auto s7_0 = hare::ReadShortcutSettings(rime.api, nullptr, rr7);
+    CHECK(s7_0.ok);
+
+    // --- R7-P1-01: Detached projection with managed F8 -> upstream adds
+    // IDENTICAL F8 earlier -> same batch [kRebaseProjection,
+    // kDisableRule(orig_f8_id)] -> managed F8 disabled, upstream F8 active ->
+    // 2nd upstream change + Rebase -> managed F8 stays disabled! ---
+    std::string id_minus_id;
+    for (const auto& r : s7_0.schemas.at("sc_r7_id").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.origin == hare::ShortcutOrigin::kDefault) {
+        id_minus_id = r.id;
+        break;
+      }
+    }
+    CHECK(!id_minus_id.empty());
+    hare::ShortcutDraftSet d7_det;
+    hare::ShortcutMutation m7_det;
+    m7_det.op = hare::ShortcutMutationOp::kDisableRule;
+    m7_det.target = r7_id_t;
+    m7_det.schema_id = "sc_r7_id";
+    m7_det.rule_id = id_minus_id;
+    m7_det.confirm_projection = true;
+    d7_det[r7_id_t].mutations.push_back(m7_det);
+    auto r7_det = tx7(s7_0, d7_det);
+    CHECK_MSG(r7_det.Succeeded() && r7_det.has_trusted_refresh,
+              r7_det.diagnostic);
+
+    hare::ShortcutDraftSet d7_f8;
+    hare::ShortcutMutation m7_f8;
+    m7_f8.op = hare::ShortcutMutationOp::kAddRule;
+    m7_f8.target = r7_id_t;
+    m7_f8.schema_id = "sc_r7_id";
+    m7_f8.condition_text = "composing";
+    m7_f8.key_text = "F8";
+    m7_f8.action_kind = hare::ShortcutActionKind::kToggle;
+    m7_f8.payload = "ascii_punct";
+    d7_f8[r7_id_t].mutations.push_back(m7_f8);
+    auto r7_f8 = tx7(r7_det.refreshed_snapshot, d7_f8);
+    CHECK_MSG(r7_f8.Succeeded() && r7_f8.has_trusted_refresh, r7_f8.diagnostic);
+
+    // Upstream adds an IDENTICAL composing + F8 -> toggle: ascii_punct rule.
+    write_schema_r7(
+        "sc_r7_id",
+        "    - { when: always, accept: F9, toggle: full_shape }\n"
+        "    - { when: composing, accept: F8, toggle: ascii_punct }\n");
+    CHECK(rebuild_schema_r7("sc_r7_id"));
+    auto s7_d1 = hare::ReadShortcutSettings(rime.api, nullptr, rr7);
+    CHECK(s7_d1.ok && s7_d1.documents.at(r7_id_t).source_changed);
+    std::string orig_f8_id;
+    for (const auto& r : s7_d1.schemas.at("sc_r7_id").effective_rules) {
+      if (r.event.canonical == "F8" && !r.disabled_managed &&
+          r.origin == hare::ShortcutOrigin::kHareManaged) {
+        orig_f8_id = r.id;
+      }
+    }
+    CHECK(!orig_f8_id.empty());
+
+    hare::ShortcutDraftSet d7_rb_dis;
+    hare::ShortcutMutation m7_rb;
+    m7_rb.op = hare::ShortcutMutationOp::kRebaseProjection;
+    m7_rb.target = r7_id_t;
+    m7_rb.schema_id = "sc_r7_id";
+    m7_rb.confirm_projection = true;
+    hare::ShortcutMutation m7_dis_f8;
+    m7_dis_f8.op = hare::ShortcutMutationOp::kDisableRule;
+    m7_dis_f8.target = r7_id_t;
+    m7_dis_f8.schema_id = "sc_r7_id";
+    m7_dis_f8.rule_id = orig_f8_id;
+    d7_rb_dis[r7_id_t].mutations.push_back(m7_rb);
+    d7_rb_dis[r7_id_t].mutations.push_back(m7_dis_f8);
+    auto r7_rb_dis = tx7(s7_d1, d7_rb_dis);
+    CHECK_MSG(r7_rb_dis.Succeeded() && r7_rb_dis.has_trusted_refresh,
+              r7_rb_dis.diagnostic);
+
+    std::string r7_id_yaml1;
+    hare::ReadTargetFileSnapshot(env_r7.user_dir / L"sc_r7_id.custom.yaml",
+                                 &r7_id_yaml1, nullptr);
+    const auto r7_id_meta1 =
+        hare::ParseShortcutManagedMetadata(r7_id_yaml1, r7_id_t);
+    bool r7_f8_meta_disabled = false;
+    for (const auto& me : r7_id_meta1.entries) {
+      if (me.accept == "F8" && !me.enabled)
+        r7_f8_meta_disabled = true;
+    }
+    CHECK_MSG(r7_f8_meta_disabled,
+              "R7-P1-01 managed F8 metadata must be disabled after "
+              "[Rebase, Disable]");
+    int r7_f8_active1 = 0, r7_f8_disabled1 = 0;
+    for (const auto& r :
+         r7_rb_dis.refreshed_snapshot.schemas.at("sc_r7_id").effective_rules) {
+      if (r.event.canonical == "F8") {
+        if (r.disabled_managed)
+          ++r7_f8_disabled1;
+        else
+          ++r7_f8_active1;
+      }
+    }
+    CHECK_MSG(r7_f8_active1 == 1 && r7_f8_disabled1 == 1,
+              "R7-P1-01 expected 1 active upstream F8 + 1 disabled managed F8");
+
+    // 2nd upstream change (add F7) + Rebase: managed F8 MUST stay disabled!
+    write_schema_r7(
+        "sc_r7_id",
+        "    - { when: always, accept: F9, toggle: full_shape }\n"
+        "    - { when: composing, accept: F8, toggle: ascii_punct }\n"
+        "    - { when: always, accept: F7, toggle: full_shape }\n");
+    CHECK(rebuild_schema_r7("sc_r7_id"));
+    auto s7_d2 = hare::ReadShortcutSettings(rime.api, nullptr, rr7);
+    CHECK(s7_d2.ok && s7_d2.documents.at(r7_id_t).source_changed);
+    hare::ShortcutDraftSet d7_rb2;
+    d7_rb2[r7_id_t].mutations.push_back(m7_rb);
+    auto r7_rb2 = tx7(s7_d2, d7_rb2);
+    CHECK_MSG(r7_rb2.Succeeded() && r7_rb2.has_trusted_refresh,
+              r7_rb2.diagnostic);
+    int r7_f8_active2 = 0, r7_f8_disabled2 = 0;
+    bool r7_saw_f7 = false;
+    for (const auto& r :
+         r7_rb2.refreshed_snapshot.schemas.at("sc_r7_id").effective_rules) {
+      if (r.event.canonical == "F7" && !r.disabled_managed)
+        r7_saw_f7 = true;
+      if (r.event.canonical == "F8") {
+        if (r.disabled_managed)
+          ++r7_f8_disabled2;
+        else
+          ++r7_f8_active2;
+      }
+    }
+    CHECK_MSG(r7_saw_f7 && r7_f8_active2 == 1 && r7_f8_disabled2 == 1,
+              "R7-P1-01 managed F8 resurrected or upstream F7 missing");
+
+    // --- R7-P1-02 (excluded source): default minus->Page_Up + two identical
+    // local copies A (source-occ 0) & B (source-occ 1) -> disable both A & B ->
+    // restore ONLY A -> exclusion (schema, sem, 0) removed while (schema, sem,
+    // 1) stays -> Rebase keeps A active and B excluded! ---
+    std::vector<std::string> local_minus_ids;
+    for (const auto& r :
+         r7_rb2.refreshed_snapshot.schemas.at("sc_r7_dup2").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.condition == hare::ShortcutCondition::kHasMenu &&
+          r.action.payload == "Page_Up" &&
+          r.origin == hare::ShortcutOrigin::kSchema && !r.disabled_managed) {
+        local_minus_ids.push_back(r.id);
+      }
+    }
+    CHECK(local_minus_ids.size() == 2u);
+    hare::ShortcutDraftSet d7_dup2;
+    hare::ShortcutMutation m7_dis_a;
+    m7_dis_a.op = hare::ShortcutMutationOp::kDisableRule;
+    m7_dis_a.target = r7_dup2_t;
+    m7_dis_a.schema_id = "sc_r7_dup2";
+    m7_dis_a.rule_id = local_minus_ids[0];
+    m7_dis_a.confirm_projection = true;
+    hare::ShortcutMutation m7_dis_b = m7_dis_a;
+    m7_dis_b.rule_id = local_minus_ids[1];
+    hare::ShortcutMutation m7_rst_a;
+    m7_rst_a.op = hare::ShortcutMutationOp::kRestoreRule;
+    m7_rst_a.target = r7_dup2_t;
+    m7_rst_a.schema_id = "sc_r7_dup2";
+    m7_rst_a.rule_id = local_minus_ids[0];
+    d7_dup2[r7_dup2_t].mutations.push_back(m7_dis_a);
+    d7_dup2[r7_dup2_t].mutations.push_back(m7_dis_b);
+    d7_dup2[r7_dup2_t].mutations.push_back(m7_rst_a);
+    auto r7_dup2 = tx7(r7_rb2.refreshed_snapshot, d7_dup2);
+    CHECK_MSG(r7_dup2.Succeeded() && r7_dup2.has_trusted_refresh,
+              r7_dup2.diagnostic);
+
+    std::string r7_dup2_yaml;
+    hare::ReadTargetFileSnapshot(env_r7.user_dir / L"sc_r7_dup2.custom.yaml",
+                                 &r7_dup2_yaml, nullptr);
+    const auto r7_dup2_meta =
+        hare::ParseShortcutManagedMetadata(r7_dup2_yaml, r7_dup2_t);
+    CHECK_MSG(r7_dup2_meta.excluded.size() == 1u &&
+                  r7_dup2_meta.excluded[0].source == "schema" &&
+                  r7_dup2_meta.excluded[0].occurrence == 1u,
+              "R7-P1-02 expected ONLY exclusion (schema, sem, 1) to remain");
+    int dup2_active_minus = 0;
+    for (const auto& r :
+         r7_dup2.refreshed_snapshot.schemas.at("sc_r7_dup2").effective_rules) {
+      if (r.event.canonical == "minus" &&
+          r.condition == hare::ShortcutCondition::kHasMenu &&
+          r.action.payload == "Page_Up" && !r.disabled_managed) {
+        ++dup2_active_minus;
+      }
+    }
+    CHECK(dup2_active_minus == 2);
+
+    // Upstream change on sc_r7_dup2 + Rebase: A stays active, B stays excluded!
+    write_schema_r7(
+        "sc_r7_dup2",
+        "    - { when: has_menu, accept: minus, send: Page_Up }\n"
+        "    - { when: has_menu, accept: minus, send: Page_Up }\n"
+        "    - { when: always, accept: F9, toggle: full_shape }\n"
+        "    - { when: always, accept: F7, toggle: full_shape }\n");
+    CHECK(rebuild_schema_r7("sc_r7_dup2"));
+    auto s7_dup2_d = hare::ReadShortcutSettings(rime.api, nullptr, rr7);
+    CHECK(s7_dup2_d.ok && s7_dup2_d.documents.at(r7_dup2_t).source_changed);
+    hare::ShortcutDraftSet d7_dup2_rb;
+    hare::ShortcutMutation m7_dup2_rb;
+    m7_dup2_rb.op = hare::ShortcutMutationOp::kRebaseProjection;
+    m7_dup2_rb.target = r7_dup2_t;
+    m7_dup2_rb.schema_id = "sc_r7_dup2";
+    m7_dup2_rb.confirm_projection = true;
+    d7_dup2_rb[r7_dup2_t].mutations.push_back(m7_dup2_rb);
+    auto r7_dup2_rb = tx7(s7_dup2_d, d7_dup2_rb);
+    CHECK_MSG(r7_dup2_rb.Succeeded() && r7_dup2_rb.has_trusted_refresh,
+              r7_dup2_rb.diagnostic);
+    int dup2_rb_minus = 0;
+    bool dup2_rb_f7 = false;
+    for (const auto& r : r7_dup2_rb.refreshed_snapshot.schemas.at("sc_r7_dup2")
+                             .effective_rules) {
+      if (r.event.canonical == "F7" && !r.disabled_managed)
+        dup2_rb_f7 = true;
+      if (r.event.canonical == "minus" &&
+          r.condition == hare::ShortcutCondition::kHasMenu &&
+          r.action.payload == "Page_Up" && !r.disabled_managed) {
+        ++dup2_rb_minus;
+      }
+    }
+    CHECK_MSG(dup2_rb_f7 && dup2_rb_minus == 2,
+              "R7-P1-02 rebase must keep A active and B excluded");
+
+    // --- R7-P1-02 (disabled managed exact full-ID restore): add 2 identical
+    // managed F6 rules -> disable both -> restore 2nd one by exact full ID ->
+    // assert entry 0 stays disabled while entry 1 becomes enabled! ---
+    hare::ShortcutDraftSet d7_mgr_add;
+    hare::ShortcutMutation m7_f6;
+    m7_f6.op = hare::ShortcutMutationOp::kAddRule;
+    m7_f6.target = r7_mgr_t;
+    m7_f6.schema_id = "sc_r7_mgr";
+    m7_f6.condition_text = "composing";
+    m7_f6.key_text = "F6";
+    m7_f6.action_kind = hare::ShortcutActionKind::kToggle;
+    m7_f6.payload = "ascii_punct";
+    m7_f6.explicit_override_intent = true;
+    d7_mgr_add[r7_mgr_t].mutations.push_back(m7_f6);
+    d7_mgr_add[r7_mgr_t].mutations.push_back(m7_f6);
+    auto r7_mgr_add = tx7(r7_dup2_rb.refreshed_snapshot, d7_mgr_add);
+    CHECK_MSG(r7_mgr_add.Succeeded() && r7_mgr_add.has_trusted_refresh,
+              r7_mgr_add.diagnostic);
+    std::vector<std::string> mgr_f6_ids;
+    for (const auto& r :
+         r7_mgr_add.refreshed_snapshot.schemas.at("sc_r7_mgr").effective_rules) {
+      if (r.event.canonical == "F6" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        mgr_f6_ids.push_back(r.id);
+      }
+    }
+    CHECK(mgr_f6_ids.size() == 2u);
+    hare::ShortcutDraftSet d7_mgr_dis;
+    hare::ShortcutMutation m7_dis_f6_0;
+    m7_dis_f6_0.op = hare::ShortcutMutationOp::kDisableRule;
+    m7_dis_f6_0.target = r7_mgr_t;
+    m7_dis_f6_0.schema_id = "sc_r7_mgr";
+    m7_dis_f6_0.rule_id = mgr_f6_ids[0];
+    hare::ShortcutMutation m7_dis_f6_1 = m7_dis_f6_0;
+    m7_dis_f6_1.rule_id = mgr_f6_ids[1];
+    d7_mgr_dis[r7_mgr_t].mutations.push_back(m7_dis_f6_0);
+    d7_mgr_dis[r7_mgr_t].mutations.push_back(m7_dis_f6_1);
+    auto r7_mgr_dis = tx7(r7_mgr_add.refreshed_snapshot, d7_mgr_dis);
+    CHECK_MSG(r7_mgr_dis.Succeeded() && r7_mgr_dis.has_trusted_refresh,
+              r7_mgr_dis.diagnostic);
+
+    std::string r7_mgr_yaml1;
+    hare::ReadTargetFileSnapshot(env_r7.user_dir / L"sc_r7_mgr.custom.yaml",
+                                 &r7_mgr_yaml1, nullptr);
+    const auto r7_mgr_meta1 =
+        hare::ParseShortcutManagedMetadata(r7_mgr_yaml1, r7_mgr_t);
+    CHECK(r7_mgr_meta1.entries.size() == 2u &&
+          !r7_mgr_meta1.entries[0].enabled &&
+          !r7_mgr_meta1.entries[1].enabled);
+    const std::string id0 = r7_mgr_meta1.entries[0].id;
+    const std::string id1 = r7_mgr_meta1.entries[1].id;
+    hare::ShortcutDraftSet d7_mgr_rst;
+    hare::ShortcutMutation m7_rst_1;
+    m7_rst_1.op = hare::ShortcutMutationOp::kRestoreRule;
+    m7_rst_1.target = r7_mgr_t;
+    m7_rst_1.schema_id = "sc_r7_mgr";
+    m7_rst_1.rule_id = "disabled:" + id1;
+    d7_mgr_rst[r7_mgr_t].mutations.push_back(m7_rst_1);
+    auto r7_mgr_rst = tx7(r7_mgr_dis.refreshed_snapshot, d7_mgr_rst);
+    CHECK_MSG(r7_mgr_rst.Succeeded() && r7_mgr_rst.has_trusted_refresh,
+              r7_mgr_rst.diagnostic);
+    std::string r7_mgr_yaml2;
+    hare::ReadTargetFileSnapshot(env_r7.user_dir / L"sc_r7_mgr.custom.yaml",
+                                 &r7_mgr_yaml2, nullptr);
+    const auto r7_mgr_meta2 =
+        hare::ParseShortcutManagedMetadata(r7_mgr_yaml2, r7_mgr_t);
+    CHECK_MSG(r7_mgr_meta2.entries.size() == 2u, r7_mgr_yaml2);
+    bool got_id0_disabled = false, got_id1_enabled = false;
+    for (const auto& me : r7_mgr_meta2.entries) {
+      if (me.id == id0 && !me.enabled)
+        got_id0_disabled = true;
+      if (me.id == id1 && me.enabled)
+        got_id1_enabled = true;
+    }
+    CHECK_MSG(got_id0_disabled && got_id1_enabled,
+              "R7-P1-02 must restore exact targeted managed entry ID");
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  // Wave R8 (R8-P1-01, R8-P1-02): Real-librime production transaction
+  // regressions for unique managed ID allocation after delete+re-add,
+  // same-batch disable+restore cancel-out (preserving bytes/order/priority),
+  // and cross-commit append-order parity across preview, YAML, and readback!
+  {
+    IsolatedEnv env_r8;
+    if (!env_r8.Init(repo_root, run_id, "shortcuts_r8_wave"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_r8);
+    auto write_schema_r8 = [&](const char* sid) {
+      WriteTextFile(
+          env_r8.shared_dir / (std::string(sid) + ".schema.yaml"),
+          std::string("schema:\n  schema_id: ") + sid +
+              "\n  name: " + sid +
+              "\nswitches:\n"
+              "  - name: ascii_mode\n    states: [CN, EN]\n"
+              "  - name: full_shape\n    states: [Half, Full]\n"
+              "  - name: ascii_punct\n    states: [CN, EN]\n"
+              "engine:\n"
+              "  processors: [ascii_composer, key_binder, speller, selector, "
+              "express_editor]\n"
+              "  segmentors: [abc_segmentor]\n"
+              "  translators: [table_translator]\n"
+              "translator: { dictionary: sc_demo, prism: " +
+              sid +
+              " }\n"
+              "key_binder:\n"
+              "  import_preset: default\n");
+    };
+    write_schema_r8("sc_r8_id");
+    write_schema_r8("sc_r8_ord");
+    WriteTextFile(env_r8.user_dir / L"default.custom.yaml",
+                  "patch:\n"
+                  "  schema_list:\n"
+                  "    - { schema: sc_r8_id }\n"
+                  "    - { schema: sc_r8_ord }\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r8));
+
+    auto make_hooks8 = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareR8Wave-" + std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget r8_id_t{hare::ConfigTargetKind::kSchema,
+                                     "sc_r8_id"};
+    const hare::ConfigTarget r8_ord_t{hare::ConfigTargetKind::kSchema,
+                                      "sc_r8_ord"};
+    auto tx8 = [&](const hare::ShortcutSnapshot& s,
+                   const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env_r8.user_dir;
+      req.shared_dir = env_r8.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks8());
+    };
+    auto make_add = [](const hare::ConfigTarget& tgt, const char* sid,
+                       const char* key, const char* payload, bool override_ok) {
+      hare::ShortcutMutation m;
+      m.op = hare::ShortcutMutationOp::kAddRule;
+      m.target = tgt;
+      m.schema_id = sid;
+      m.condition_text = "composing";
+      m.key_text = key;
+      m.action_kind = hare::ShortcutActionKind::kToggle;
+      m.payload = payload;
+      m.explicit_override_intent = override_ok;
+      return m;
+    };
+    auto extract_managed_key_order =
+        [](const std::vector<hare::ShortcutRule>& rules) {
+          std::vector<std::string> out;
+          for (const auto& r : rules) {
+            if (!r.disabled_managed &&
+                r.origin == hare::ShortcutOrigin::kHareManaged) {
+              out.push_back(r.event.canonical);
+            }
+          }
+          return out;
+        };
+    auto extract_yaml_append_key_order =
+        [](const std::string& yaml_bytes) -> std::vector<std::string> {
+      const auto fam = hare::InspectShortcutBindingFamily(
+          yaml_bytes, hare::ConfigTargetKind::kSchema);
+      const auto& items =
+          fam.has_append_bindings ? fam.append_items : fam.direct_items;
+      std::vector<std::string> out;
+      for (const auto& it : items) {
+        out.push_back(it.accept);
+      }
+      return out;
+    };
+    hare::ShortcutReadRequest rr8;
+    rr8.user_dir = env_r8.user_dir;
+    rr8.shared_dir = env_r8.shared_dir;
+    auto s8 = hare::ReadShortcutSettings(rime.api, nullptr, rr8);
+    CHECK(s8.ok);
+
+    // --- R8-P1-01: Add F6 #1 -> Add F6 #2 -> Delete F6 #1 -> Add F6 #3 ->
+    // Disable both remaining F6 -> distinct IDs -> Restore second F6! ---
+    hare::ShortcutDraftSet d_add1;
+    d_add1[r8_id_t].mutations.push_back(
+        make_add(r8_id_t, "sc_r8_id", "F6", "ascii_punct", false));
+    auto r_add1 = tx8(s8, d_add1);
+    CHECK_MSG(r_add1.Succeeded() && r_add1.has_trusted_refresh,
+              r_add1.diagnostic);
+
+    hare::ShortcutDraftSet d_add2;
+    d_add2[r8_id_t].mutations.push_back(
+        make_add(r8_id_t, "sc_r8_id", "F6", "ascii_punct", true));
+    auto r_add2 = tx8(r_add1.refreshed_snapshot, d_add2);
+    CHECK_MSG(r_add2.Succeeded() && r_add2.has_trusted_refresh,
+              r_add2.diagnostic);
+
+    std::string f6_first_id;
+    for (const auto& r :
+         r_add2.refreshed_snapshot.schemas.at("sc_r8_id").effective_rules) {
+      if (r.event.canonical == "F6" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        f6_first_id = r.id;
+        break;
+      }
+    }
+    CHECK(!f6_first_id.empty());
+    hare::ShortcutDraftSet d_del1;
+    hare::ShortcutMutation m_del1;
+    m_del1.op = hare::ShortcutMutationOp::kDeleteRule;
+    m_del1.target = r8_id_t;
+    m_del1.schema_id = "sc_r8_id";
+    m_del1.rule_id = f6_first_id;
+    d_del1[r8_id_t].mutations.push_back(m_del1);
+    auto r_del1 = tx8(r_add2.refreshed_snapshot, d_del1);
+    CHECK_MSG(r_del1.Succeeded() && r_del1.has_trusted_refresh,
+              r_del1.diagnostic);
+
+    hare::ShortcutDraftSet d_add3;
+    d_add3[r8_id_t].mutations.push_back(
+        make_add(r8_id_t, "sc_r8_id", "F6", "ascii_punct", true));
+    auto r_add3 = tx8(r_del1.refreshed_snapshot, d_add3);
+    CHECK_MSG(r_add3.Succeeded() && r_add3.has_trusted_refresh,
+              r_add3.diagnostic);
+
+    std::vector<std::string> rem_f6_ids;
+    for (const auto& r :
+         r_add3.refreshed_snapshot.schemas.at("sc_r8_id").effective_rules) {
+      if (r.event.canonical == "F6" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        rem_f6_ids.push_back(r.id);
+      }
+    }
+    CHECK(rem_f6_ids.size() == 2u);
+    hare::ShortcutDraftSet d_dis_both;
+    hare::ShortcutMutation m_dis0;
+    m_dis0.op = hare::ShortcutMutationOp::kDisableRule;
+    m_dis0.target = r8_id_t;
+    m_dis0.schema_id = "sc_r8_id";
+    m_dis0.rule_id = rem_f6_ids[0];
+    hare::ShortcutMutation m_dis1 = m_dis0;
+    m_dis1.rule_id = rem_f6_ids[1];
+    d_dis_both[r8_id_t].mutations.push_back(m_dis0);
+    d_dis_both[r8_id_t].mutations.push_back(m_dis1);
+    auto r_dis_both = tx8(r_add3.refreshed_snapshot, d_dis_both);
+    CHECK_MSG(r_dis_both.Succeeded() && r_dis_both.has_trusted_refresh,
+              r_dis_both.diagnostic);
+
+    std::string r8_id_yaml1;
+    hare::ReadTargetFileSnapshot(env_r8.user_dir / L"sc_r8_id.custom.yaml",
+                                 &r8_id_yaml1, nullptr);
+    const auto r8_id_meta1 =
+        hare::ParseShortcutManagedMetadata(r8_id_yaml1, r8_id_t);
+    CHECK_MSG(r8_id_meta1.valid && !r8_id_meta1.ownership_conflict &&
+                  r8_id_meta1.entries.size() == 2u &&
+                  !r8_id_meta1.entries[0].enabled &&
+                  !r8_id_meta1.entries[1].enabled &&
+                  !r8_id_meta1.entries[0].id.empty() &&
+                  !r8_id_meta1.entries[1].id.empty() &&
+                  r8_id_meta1.entries[0].id != r8_id_meta1.entries[1].id,
+              "R8-P1-01 expected two distinct disabled managed IDs");
+
+    const std::string keep_dis_id = r8_id_meta1.entries[0].id;
+    const std::string restore_id = r8_id_meta1.entries[1].id;
+    hare::ShortcutDraftSet d_rst_2nd;
+    hare::ShortcutMutation m_rst_2nd;
+    m_rst_2nd.op = hare::ShortcutMutationOp::kRestoreRule;
+    m_rst_2nd.target = r8_id_t;
+    m_rst_2nd.schema_id = "sc_r8_id";
+    m_rst_2nd.rule_id = "disabled:" + restore_id;
+    d_rst_2nd[r8_id_t].mutations.push_back(m_rst_2nd);
+    auto r_rst_2nd = tx8(r_dis_both.refreshed_snapshot, d_rst_2nd);
+    CHECK_MSG(r_rst_2nd.Succeeded() && r_rst_2nd.has_trusted_refresh,
+              r_rst_2nd.diagnostic);
+    std::string r8_id_yaml2;
+    hare::ReadTargetFileSnapshot(env_r8.user_dir / L"sc_r8_id.custom.yaml",
+                                 &r8_id_yaml2, nullptr);
+    const auto r8_id_meta2 =
+        hare::ParseShortcutManagedMetadata(r8_id_yaml2, r8_id_t);
+    CHECK(r8_id_meta2.valid && r8_id_meta2.entries.size() == 2u);
+    bool got_keep_dis = false, got_restored = false;
+    for (const auto& me : r8_id_meta2.entries) {
+      if (me.id == keep_dis_id && !me.enabled)
+        got_keep_dis = true;
+      if (me.id == restore_id && me.enabled)
+        got_restored = true;
+    }
+    CHECK_MSG(got_keep_dis && got_restored,
+              "R8-P1-01 must restore only the targeted second F6 entry");
+
+    // --- R8-P1-02: Append mode [F6, F7] cancel-out & cross-commit order ---
+    hare::ShortcutDraftSet d_ord_init;
+    d_ord_init[r8_ord_t].mutations.push_back(
+        make_add(r8_ord_t, "sc_r8_ord", "F6", "ascii_punct", false));
+    d_ord_init[r8_ord_t].mutations.push_back(
+        make_add(r8_ord_t, "sc_r8_ord", "F7", "full_shape", false));
+    auto r_ord_init = tx8(r_rst_2nd.refreshed_snapshot, d_ord_init);
+    CHECK_MSG(r_ord_init.Succeeded() && r_ord_init.has_trusted_refresh,
+              r_ord_init.diagnostic);
+    std::string ord_orig_yaml;
+    hare::ReadTargetFileSnapshot(env_r8.user_dir / L"sc_r8_ord.custom.yaml",
+                                 &ord_orig_yaml, nullptr);
+    std::string ord_f6_id;
+    for (const auto& r :
+         r_ord_init.refreshed_snapshot.schemas.at("sc_r8_ord").effective_rules) {
+      if (r.event.canonical == "F6" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        ord_f6_id = r.id;
+      }
+    }
+    CHECK(!ord_f6_id.empty());
+
+    // Case 2.1: Same-batch [Disable(F6), Restore(F6)] cancels to kUnchanged
+    // with byte-identical YAML and [F6, F7] order.
+    hare::ShortcutDraftSet d_cancel;
+    hare::ShortcutMutation m_ord_dis_f6;
+    m_ord_dis_f6.op = hare::ShortcutMutationOp::kDisableRule;
+    m_ord_dis_f6.target = r8_ord_t;
+    m_ord_dis_f6.schema_id = "sc_r8_ord";
+    m_ord_dis_f6.rule_id = ord_f6_id;
+    hare::ShortcutMutation m_ord_rst_f6 = m_ord_dis_f6;
+    m_ord_rst_f6.op = hare::ShortcutMutationOp::kRestoreRule;
+    d_cancel[r8_ord_t].mutations.push_back(m_ord_dis_f6);
+    d_cancel[r8_ord_t].mutations.push_back(m_ord_rst_f6);
+    const auto proj_cancel = hare::ProjectShortcutDrafts(
+        r_ord_init.refreshed_snapshot, d_cancel, nullptr);
+    CHECK(extract_managed_key_order(
+              proj_cancel.schemas.at("sc_r8_ord").effective_rules) ==
+          (std::vector<std::string>{"F6", "F7"}));
+    auto r_cancel = tx8(r_ord_init.refreshed_snapshot, d_cancel);
+    CHECK_MSG(r_cancel.code == hare::ConfigTransactionCode::kUnchanged &&
+                  r_cancel.Succeeded() && r_cancel.has_trusted_refresh,
+              r_cancel.diagnostic);
+    std::string ord_after_cancel_yaml;
+    hare::ReadTargetFileSnapshot(env_r8.user_dir / L"sc_r8_ord.custom.yaml",
+                                 &ord_after_cancel_yaml, nullptr);
+    CHECK_MSG(ord_after_cancel_yaml == ord_orig_yaml,
+              "R8-P1-02 pure cancel-out must preserve exact YAML bytes");
+
+    // Case 2.2: Same-batch [Disable(F6), Add(F8), Restore(F6)] cancels the
+    // disable/restore pair and yields [F6, F7, F8] in preview, YAML & readback.
+    hare::ShortcutDraftSet d_cancel_add;
+    d_cancel_add[r8_ord_t].mutations.push_back(m_ord_dis_f6);
+    d_cancel_add[r8_ord_t].mutations.push_back(
+        make_add(r8_ord_t, "sc_r8_ord", "F8", "ascii_mode", false));
+    d_cancel_add[r8_ord_t].mutations.push_back(m_ord_rst_f6);
+    const auto proj_cancel_add = hare::ProjectShortcutDrafts(
+        r_ord_init.refreshed_snapshot, d_cancel_add, nullptr);
+    const std::vector<std::string> want_678{"F6", "F7", "F8"};
+    CHECK(extract_managed_key_order(
+              proj_cancel_add.schemas.at("sc_r8_ord").effective_rules) ==
+          want_678);
+    auto r_cancel_add = tx8(r_ord_init.refreshed_snapshot, d_cancel_add);
+    CHECK_MSG(r_cancel_add.Succeeded() && r_cancel_add.has_trusted_refresh,
+              r_cancel_add.diagnostic);
+    std::string ord_yaml_678;
+    hare::ReadTargetFileSnapshot(env_r8.user_dir / L"sc_r8_ord.custom.yaml",
+                                 &ord_yaml_678, nullptr);
+    CHECK_MSG(extract_yaml_append_key_order(ord_yaml_678) == want_678 &&
+                  extract_managed_key_order(
+                      r_cancel_add.refreshed_snapshot.schemas.at("sc_r8_ord")
+                          .effective_rules) == want_678,
+              "R8-P1-02 [Disable(F6), Add(F8), Restore(F6)] order mismatch");
+
+    // Case 2.3: Cross-commit Disable F6 -> Apply -> Restore F6 -> Apply yields
+    // [F7, F8, F6] identically across preview, YAML, and effective_rules.
+    hare::ShortcutDraftSet d_dis_f6;
+    d_dis_f6[r8_ord_t].mutations.push_back(m_ord_dis_f6);
+    auto r_dis_f6 = tx8(r_cancel_add.refreshed_snapshot, d_dis_f6);
+    CHECK_MSG(r_dis_f6.Succeeded() && r_dis_f6.has_trusted_refresh,
+              r_dis_f6.diagnostic);
+    std::string disabled_f6_id;
+    for (const auto& r :
+         r_dis_f6.refreshed_snapshot.schemas.at("sc_r8_ord").effective_rules) {
+      if (r.event.canonical == "F6" && r.disabled_managed) {
+        disabled_f6_id = r.id;
+      }
+    }
+    CHECK(!disabled_f6_id.empty());
+    hare::ShortcutDraftSet d_rst_f6;
+    hare::ShortcutMutation m_rst_f6_cc;
+    m_rst_f6_cc.op = hare::ShortcutMutationOp::kRestoreRule;
+    m_rst_f6_cc.target = r8_ord_t;
+    m_rst_f6_cc.schema_id = "sc_r8_ord";
+    m_rst_f6_cc.rule_id = disabled_f6_id;
+    d_rst_f6[r8_ord_t].mutations.push_back(m_rst_f6_cc);
+    const std::vector<std::string> want_786{"F7", "F8", "F6"};
+    const auto proj_786 = hare::ProjectShortcutDrafts(
+        r_dis_f6.refreshed_snapshot, d_rst_f6, nullptr);
+    CHECK_MSG(extract_managed_key_order(
+                  proj_786.schemas.at("sc_r8_ord").effective_rules) == want_786,
+              "R8-P1-02 cross-commit restore preview order mismatch");
+    auto r_rst_f6 = tx8(r_dis_f6.refreshed_snapshot, d_rst_f6);
+    CHECK_MSG(r_rst_f6.Succeeded() && r_rst_f6.has_trusted_refresh,
+              r_rst_f6.diagnostic);
+    std::string ord_yaml_786;
+    hare::ReadTargetFileSnapshot(env_r8.user_dir / L"sc_r8_ord.custom.yaml",
+                                 &ord_yaml_786, nullptr);
+    CHECK_MSG(extract_yaml_append_key_order(ord_yaml_786) == want_786 &&
+                  extract_managed_key_order(
+                      r_rst_f6.refreshed_snapshot.schemas.at("sc_r8_ord")
+                          .effective_rules) == want_786,
+              "R8-P1-02 cross-commit restore YAML/readback order mismatch");
+
+    // Case 2.4: Cross-commit Disable F7 -> Apply -> [Add F9, Restore F7] ->
+    // Apply yields [F8, F6, F9, F7] identically in preview, YAML, and readback.
+    std::string ord_f7_id;
+    for (const auto& r :
+         r_rst_f6.refreshed_snapshot.schemas.at("sc_r8_ord").effective_rules) {
+      if (r.event.canonical == "F7" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        ord_f7_id = r.id;
+      }
+    }
+    CHECK(!ord_f7_id.empty());
+    hare::ShortcutDraftSet d_dis_f7;
+    hare::ShortcutMutation m_dis_f7;
+    m_dis_f7.op = hare::ShortcutMutationOp::kDisableRule;
+    m_dis_f7.target = r8_ord_t;
+    m_dis_f7.schema_id = "sc_r8_ord";
+    m_dis_f7.rule_id = ord_f7_id;
+    d_dis_f7[r8_ord_t].mutations.push_back(m_dis_f7);
+    auto r_dis_f7 = tx8(r_rst_f6.refreshed_snapshot, d_dis_f7);
+    CHECK_MSG(r_dis_f7.Succeeded() && r_dis_f7.has_trusted_refresh,
+              r_dis_f7.diagnostic);
+    std::string disabled_f7_id;
+    for (const auto& r :
+         r_dis_f7.refreshed_snapshot.schemas.at("sc_r8_ord").effective_rules) {
+      if (r.event.canonical == "F7" && r.disabled_managed) {
+        disabled_f7_id = r.id;
+      }
+    }
+    CHECK(!disabled_f7_id.empty());
+    hare::ShortcutDraftSet d_add9_rst7;
+    d_add9_rst7[r8_ord_t].mutations.push_back(
+        make_add(r8_ord_t, "sc_r8_ord", "F9", "ascii_punct", false));
+    hare::ShortcutMutation m_rst_f7;
+    m_rst_f7.op = hare::ShortcutMutationOp::kRestoreRule;
+    m_rst_f7.target = r8_ord_t;
+    m_rst_f7.schema_id = "sc_r8_ord";
+    m_rst_f7.rule_id = disabled_f7_id;
+    d_add9_rst7[r8_ord_t].mutations.push_back(m_rst_f7);
+    const std::vector<std::string> want_8697{"F8", "F6", "F9", "F7"};
+    const auto proj_8697 = hare::ProjectShortcutDrafts(
+        r_dis_f7.refreshed_snapshot, d_add9_rst7, nullptr);
+    CHECK_MSG(
+        extract_managed_key_order(
+            proj_8697.schemas.at("sc_r8_ord").effective_rules) == want_8697,
+        "R8-P1-02 [Add(F9), Restore(F7)] preview order mismatch");
+    auto r_8697 = tx8(r_dis_f7.refreshed_snapshot, d_add9_rst7);
+    CHECK_MSG(r_8697.Succeeded() && r_8697.has_trusted_refresh,
+              r_8697.diagnostic);
+    std::string ord_yaml_8697;
+    hare::ReadTargetFileSnapshot(env_r8.user_dir / L"sc_r8_ord.custom.yaml",
+                                 &ord_yaml_8697, nullptr);
+    CHECK_MSG(extract_yaml_append_key_order(ord_yaml_8697) == want_8697 &&
+                  extract_managed_key_order(
+                      r_8697.refreshed_snapshot.schemas.at("sc_r8_ord")
+                          .effective_rules) == want_8697,
+              "R8-P1-02 [Add(F9), Restore(F7)] YAML/readback order mismatch");
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  // Wave R9 (R9-P1-01, R9-P2-01): Real-librime production transaction
+  // regressions for combined global binding edit + schema re-enable of a
+  // previously disabled managed rule, plus exact projection & semantic
+  // interference classification in CancelNoOpAppendDisableRestorePairs!
+  {
+    IsolatedEnv env_r9;
+    if (!env_r9.Init(repo_root, run_id, "shortcuts_r9_wave"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_r9);
+    auto write_schema_r9 = [&](const char* sid, bool import_default) {
+      std::string body =
+          std::string("schema:\n  schema_id: ") + sid +
+          "\n  name: " + sid +
+          "\nswitches:\n"
+          "  - name: ascii_mode\n    states: [CN, EN]\n"
+          "  - name: full_shape\n    states: [Half, Full]\n"
+          "  - name: ascii_punct\n    states: [CN, EN]\n"
+          "engine:\n"
+          "  processors: [ascii_composer, key_binder, speller, selector, "
+          "express_editor]\n"
+          "  segmentors: [abc_segmentor]\n"
+          "  translators: [table_translator]\n"
+          "translator: { dictionary: sc_demo, prism: " +
+          sid + " }\n";
+      if (import_default) {
+        body += "key_binder:\n  import_preset: default\n";
+      } else {
+        body += "key_binder:\n  bindings: []\n";
+      }
+      WriteTextFile(env_r9.shared_dir / (std::string(sid) + ".schema.yaml"),
+                    body);
+    };
+    write_schema_r9("sc_r9_cross", true);
+    write_schema_r9("sc_r9_uc", true);
+    write_schema_r9("sc_r9_pr", false);
+    write_schema_r9("sc_r9_pr2", false);
+    WriteTextFile(env_r9.user_dir / L"default.custom.yaml",
+                  "patch:\n"
+                  "  schema_list:\n"
+                  "    - { schema: sc_r9_cross }\n"
+                  "    - { schema: sc_r9_uc }\n"
+                  "    - { schema: sc_r9_pr }\n"
+                  "    - { schema: sc_r9_pr2 }\n");
+    WriteTextFile(
+        env_r9.user_dir / L"sc_r9_uc.custom.yaml",
+        "patch:\n"
+        "  \"key_binder/bindings/+\":\n"
+        "    - { when: composing, accept: F10, toggle: ascii_mode }\n");
+    CHECK(DeployShortcutsFixtures(rime, env_r9));
+
+    auto make_hooks9 = [&]() {
+      hare::SettingsDeploymentHooks h;
+      h.maintenance.mutex_name =
+          L"Local\\HareR9Wave-" + std::to_wstring(::GetCurrentProcessId());
+      h.maintenance.start_maintenance = []() {
+        return hare::MaintenanceAcquireStatus::kServerAbsent;
+      };
+      h.maintenance.end_maintenance = []() { return true; };
+      return h;
+    };
+    const hare::ConfigTarget def_t{hare::ConfigTargetKind::kDefault, ""};
+    const hare::ConfigTarget cross_t{hare::ConfigTargetKind::kSchema,
+                                     "sc_r9_cross"};
+    const hare::ConfigTarget uc_t{hare::ConfigTargetKind::kSchema, "sc_r9_uc"};
+    const hare::ConfigTarget pr_t{hare::ConfigTargetKind::kSchema, "sc_r9_pr"};
+    const hare::ConfigTarget pr2_t{hare::ConfigTargetKind::kSchema,
+                                   "sc_r9_pr2"};
+    auto tx9 = [&](const hare::ShortcutSnapshot& s,
+                   const hare::ShortcutDraftSet& ds) {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env_r9.user_dir;
+      req.shared_dir = env_r9.shared_dir;
+      req.expected_dependency_fingerprint = s.combined_dependency_fingerprint;
+      for (const auto& [tgt, _] : ds) {
+        req.expected_snapshots[tgt] = s.documents.at(tgt).doc.file_snapshot;
+        req.expected_sha256s[tgt] = s.documents.at(tgt).doc.sha256;
+      }
+      req.drafts = ds;
+      return hare::ExecuteShortcutApplyTransaction(req, rime.api, nullptr,
+                                                   make_hooks9());
+    };
+    auto make_add9 = [](const hare::ConfigTarget& tgt, const char* sid,
+                        const char* cond, const char* key,
+                        const char* payload) {
+      hare::ShortcutMutation m;
+      m.op = hare::ShortcutMutationOp::kAddRule;
+      m.target = tgt;
+      m.schema_id = sid;
+      m.condition_text = cond;
+      m.key_text = key;
+      m.action_kind = hare::ShortcutActionKind::kToggle;
+      m.payload = payload;
+      return m;
+    };
+    auto extract_custom_keys =
+        [](const std::vector<hare::ShortcutRule>& rules,
+           const hare::ConfigTarget& tgt) {
+          const std::string want_src = hare::ConfigTargetFilename(tgt);
+          std::vector<std::string> out;
+          for (const auto& r : rules) {
+            if (!r.disabled_managed && r.source_path == want_src &&
+                (r.origin == hare::ShortcutOrigin::kHareManaged ||
+                 r.origin == hare::ShortcutOrigin::kUserCustom)) {
+              out.push_back(r.event.canonical);
+            }
+          }
+          return out;
+        };
+    auto extract_yaml_keys =
+        [](const std::string& yaml_bytes) -> std::vector<std::string> {
+      const auto fam = hare::InspectShortcutBindingFamily(
+          yaml_bytes, hare::ConfigTargetKind::kSchema);
+      const auto& items =
+          fam.has_append_bindings ? fam.append_items : fam.direct_items;
+      std::vector<std::string> out;
+      for (const auto& it : items) {
+        out.push_back(it.accept);
+      }
+      return out;
+    };
+    hare::ShortcutReadRequest rr9;
+    rr9.user_dir = env_r9.user_dir;
+    rr9.shared_dir = env_r9.shared_dir;
+    auto s9 = hare::ReadShortcutSettings(rime.api, nullptr, rr9);
+    CHECK(s9.ok);
+
+    // --- R9-P1-01: Combined global F9 add + schema restore of disabled F6 ---
+    hare::ShortcutDraftSet d_cross_add;
+    d_cross_add[cross_t].mutations.push_back(
+        make_add9(cross_t, "sc_r9_cross", "composing", "F6", "ascii_punct"));
+    d_cross_add[cross_t].mutations.push_back(
+        make_add9(cross_t, "sc_r9_cross", "composing", "F7", "full_shape"));
+    auto r_cross_add = tx9(s9, d_cross_add);
+    CHECK_MSG(r_cross_add.Succeeded() && r_cross_add.has_trusted_refresh,
+              r_cross_add.diagnostic);
+    std::string cross_f6_id;
+    for (const auto& r : r_cross_add.refreshed_snapshot.schemas.at("sc_r9_cross")
+                             .effective_rules) {
+      if (r.event.canonical == "F6" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        cross_f6_id = r.id;
+      }
+    }
+    CHECK(!cross_f6_id.empty());
+    hare::ShortcutDraftSet d_cross_dis;
+    hare::ShortcutMutation m_cross_dis;
+    m_cross_dis.op = hare::ShortcutMutationOp::kDisableRule;
+    m_cross_dis.target = cross_t;
+    m_cross_dis.schema_id = "sc_r9_cross";
+    m_cross_dis.rule_id = cross_f6_id;
+    d_cross_dis[cross_t].mutations.push_back(m_cross_dis);
+    auto r_cross_dis = tx9(r_cross_add.refreshed_snapshot, d_cross_dis);
+    CHECK_MSG(r_cross_dis.Succeeded() && r_cross_dis.has_trusted_refresh,
+              r_cross_dis.diagnostic);
+    std::string disabled_cross_f6_id;
+    bool cross_f6_active_after_dis = false;
+    for (const auto& r : r_cross_dis.refreshed_snapshot.schemas.at("sc_r9_cross")
+                             .effective_rules) {
+      if (r.event.canonical == "F6") {
+        if (r.disabled_managed)
+          disabled_cross_f6_id = r.id;
+        else
+          cross_f6_active_after_dis = true;
+      }
+    }
+    CHECK_MSG(!disabled_cross_f6_id.empty() && !cross_f6_active_after_dis,
+              "R9-P1-01 expected F6 to be disabled before combined Apply");
+
+    hare::ShortcutDraftSet d_combined;
+    d_combined[def_t].mutations.push_back(
+        make_add9(def_t, "", "always", "F9", "full_shape"));
+    hare::ShortcutMutation m_cross_rst;
+    m_cross_rst.op = hare::ShortcutMutationOp::kRestoreRule;
+    m_cross_rst.target = cross_t;
+    m_cross_rst.schema_id = "sc_r9_cross";
+    m_cross_rst.rule_id = disabled_cross_f6_id;
+    d_combined[cross_t].mutations.push_back(m_cross_rst);
+
+    const std::vector<std::string> want_976{"F9", "F7", "F6"};
+    auto collect_f976 = [](const std::vector<hare::ShortcutRule>& rules) {
+      std::vector<std::string> out;
+      for (const auto& r : rules) {
+        if (!r.disabled_managed &&
+            (r.event.canonical == "F9" || r.event.canonical == "F7" ||
+             r.event.canonical == "F6")) {
+          out.push_back(r.event.canonical);
+        }
+      }
+      return out;
+    };
+    const auto proj_combined = hare::ProjectShortcutDrafts(
+        r_cross_dis.refreshed_snapshot, d_combined, nullptr);
+    bool preview_has_disabled_f6 = false;
+    for (const auto& r :
+         proj_combined.schemas.at("sc_r9_cross").effective_rules) {
+      if (r.event.canonical == "F6" && r.disabled_managed)
+        preview_has_disabled_f6 = true;
+    }
+    CHECK_MSG(!preview_has_disabled_f6 &&
+                  collect_f976(proj_combined.schemas.at("sc_r9_cross")
+                                   .effective_rules) == want_976,
+              "R9-P1-01 combined preview must include F9 (before local), F7, "
+              "and re-enabled F6");
+    auto r_combined = tx9(r_cross_dis.refreshed_snapshot, d_combined);
+    CHECK_MSG(r_combined.Succeeded() && r_combined.has_trusted_refresh,
+              std::string(hare::ConfigTransactionCodeString(r_combined.code)) +
+                  ": " + r_combined.diagnostic);
+    bool final_has_disabled_f6 = false;
+    for (const auto& r : r_combined.refreshed_snapshot.schemas.at("sc_r9_cross")
+                             .effective_rules) {
+      if (r.event.canonical == "F6" && r.disabled_managed)
+        final_has_disabled_f6 = true;
+    }
+    CHECK_MSG(!final_has_disabled_f6 &&
+                  collect_f976(r_combined.refreshed_snapshot.schemas
+                                   .at("sc_r9_cross")
+                                   .effective_rules) == want_976,
+              "R9-P1-01 combined Apply must keep F9, F7, F6 in order with no "
+              "disabled F6 remaining");
+
+    // --- R9-P2-01 Case 1: Independent local kUserCustom disable between
+    // managed Disable(F6) and Restore(F6) in kAppend mode ---
+    hare::ShortcutDraftSet d_uc_init;
+    d_uc_init[uc_t].mutations.push_back(
+        make_add9(uc_t, "sc_r9_uc", "composing", "F6", "ascii_punct"));
+    d_uc_init[uc_t].mutations.push_back(
+        make_add9(uc_t, "sc_r9_uc", "composing", "F7", "full_shape"));
+    auto r_uc_init = tx9(r_combined.refreshed_snapshot, d_uc_init);
+    CHECK_MSG(r_uc_init.Succeeded() && r_uc_init.has_trusted_refresh,
+              r_uc_init.diagnostic);
+    std::string uc_f6_id, uc_f10_id;
+    for (const auto& r :
+         r_uc_init.refreshed_snapshot.schemas.at("sc_r9_uc").effective_rules) {
+      if (r.disabled_managed)
+        continue;
+      if (r.event.canonical == "F6" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged) {
+        uc_f6_id = r.id;
+      } else if (r.event.canonical == "F10" &&
+                 r.origin == hare::ShortcutOrigin::kUserCustom) {
+        uc_f10_id = r.id;
+      }
+    }
+    CHECK(!uc_f6_id.empty() && !uc_f10_id.empty());
+    hare::ShortcutDraftSet d_uc_batch;
+    hare::ShortcutMutation m_uc_dis_f6;
+    m_uc_dis_f6.op = hare::ShortcutMutationOp::kDisableRule;
+    m_uc_dis_f6.target = uc_t;
+    m_uc_dis_f6.schema_id = "sc_r9_uc";
+    m_uc_dis_f6.rule_id = uc_f6_id;
+    hare::ShortcutMutation m_uc_dis_f10 = m_uc_dis_f6;
+    m_uc_dis_f10.rule_id = uc_f10_id;
+    hare::ShortcutMutation m_uc_rst_f6 = m_uc_dis_f6;
+    m_uc_rst_f6.op = hare::ShortcutMutationOp::kRestoreRule;
+    d_uc_batch[uc_t].mutations.push_back(m_uc_dis_f6);
+    d_uc_batch[uc_t].mutations.push_back(m_uc_dis_f10);
+    d_uc_batch[uc_t].mutations.push_back(m_uc_rst_f6);
+    const std::vector<std::string> want_67{"F6", "F7"};
+    const auto proj_uc = hare::ProjectShortcutDrafts(
+        r_uc_init.refreshed_snapshot, d_uc_batch, nullptr);
+    CHECK_MSG(extract_custom_keys(
+                  proj_uc.schemas.at("sc_r9_uc").effective_rules, uc_t) ==
+                  want_67,
+              "R9-P2-01 Case 1 preview must keep [F6, F7] with F10 removed");
+    auto r_uc = tx9(r_uc_init.refreshed_snapshot, d_uc_batch);
+    CHECK_MSG(r_uc.Succeeded() && r_uc.has_trusted_refresh, r_uc.diagnostic);
+    std::string uc_yaml;
+    hare::ReadTargetFileSnapshot(env_r9.user_dir / L"sc_r9_uc.custom.yaml",
+                                 &uc_yaml, nullptr);
+    CHECK_MSG(uc_yaml.find("mode: append") != std::string::npos &&
+                  extract_yaml_keys(uc_yaml) == want_67 &&
+                  extract_custom_keys(
+                      r_uc.refreshed_snapshot.schemas.at("sc_r9_uc")
+                          .effective_rules,
+                      uc_t) == want_67,
+              "R9-P2-01 Case 1 must stay in append mode with exact [F6, F7]");
+
+    // --- R9-P2-01 Case 2: Local-only managed preset disable between unrelated
+    // managed Disable(F6) and Restore(F6) in kAppend mode ---
+    hare::ShortcutDraftSet d_pr_init;
+    d_pr_init[pr_t].mutations.push_back(
+        make_add9(pr_t, "sc_r9_pr", "composing", "F6", "ascii_punct"));
+    hare::ShortcutMutation m_pr_on;
+    m_pr_on.op = hare::ShortcutMutationOp::kSetPreset;
+    m_pr_on.target = pr_t;
+    m_pr_on.schema_id = "sc_r9_pr";
+    m_pr_on.preset_id = hare::ShortcutPresetId::kPagingCommaPeriod;
+    m_pr_on.bool_value = true;
+    d_pr_init[pr_t].mutations.push_back(m_pr_on);
+    d_pr_init[pr_t].mutations.push_back(
+        make_add9(pr_t, "sc_r9_pr", "composing", "F7", "full_shape"));
+    auto r_pr_init = tx9(r_uc.refreshed_snapshot, d_pr_init);
+    CHECK_MSG(r_pr_init.Succeeded() && r_pr_init.has_trusted_refresh,
+              r_pr_init.diagnostic);
+    std::string pr_f6_id;
+    for (const auto& r :
+         r_pr_init.refreshed_snapshot.schemas.at("sc_r9_pr").effective_rules) {
+      if (r.event.canonical == "F6" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        pr_f6_id = r.id;
+      }
+    }
+    CHECK(!pr_f6_id.empty());
+    hare::ShortcutDraftSet d_pr_batch;
+    hare::ShortcutMutation m_pr_dis_f6;
+    m_pr_dis_f6.op = hare::ShortcutMutationOp::kDisableRule;
+    m_pr_dis_f6.target = pr_t;
+    m_pr_dis_f6.schema_id = "sc_r9_pr";
+    m_pr_dis_f6.rule_id = pr_f6_id;
+    hare::ShortcutMutation m_pr_off = m_pr_on;
+    m_pr_off.bool_value = false;
+    hare::ShortcutMutation m_pr_rst_f6 = m_pr_dis_f6;
+    m_pr_rst_f6.op = hare::ShortcutMutationOp::kRestoreRule;
+    d_pr_batch[pr_t].mutations.push_back(m_pr_dis_f6);
+    d_pr_batch[pr_t].mutations.push_back(m_pr_off);
+    d_pr_batch[pr_t].mutations.push_back(m_pr_rst_f6);
+    const auto proj_pr = hare::ProjectShortcutDrafts(
+        r_pr_init.refreshed_snapshot, d_pr_batch, nullptr);
+    CHECK_MSG(extract_custom_keys(
+                  proj_pr.schemas.at("sc_r9_pr").effective_rules, pr_t) ==
+                  want_67,
+              "R9-P2-01 Case 2 preview must keep [F6, F7]");
+    auto r_pr = tx9(r_pr_init.refreshed_snapshot, d_pr_batch);
+    CHECK_MSG(r_pr.Succeeded() && r_pr.has_trusted_refresh, r_pr.diagnostic);
+    std::string pr_yaml;
+    hare::ReadTargetFileSnapshot(env_r9.user_dir / L"sc_r9_pr.custom.yaml",
+                                 &pr_yaml, nullptr);
+    CHECK_MSG(pr_yaml.find("mode: append") != std::string::npos &&
+                  extract_yaml_keys(pr_yaml) == want_67 &&
+                  extract_custom_keys(
+                      r_pr.refreshed_snapshot.schemas.at("sc_r9_pr")
+                          .effective_rules,
+                      pr_t) == want_67,
+              "R9-P2-01 Case 2 must stay in append mode with exact [F6, F7]");
+
+    // --- R9-P2-01 Case 3: Interference guard — SetPreset(false) matching the
+    // disabled rule itself prevents false cancellation ---
+    hare::ShortcutDraftSet d_pr2_init;
+    hare::ShortcutMutation m_pr2_on = m_pr_on;
+    m_pr2_on.target = pr2_t;
+    m_pr2_on.schema_id = "sc_r9_pr2";
+    d_pr2_init[pr2_t].mutations.push_back(m_pr2_on);
+    d_pr2_init[pr2_t].mutations.push_back(
+        make_add9(pr2_t, "sc_r9_pr2", "composing", "F7", "full_shape"));
+    auto r_pr2_init = tx9(r_pr.refreshed_snapshot, d_pr2_init);
+    CHECK_MSG(r_pr2_init.Succeeded() && r_pr2_init.has_trusted_refresh,
+              r_pr2_init.diagnostic);
+    std::string pr2_comma_id;
+    for (const auto& r : r_pr2_init.refreshed_snapshot.schemas.at("sc_r9_pr2")
+                             .effective_rules) {
+      if (r.event.canonical == "comma" &&
+          r.origin == hare::ShortcutOrigin::kHareManaged &&
+          !r.disabled_managed) {
+        pr2_comma_id = r.id;
+      }
+    }
+    CHECK(!pr2_comma_id.empty());
+    hare::ShortcutDraftSet d_pr2_batch;
+    hare::ShortcutMutation m_pr2_dis_c;
+    m_pr2_dis_c.op = hare::ShortcutMutationOp::kDisableRule;
+    m_pr2_dis_c.target = pr2_t;
+    m_pr2_dis_c.schema_id = "sc_r9_pr2";
+    m_pr2_dis_c.rule_id = pr2_comma_id;
+    hare::ShortcutMutation m_pr2_off = m_pr2_on;
+    m_pr2_off.bool_value = false;
+    hare::ShortcutMutation m_pr2_rst_c = m_pr2_dis_c;
+    m_pr2_rst_c.op = hare::ShortcutMutationOp::kRestoreRule;
+    d_pr2_batch[pr2_t].mutations.push_back(m_pr2_dis_c);
+    d_pr2_batch[pr2_t].mutations.push_back(m_pr2_off);
+    d_pr2_batch[pr2_t].mutations.push_back(m_pr2_rst_c);
+    const std::vector<std::string> want_7c{"F7", "comma"};
+    const auto proj_pr2 = hare::ProjectShortcutDrafts(
+        r_pr2_init.refreshed_snapshot, d_pr2_batch, nullptr);
+    CHECK_MSG(extract_custom_keys(
+                  proj_pr2.schemas.at("sc_r9_pr2").effective_rules, pr2_t) ==
+                  want_7c,
+              "R9-P2-01 Case 3 preview must yield [F7, comma]");
+    auto r_pr2 = tx9(r_pr2_init.refreshed_snapshot, d_pr2_batch);
+    CHECK_MSG(r_pr2.Succeeded() && r_pr2.has_trusted_refresh, r_pr2.diagnostic);
+    std::string pr2_yaml;
+    hare::ReadTargetFileSnapshot(env_r9.user_dir / L"sc_r9_pr2.custom.yaml",
+                                 &pr2_yaml, nullptr);
+    bool pr2_period_disabled = false;
+    for (const auto& r :
+         r_pr2.refreshed_snapshot.schemas.at("sc_r9_pr2").effective_rules) {
+      if (r.event.canonical == "period" && r.disabled_managed)
+        pr2_period_disabled = true;
+    }
+    CHECK_MSG(pr2_yaml.find("mode: append") != std::string::npos &&
+                  pr2_period_disabled &&
+                  extract_yaml_keys(pr2_yaml) == want_7c &&
+                  extract_custom_keys(
+                      r_pr2.refreshed_snapshot.schemas.at("sc_r9_pr2")
+                          .effective_rules,
+                      pr2_t) == want_7c,
+              "R9-P2-01 Case 3 must stay in append mode with [F7, comma] and "
+              "period disabled");
+
+    rime.api->join_maintenance_thread();
+    rime.api->finalize();
+  }
+
+  std::cout << "[PASS] shortcuts_lossless_yaml\n";
+  return true;
+}
+
+bool RunShortcutsWanxiangCase(const fs::path& repo_root,
+                              const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_wanxiang (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "shortcuts_wanxiang"))
+    return false;
+  WriteMinimalShortcutsFixtures(env);
+
+  // Sanitized Wanxiang-equivalent fixture (never reads live external UserData).
+  WriteTextFile(env.shared_dir / L"wx_demo.schema.yaml",
+                "schema:\n"
+                "  schema_id: wx_demo\n"
+                "  name: WanxiangDemo\n"
+                "switches:\n"
+                "  - name: ascii_mode\n"
+                "    reset: 0\n"
+                "    states: [ZH, EN]\n"
+                "  - options: [s2s, s2t, s2hk, s2tw]\n"
+                "    states: [S, T, HK, TW]\n"
+                "    reset: 0\n"
+                "  - name: charset_filter\n"
+                "    states: [All, Common]\n"
+                "engine:\n"
+                "  processors:\n"
+                "    - lua_processor@*super_tips\n"
+                "    - ascii_composer\n"
+                "    - key_binder\n"
+                "    - speller\n"
+                "    - selector\n"
+                "    - navigator\n"
+                "    - express_editor\n"
+                "  segmentors: [abc_segmentor]\n"
+                "  translators: [table_translator]\n"
+                "speller:\n"
+                "  alphabet: abcdefghijklmnopqrstuvwxyz\n"
+                "translator:\n"
+                "  dictionary: sc_demo\n"
+                "  prism: wx_demo\n"
+                "super_tips:\n"
+                "  tips_key: comma\n"
+                "partial_commit:\n"
+                "  first_key: bracketleft\n"
+                "  last_key: bracketright\n"
+                "key_binder:\n"
+                "  import_preset: default\n"
+                "  extra_map:\n"
+                "    alpha: true\n"
+                "    beta: [1, 2]\n"
+                "  bindings:\n"
+                "    - { when: has_menu, accept: minus, send: Page_Up }\n"
+                "    - { when: has_menu, accept: equal, send: Page_Down }\n"
+                "    - { when: paging, accept: comma, send: Page_Up }\n"
+                "    - { when: has_menu, accept: period, send: Page_Down }\n"
+                "    - { when: composing, accept: Tab, send: Shift+Right }\n"
+                "    - { when: has_menu, accept: bracketleft, send: Page_Up }\n"
+                "    - { match: \"[a-z]\", accept: Tab, send_sequence: \"{Home}\" }\n");
+  WriteTextFile(env.user_dir / L"default.custom.yaml",
+                "patch:\n"
+                "  schema_list:\n"
+                "    - { schema: wx_demo }\n");
+  CHECK(DeployShortcutsFixtures(rime, env));
+
+  hare::ShortcutReadRequest rreq;
+  rreq.user_dir = env.user_dir;
+  rreq.shared_dir = env.shared_dir;
+  const auto snap = hare::ReadShortcutSettings(rime.api, nullptr, rreq);
+  CHECK(snap.ok);
+  const auto& wx = snap.schemas.at("wx_demo");
+  // Verify duplicated minus/equal preserved, opaque match rule preserved.
+  int minus_count = 0;
+  bool found_opaque = false;
+  for (const auto& r : wx.effective_rules) {
+    if (r.event.canonical == "minus")
+      ++minus_count;
+    if (r.is_opaque)
+      found_opaque = true;
+  }
+  CHECK_MSG(minus_count == 2, "Duplicated minus rule must be preserved");
+  CHECK_MSG(found_opaque, "Wanxiang match extension rule must stay opaque");
+
+  // Verify super_tips comma & partial_commit bracket conflicts detected.
+  const auto proj = hare::ProjectShortcutDrafts(snap, {});
+  bool found_comma = false;
+  bool found_bracket = false;
+  bool found_tab = false;
+  for (const auto& c : proj.conflicts) {
+    if (c.code == "schema_trigger_overlap" && c.normalized_event == "comma")
+      found_comma = true;
+    if (c.code == "schema_trigger_overlap" &&
+        c.normalized_event == "bracketleft")
+      found_bracket = true;
+    if (c.code == "tab_competition")
+      found_tab = true;
+  }
+  CHECK_MSG(found_comma, "Must detect super_tips comma collision");
+  CHECK_MSG(found_bracket, "Must detect partial_commit bracket collision");
+  CHECK_MSG(found_tab, "Must detect Tab competition");
+
+  // P1-03: Detached projection on wx_demo preserves BOTH verbatim opaque `match`
+  // rule AND non-scalar `key_binder/extra_map` structure!
+  CHECK_MSG(wx.can_safely_materialize_detached, wx.materialize_block_reason);
+  CHECK(wx.preserved_kb_raw_fields.count("key_binder/extra_map") > 0);
+  const std::string extra_raw = wx.preserved_kb_raw_fields.at("key_binder/extra_map");
+  CHECK(extra_raw.find("alpha: true") != std::string::npos);
+  CHECK(extra_raw.find("[1, 2]") != std::string::npos);
+  std::string inh_def_id;
+  for (const auto& r : wx.effective_rules) {
+    if (r.origin == hare::ShortcutOrigin::kDefault && r.event.canonical == "equal") {
+      inh_def_id = r.id;
+      break;
+    }
+  }
+  CHECK(!inh_def_id.empty());
+  hare::ShortcutDraftSet wx_d;
+  hare::ShortcutMutation wx_m;
+  wx_m.op = hare::ShortcutMutationOp::kDisableRule;
+  wx_m.target = {hare::ConfigTargetKind::kSchema, "wx_demo"};
+  wx_m.schema_id = "wx_demo";
+  wx_m.rule_id = inh_def_id;
+  wx_m.confirm_projection = true;
+  wx_d[{hare::ConfigTargetKind::kSchema, "wx_demo"}].mutations.push_back(wx_m);
+  const auto wx_plan = hare::PlanShortcutChanges(snap, wx_d, rime.api);
+  CHECK_MSG(wx_plan.ok && wx_plan.documents.size() == 1u, wx_plan.diagnostic);
+  CHECK(wx_plan.documents[0].proposed_bytes.find("match:") != std::string::npos);
+  CHECK(wx_plan.documents[0].proposed_bytes.find("key_binder/extra_map") !=
+        std::string::npos);
+  {
+    weasel::SkinYamlLimits lim;
+    lim.max_bytes = hare::kCustomYamlMaxBytes;
+    lim.max_depth = hare::kCustomYamlMaxDepth;
+    lim.max_scalars = hare::kCustomYamlMaxScalars;
+    weasel::SkinYamlNode parsed;
+    weasel::SkinYamlError yerr = weasel::SkinYamlError::kOk;
+    std::string ydiag;
+    CHECK_MSG(weasel::ParseSkinYamlDocument(wx_plan.documents[0].proposed_bytes,
+                                            lim, &parsed, &yerr, &ydiag),
+              ydiag);
+    const auto* patch_node = parsed.Find("patch");
+    const auto* extra_node =
+        patch_node ? patch_node->Find("key_binder/extra_map") : nullptr;
+    CHECK(extra_node && extra_node->kind == weasel::SkinYamlNode::Kind::kMapping);
+    const auto* alpha_node = extra_node->Find("alpha");
+    const auto* beta_node = extra_node->Find("beta");
+    CHECK(alpha_node &&
+          alpha_node->kind == weasel::SkinYamlNode::Kind::kScalar &&
+          alpha_node->scalar == "true");
+    CHECK(beta_node &&
+          beta_node->kind == weasel::SkinYamlNode::Kind::kSequence &&
+          beta_node->seq.size() == 2u && beta_node->seq[0].scalar == "1" &&
+          beta_node->seq[1].scalar == "2");
+  }
+
+  // P1-03 refusal: if an opaque rule lacks verbatim raw_yaml, projection MUST fail!
+  hare::ShortcutSnapshot bad_snap = snap;
+  bad_snap.schemas["wx_demo"].can_safely_materialize_detached = false;
+  bad_snap.schemas["wx_demo"].materialize_block_reason =
+      "opaque_rule_raw_yaml_missing";
+  const auto refused = hare::PlanShortcutChanges(bad_snap, wx_d, rime.api);
+  CHECK(!refused.ok && refused.error_code == hare::ConfigTransactionCode::kUnsupportedYaml);
+
+  rime.api->join_maintenance_thread();
+  rime.api->finalize();
+  std::cout << "[PASS] shortcuts_wanxiang\n";
+  return true;
+}
+
+bool RunShortcutsBatchTransactionCase(const fs::path& repo_root,
+                                      const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_batch_transaction (" << ArchName() << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "shortcuts_batch_transaction"))
+    return false;
+  WriteMinimalShortcutsFixtures(env);
+  CHECK(DeployShortcutsFixtures(rime, env));
+
+  auto make_hooks = [&]() {
+    hare::SettingsDeploymentHooks h;
+    h.maintenance.mutex_name =
+        L"Local\\HareShortcutsBatch-" +
+        std::to_wstring(::GetCurrentProcessId());
+    h.maintenance.start_maintenance = []() {
+      return hare::MaintenanceAcquireStatus::kServerAbsent;
+    };
+    h.maintenance.end_maintenance = []() { return true; };
+    return h;
+  };
+
+  auto read_doc = [&](const hare::ConfigTarget& t) {
+    hare::SettingsBatchDocument d;
+    d.target = t;
+    const auto path = hare::ResolveConfigTargetPath(env.user_dir, t);
+    d.expected_snapshot =
+        hare::ReadTargetFileSnapshot(path, nullptr, &d.expected_sha256);
+    return d;
+  };
+
+  const hare::ConfigTarget def_t{hare::ConfigTargetKind::kDefault, ""};
+  const hare::ConfigTarget wsl_t{hare::ConfigTargetKind::kWeasel, ""};
+  const hare::ConfigTarget alpha_t{hare::ConfigTargetKind::kSchema, "sc_alpha"};
+
+  // 1. Multi-file success (default + weasel + absent sc_alpha).
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(def_t);
+    d1.proposed_bytes = "patch:\n  switcher/hotkeys:\n    - F4\n    - Control+grave\n";
+    auto d2 = read_doc(wsl_t);
+    d2.proposed_bytes = "patch:\n  style/paging_on_scroll: false\n";
+    auto d3 = read_doc(alpha_t);
+    d3.proposed_bytes =
+        "patch:\n  key_binder/bindings/+:\n"
+        "    - { when: always, accept: F8, toggle: full_shape }\n";
+    req.documents = {d1, d2, d3};
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK_MSG(res.Succeeded() && res.all_final_snapshots_match_published,
+              res.diagnostic);
+    CHECK(hare::DiscoverUnresolvedBatchTransactions(env.user_dir).empty());
+  }
+
+  // 2. Stage failure on second document leaves disk untouched.
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(def_t);
+    d1.proposed_bytes = "patch:\n  switcher/hotkeys:\n    - F5\n";
+    auto d2 = read_doc(wsl_t);
+    d2.proposed_bytes = "patch:\n  style/paging_on_scroll: true\n";
+    req.documents = {d1, d2};
+    req.faults.fail_stage_at_index = 1;
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(!res.Succeeded());
+    CHECK(ReadTextFile(env.user_dir / L"default.custom.yaml").find("F5") ==
+          std::string::npos);
+  }
+
+  // 3. Publish failure on second document rolls back first cleanly.
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(def_t);
+    d1.proposed_bytes = "patch:\n  switcher/hotkeys:\n    - F6\n";
+    auto d2 = read_doc(wsl_t);
+    d2.proposed_bytes = "patch:\n  style/paging_on_scroll: true\n";
+    req.documents = {d1, d2};
+    req.faults.fail_publish_at_index = 1;
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(res.code == hare::ConfigTransactionCode::kDeployFailedRolledBack &&
+          res.rolled_back);
+    CHECK(ReadTextFile(env.user_dir / L"default.custom.yaml").find("F6") ==
+          std::string::npos);
+  }
+
+  // 4. Deploy failure rolls back all published docs cleanly.
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(def_t);
+    d1.proposed_bytes = "patch:\n  switcher/hotkeys:\n    - F7\n";
+    auto d2 = read_doc(wsl_t);
+    d2.proposed_bytes = "patch:\n  style/paging_on_scroll: true\n";
+    req.documents = {d1, d2};
+    req.faults.fail_deploy = true;
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(res.code == hare::ConfigTransactionCode::kDeployFailedRolledBack &&
+          res.rolled_back);
+  }
+
+  // 5. Rollback failure escalates to kRecoveryRequired + unresolved manifest.
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(def_t);
+    d1.proposed_bytes = "patch:\n  switcher/hotkeys:\n    - F8\n";
+    req.documents = {d1};
+    req.faults.fail_deploy = true;
+    req.faults.fail_rollback_at_index = 0;
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(res.code == hare::ConfigTransactionCode::kRecoveryRequired &&
+          res.recovery_required);
+    const auto unresolved =
+        hare::DiscoverUnresolvedBatchTransactions(env.user_dir);
+    CHECK(!unresolved.empty());
+    CHECK(hare::MarkBatchTransactionReconciled(unresolved[0].manifest_path));
+    CHECK(hare::DiscoverUnresolvedBatchTransactions(env.user_dir).empty());
+  }
+
+  // 6. Post-maintenance external edit sets all_final_snapshots_match_published = false.
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(wsl_t);
+    d1.proposed_bytes = "patch:\n  style/paging_on_scroll: true\n";
+    req.documents = {d1};
+    req.faults.after_maintenance_release = [&]() {
+      WriteTextFile(env.user_dir / L"weasel.custom.yaml",
+                    "patch:\n  style/paging_on_scroll: false\n  # ext\n");
+    };
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(res.Succeeded());
+    CHECK(!res.all_final_snapshots_match_published);
+    CHECK(ReadTextFile(env.user_dir / L"weasel.custom.yaml").find("# ext") !=
+          std::string::npos);
+  }
+
+  // 7. EndMaintenance failure returns kReloadFailed preserving disk verification.
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(wsl_t);
+    d1.proposed_bytes = "patch:\n  style/paging_on_scroll: true\n";
+    req.documents = {d1};
+    req.faults.fail_end_maintenance = true;
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(res.code == hare::ConfigTransactionCode::kReloadFailed &&
+          res.reload_failed);
+  }
+
+  // 8. P1-08: External source dependency change during publish wait aborts
+  // publish inside maintenance lock without modifying external file.
+  {
+    hare::ShortcutReadRequest rr;
+    rr.user_dir = env.user_dir;
+    rr.shared_dir = env.shared_dir;
+    const auto snap = hare::ReadShortcutSettings(rime.api, nullptr, rr);
+    CHECK(snap.ok);
+    const std::string orig_shared_alpha =
+        ReadTextFile(env.shared_dir / L"sc_alpha.schema.yaml");
+    hare::ShortcutApplyRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    req.expected_dependency_fingerprint = snap.combined_dependency_fingerprint;
+    req.expected_snapshots[alpha_t] = snap.documents.at(alpha_t).doc.file_snapshot;
+    req.expected_sha256s[alpha_t] = snap.documents.at(alpha_t).doc.sha256;
+    hare::ShortcutMutation m;
+    m.op = hare::ShortcutMutationOp::kAddRule;
+    m.target = alpha_t;
+    m.schema_id = "sc_alpha";
+    m.condition_text = "always";
+    m.key_text = "F7";
+    m.action_kind = hare::ShortcutActionKind::kToggle;
+    m.payload = "ascii_punct";
+    req.drafts[alpha_t].mutations.push_back(m);
+    req.batch_faults.during_publish_mtime_wait = [&](size_t) {
+      WriteTextFile(env.shared_dir / L"sc_alpha.schema.yaml",
+                    orig_shared_alpha + "# ext dep drift\n");
+    };
+    const auto res = hare::ExecuteShortcutApplyTransaction(req, rime.api,
+                                                           nullptr, make_hooks());
+    CHECK(!res.Succeeded() && res.code == hare::ConfigTransactionCode::kConflict);
+    WriteTextFile(env.shared_dir / L"sc_alpha.schema.yaml", orig_shared_alpha);
+  }
+
+  // 9. P1-09: Equal-length wrong binding readback fails verify_deployed!
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(alpha_t);
+    d1.proposed_bytes =
+        "patch:\n  key_binder/bindings/+:\n"
+        "    - { when: always, accept: F8, toggle: ascii_mode }\n";
+    req.documents = {d1};
+    req.verify_deployed = [&](RimeApi* r, std::string* err) {
+      RimeConfig cfg = {nullptr};
+      if (!r->schema_open("sc_alpha", &cfg))
+        return false;
+      const size_t n = r->config_list_size(&cfg, "key_binder/bindings");
+      const char* pay =
+          r->config_get_cstring(&cfg, "key_binder/bindings/@last/toggle");
+      const bool ok = (n >= 1u && pay && std::string(pay) == "full_shape");
+      r->config_close(&cfg);
+      if (!ok && err)
+        *err = "equal-length wrong payload";
+      return ok;
+    };
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(res.code == hare::ConfigTransactionCode::kDeployFailedRolledBack &&
+          res.rolled_back && res.all_final_snapshots_match_original);
+  }
+
+  // 10. P1-12: External edit after rollback release sets
+  // all_final_snapshots_match_original = false!
+  {
+    hare::SettingsBatchRequest req;
+    req.user_dir = env.user_dir;
+    req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(wsl_t);
+    d1.proposed_bytes = "patch:\n  style/paging_on_scroll: false\n";
+    req.documents = {d1};
+    req.faults.fail_deploy = true;
+    req.faults.after_rollback_release = [&]() {
+      WriteTextFile(env.user_dir / L"weasel.custom.yaml",
+                    "patch:\n  style/paging_on_scroll: true\n  # post-rb-ext\n");
+    };
+    const auto res =
+        hare::ExecuteSettingsBatchTransaction(req, rime.api, make_hooks());
+    CHECK(res.rolled_back && !res.all_final_snapshots_match_original);
+  }
+
+  // 11. P1-10: Unresolved batch manifest blocks single-target
+  // ExecuteSettingsTransaction (e.g. General/Schemas) with kRecoveryRequired!
+  {
+    hare::SettingsBatchRequest b_req;
+    b_req.user_dir = env.user_dir;
+    b_req.shared_dir = env.shared_dir;
+    auto d1 = read_doc(def_t);
+    d1.proposed_bytes = "patch:\n  switcher/hotkeys:\n    - F9\n";
+    b_req.documents = {d1};
+    b_req.faults.fail_deploy = true;
+    b_req.faults.fail_rollback_at_index = 0;
+    const auto b_res =
+        hare::ExecuteSettingsBatchTransaction(b_req, rime.api, make_hooks());
+    CHECK(b_res.recovery_required);
+
+    hare::SettingsTransactionRequest stx;
+    stx.user_dir = env.user_dir;
+    stx.shared_dir = env.shared_dir;
+    stx.target = wsl_t;
+    const auto wpath = hare::ResolveConfigTargetPath(env.user_dir, wsl_t);
+    stx.expected_snapshot =
+        hare::ReadTargetFileSnapshot(wpath, nullptr, &stx.expected_sha256);
+    stx.proposed_bytes = "patch:\n  style/paging_on_scroll: false\n";
+    const auto stx_res =
+        hare::ExecuteSettingsTransaction(stx, rime.api, make_hooks());
+    CHECK(stx_res.code == hare::ConfigTransactionCode::kRecoveryRequired &&
+          stx_res.recovery_required);
+
+    const auto unresolved =
+        hare::DiscoverUnresolvedBatchTransactions(env.user_dir);
+    for (const auto& u : unresolved)
+      CHECK(hare::MarkBatchTransactionReconciled(u.manifest_path));
+  }
+
+  // 11b. R2-P1-07: Real production ExecuteShortcutApplyTransaction verifier
+  // (NO custom verify_deployed stub!) rejects same-length wrong binding,
+  // wrong opaque extension rule, leftover deleted processor key, and verifies
+  // full default + schema rollback!
+  {
+    const auto sc_build = env.user_dir / L"build" / L"sc_alpha.schema.yaml";
+    const auto def_build = env.user_dir / L"build" / L"default.yaml";
+    auto force_redeploy_schema = [&]() {
+      WriteTextFile(sc_build, "__build_info:\n  rime_version: '0.0.0'\n");
+      return rime.api->run_task("workspace_update") != False;
+    };
+    auto force_redeploy_default = [&]() {
+      WriteTextFile(def_build, "__build_info:\n  rime_version: '0.0.0'\n");
+      return rime.api->deploy_config_file("default.yaml", "config_version") !=
+             False;
+    };
+    hare::ShortcutReadRequest srr;
+    srr.user_dir = env.user_dir;
+    srr.shared_dir = env.shared_dir;
+    auto base_snap = hare::ReadShortcutSettings(rime.api, nullptr, srr);
+    CHECK(base_snap.ok);
+
+    // (a) Same-length wrong binding payload caught by production verify_deployed.
+    {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      req.expected_snapshots[alpha_t] =
+          base_snap.documents.at(alpha_t).doc.file_snapshot;
+      req.expected_sha256s[alpha_t] = base_snap.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation m;
+      m.op = hare::ShortcutMutationOp::kAddRule;
+      m.target = alpha_t;
+      m.schema_id = "sc_alpha";
+      m.condition_text = "always";
+      m.key_text = "F7";
+      m.action_kind = hare::ShortcutActionKind::kToggle;
+      m.payload = "full_shape";
+      req.drafts[alpha_t].mutations.push_back(m);
+      req.batch_faults.after_deploy_before_verify = [&]() {
+        std::string b;
+        hare::ReadTargetFileSnapshot(sc_build, &b, nullptr);
+        const size_t fp = b.find("accept: F7");
+        const size_t p = (fp != std::string::npos) ? b.find("full_shape", fp)
+                                                   : std::string::npos;
+        if (p != std::string::npos)
+          b.replace(p, 10u, "ascii_mode");
+        WriteTextFile(sc_build, b);
+      };
+      const auto r = hare::ExecuteShortcutApplyTransaction(
+          req, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r.code == hare::ConfigTransactionCode::kDeployFailedRolledBack &&
+                    r.rolled_back && r.all_final_snapshots_match_original,
+                "code=" + std::to_string(static_cast<int>(r.code)) +
+                    " rb=" + std::to_string(r.rolled_back) +
+                    " orig=" +
+                    std::to_string(r.all_final_snapshots_match_original) +
+                    " diag=" + r.diagnostic);
+    }
+
+    // (a2) Wrong opaque extension rule (`match` mismatch) caught by production
+    // verify_deployed!
+    {
+      const auto alpha_custom = env.user_dir / L"sc_alpha.custom.yaml";
+      const std::string saved_alpha_custom = ReadTextFile(alpha_custom);
+      WriteTextFile(
+          alpha_custom,
+          saved_alpha_custom +
+              "    - { match: \"[a-z]+\", accept: Tab, send_sequence: \"{Home}\" }\n");
+      CHECK(force_redeploy_schema());
+      auto opq_snap = hare::ReadShortcutSettings(rime.api, nullptr, srr);
+      CHECK(opq_snap.ok);
+      bool saw_opq = false;
+      for (const auto& r : opq_snap.schemas.at("sc_alpha").effective_rules) {
+        if (r.is_opaque)
+          saw_opq = true;
+      }
+      CHECK(saw_opq);
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_dependency_fingerprint =
+          opq_snap.combined_dependency_fingerprint;
+      req.expected_snapshots[alpha_t] =
+          opq_snap.documents.at(alpha_t).doc.file_snapshot;
+      req.expected_sha256s[alpha_t] = opq_snap.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation m;
+      m.op = hare::ShortcutMutationOp::kAddRule;
+      m.target = alpha_t;
+      m.schema_id = "sc_alpha";
+      m.condition_text = "always";
+      m.key_text = "F6";
+      m.action_kind = hare::ShortcutActionKind::kToggle;
+      m.payload = "ascii_punct";
+      req.drafts[alpha_t].mutations.push_back(m);
+      req.batch_faults.after_deploy_before_verify = [&]() {
+        std::string b;
+        hare::ReadTargetFileSnapshot(sc_build, &b, nullptr);
+        const size_t p = b.find("[a-z]+");
+        if (p != std::string::npos)
+          b.replace(p, 6u, "[0-9]+");
+        WriteTextFile(sc_build, b);
+      };
+      const auto r = hare::ExecuteShortcutApplyTransaction(
+          req, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r.code == hare::ConfigTransactionCode::kDeployFailedRolledBack &&
+                    r.rolled_back && r.all_final_snapshots_match_original,
+                r.diagnostic);
+      WriteTextFile(alpha_custom, saved_alpha_custom);
+      CHECK(force_redeploy_schema());
+    }
+
+    // (a3) Leftover deleted processor key caught by production verify_deployed!
+    {
+      auto ps0 = hare::ReadShortcutSettings(rime.api, nullptr, srr);
+      CHECK(ps0.ok);
+      hare::ShortcutApplyRequest req_add;
+      req_add.user_dir = env.user_dir;
+      req_add.shared_dir = env.shared_dir;
+      req_add.expected_dependency_fingerprint =
+          ps0.combined_dependency_fingerprint;
+      req_add.expected_snapshots[alpha_t] =
+          ps0.documents.at(alpha_t).doc.file_snapshot;
+      req_add.expected_sha256s[alpha_t] = ps0.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation m_padd;
+      m_padd.op = hare::ShortcutMutationOp::kSetProcessorBinding;
+      m_padd.target = alpha_t;
+      m_padd.schema_id = "sc_alpha";
+      m_padd.field_key = "editor";
+      m_padd.key_text = "Control+u";
+      m_padd.payload = "cancel";
+      req_add.drafts[alpha_t].mutations.push_back(m_padd);
+      const auto r_padd = hare::ExecuteShortcutApplyTransaction(
+          req_add, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_padd.Succeeded() && r_padd.has_trusted_refresh,
+                r_padd.diagnostic);
+
+      // Delete Control+u and re-inject it into built sc_alpha.schema.yaml
+      // right before production verify_deployed!
+      hare::ShortcutApplyRequest req_del;
+      req_del.user_dir = env.user_dir;
+      req_del.shared_dir = env.shared_dir;
+      req_del.expected_dependency_fingerprint =
+          r_padd.refreshed_snapshot.combined_dependency_fingerprint;
+      req_del.expected_snapshots[alpha_t] =
+          r_padd.refreshed_snapshot.documents.at(alpha_t).doc.file_snapshot;
+      req_del.expected_sha256s[alpha_t] =
+          r_padd.refreshed_snapshot.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation m_pdel;
+      m_pdel.op = hare::ShortcutMutationOp::kRemoveProcessorBinding;
+      m_pdel.target = alpha_t;
+      m_pdel.schema_id = "sc_alpha";
+      m_pdel.field_key = "editor";
+      m_pdel.key_text = "Control+u";
+      req_del.drafts[alpha_t].mutations.push_back(m_pdel);
+      req_del.batch_faults.after_deploy_before_verify = [&]() {
+        std::string b;
+        hare::ReadTargetFileSnapshot(sc_build, &b, nullptr);
+        b += "\neditor:\n  bindings:\n    Control+u: cancel\n";
+        WriteTextFile(sc_build, b);
+      };
+      const auto r_pdel_fail = hare::ExecuteShortcutApplyTransaction(
+          req_del, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_pdel_fail.code ==
+                        hare::ConfigTransactionCode::kDeployFailedRolledBack &&
+                    r_pdel_fail.rolled_back &&
+                    r_pdel_fail.all_final_snapshots_match_original,
+                r_pdel_fail.diagnostic);
+
+      // Cleanly restore processor map (pure restore through production TX).
+      req_del.batch_faults = {};
+      hare::ShortcutMutation m_prst;
+      m_prst.op = hare::ShortcutMutationOp::kRestoreProcessorMap;
+      m_prst.target = alpha_t;
+      m_prst.schema_id = "sc_alpha";
+      m_prst.field_key = "editor";
+      req_del.drafts[alpha_t].mutations = {m_prst};
+      const auto r_prst = hare::ExecuteShortcutApplyTransaction(
+          req_del, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_prst.Succeeded() && r_prst.has_trusted_refresh,
+                r_prst.diagnostic);
+      base_snap = r_prst.refreshed_snapshot;
+    }
+
+    // (a4) Pure restores of paging_on_scroll, alternative_select_keys, and
+    // ascii_composer/switch_key through production TX!
+    {
+      hare::ShortcutApplyRequest req_set;
+      req_set.user_dir = env.user_dir;
+      req_set.shared_dir = env.shared_dir;
+      req_set.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      for (const auto& t : {def_t, wsl_t, alpha_t}) {
+        req_set.expected_snapshots[t] =
+            base_snap.documents.at(t).doc.file_snapshot;
+        req_set.expected_sha256s[t] = base_snap.documents.at(t).doc.sha256;
+      }
+      hare::ShortcutMutation mw;
+      mw.op = hare::ShortcutMutationOp::kSetPagingOnScroll;
+      mw.target = wsl_t;
+      mw.bool_value = false;
+      hare::ShortcutMutation msk;
+      msk.op = hare::ShortcutMutationOp::kSetAlternativeSelectKeys;
+      msk.target = alpha_t;
+      msk.schema_id = "sc_alpha";
+      msk.payload = "asdfghjkl;";
+      hare::ShortcutMutation msw;
+      msw.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+      msw.target = def_t;
+      msw.field_key = "Shift_R";
+      msw.payload = "commit_code";
+      req_set.drafts[wsl_t].mutations.push_back(mw);
+      req_set.drafts[alpha_t].mutations.push_back(msk);
+      req_set.drafts[def_t].mutations.push_back(msw);
+      const auto r_set = hare::ExecuteShortcutApplyTransaction(
+          req_set, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_set.Succeeded() && r_set.has_trusted_refresh,
+                r_set.diagnostic);
+
+      hare::ShortcutApplyRequest req_rst;
+      req_rst.user_dir = env.user_dir;
+      req_rst.shared_dir = env.shared_dir;
+      req_rst.expected_dependency_fingerprint =
+          r_set.refreshed_snapshot.combined_dependency_fingerprint;
+      for (const auto& t : {def_t, wsl_t, alpha_t}) {
+        req_rst.expected_snapshots[t] =
+            r_set.refreshed_snapshot.documents.at(t).doc.file_snapshot;
+        req_rst.expected_sha256s[t] =
+            r_set.refreshed_snapshot.documents.at(t).doc.sha256;
+      }
+      hare::ShortcutMutation rw;
+      rw.op = hare::ShortcutMutationOp::kRestorePagingOnScroll;
+      rw.target = wsl_t;
+      hare::ShortcutMutation rsk;
+      rsk.op = hare::ShortcutMutationOp::kRestoreAlternativeSelectKeys;
+      rsk.target = alpha_t;
+      rsk.schema_id = "sc_alpha";
+      hare::ShortcutMutation rsw;
+      rsw.op = hare::ShortcutMutationOp::kRestoreAsciiSwitchMap;
+      rsw.target = def_t;
+      req_rst.drafts[wsl_t].mutations.push_back(rw);
+      req_rst.drafts[alpha_t].mutations.push_back(rsk);
+      req_rst.drafts[def_t].mutations.push_back(rsw);
+      const auto r_rst = hare::ExecuteShortcutApplyTransaction(
+          req_rst, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_rst.Succeeded() && r_rst.has_trusted_refresh,
+                r_rst.diagnostic);
+      base_snap = r_rst.refreshed_snapshot;
+    }
+
+    // (b) Tampered rollback default ascii_composer/switch_key caught by
+    // production verify_rollback -> escalates to kRecoveryRequired!
+    {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      req.expected_snapshots[def_t] =
+          base_snap.documents.at(def_t).doc.file_snapshot;
+      req.expected_sha256s[def_t] = base_snap.documents.at(def_t).doc.sha256;
+      hare::ShortcutMutation m;
+      m.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+      m.target = def_t;
+      m.field_key = "Shift_L";
+      m.payload = "commit_text";
+      req.drafts[def_t].mutations.push_back(m);
+      req.batch_faults.fail_deploy = true;
+      req.batch_faults.after_rollback_deploy_before_verify = [&]() {
+        std::string b;
+        hare::ReadTargetFileSnapshot(def_build, &b, nullptr);
+        const size_t p = b.find("inline_ascii");
+        if (p != std::string::npos)
+          b.replace(p, 12u, "commit_code");
+        WriteTextFile(def_build, b);
+      };
+      const auto r = hare::ExecuteShortcutApplyTransaction(
+          req, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r.recovery_required &&
+                    r.code == hare::ConfigTransactionCode::kRecoveryRequired,
+                "code=" + std::to_string(static_cast<int>(r.code)) +
+                    " rec=" + std::to_string(r.recovery_required) +
+                    " diag=" + r.diagnostic);
+      for (const auto& u :
+           hare::DiscoverUnresolvedBatchTransactions(env.user_dir)) {
+        CHECK(hare::MarkBatchTransactionReconciled(u.manifest_path));
+      }
+      CHECK(force_redeploy_default());
+      base_snap = hare::ReadShortcutSettings(rime.api, nullptr, srr);
+      CHECK(base_snap.ok);
+    }
+
+    // (b2) Tampered rollback schema ascii_composer/good_old_caps_lock caught
+    // by production verify_rollback -> escalates to kRecoveryRequired!
+    {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      req.expected_snapshots[alpha_t] =
+          base_snap.documents.at(alpha_t).doc.file_snapshot;
+      req.expected_sha256s[alpha_t] = base_snap.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation m;
+      m.op = hare::ShortcutMutationOp::kSetAsciiFlag;
+      m.target = alpha_t;
+      m.schema_id = "sc_alpha";
+      m.field_key = "good_old_caps_lock";
+      m.bool_value = false;
+      req.drafts[alpha_t].mutations.push_back(m);
+      req.batch_faults.fail_deploy = true;
+      req.batch_faults.after_rollback_deploy_before_verify = [&]() {
+        std::string b;
+        hare::ReadTargetFileSnapshot(sc_build, &b, nullptr);
+        const size_t p = b.find("good_old_caps_lock: true");
+        if (p != std::string::npos) {
+          b.replace(p, 24u, "good_old_caps_lock: false");
+        } else {
+          b += "\nascii_composer:\n  good_old_caps_lock: false\n";
+        }
+        WriteTextFile(sc_build, b);
+      };
+      const auto r = hare::ExecuteShortcutApplyTransaction(
+          req, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r.recovery_required &&
+                    r.code == hare::ConfigTransactionCode::kRecoveryRequired,
+                r.diagnostic);
+      for (const auto& u :
+           hare::DiscoverUnresolvedBatchTransactions(env.user_dir)) {
+        CHECK(hare::MarkBatchTransactionReconciled(u.manifest_path));
+      }
+      CHECK(force_redeploy_schema());
+      base_snap = hare::ReadShortcutSettings(rime.api, nullptr, srr);
+      CHECK(base_snap.ok);
+    }
+
+    // (c) Bonus Concurrency Hardening: higher-priority user_dir/default.yaml
+    // appearing during maintenance wait aborts publish cleanly!
+    {
+      hare::ShortcutApplyRequest req;
+      req.user_dir = env.user_dir;
+      req.shared_dir = env.shared_dir;
+      req.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      req.expected_snapshots[alpha_t] =
+          base_snap.documents.at(alpha_t).doc.file_snapshot;
+      req.expected_sha256s[alpha_t] = base_snap.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation m;
+      m.op = hare::ShortcutMutationOp::kAddRule;
+      m.target = alpha_t;
+      m.schema_id = "sc_alpha";
+      m.condition_text = "always";
+      m.key_text = "F6";
+      m.action_kind = hare::ShortcutActionKind::kToggle;
+      m.payload = "ascii_punct";
+      req.drafts[alpha_t].mutations.push_back(m);
+      const auto user_def = env.user_dir / L"default.yaml";
+      const bool had_user_def = std::filesystem::exists(user_def);
+      req.batch_faults.during_publish_mtime_wait = [&](size_t) {
+        WriteTextFile(user_def, "config_version: '1.0'\n");
+      };
+      const auto r = hare::ExecuteShortcutApplyTransaction(
+          req, rime.api, nullptr, make_hooks());
+      CHECK(!r.Succeeded() && r.code == hare::ConfigTransactionCode::kConflict);
+      if (!had_user_def) {
+        std::filesystem::rename(user_def,
+                                env.user_dir / L".parked_default_yaml_test");
+      }
+    }
+
+    // (c2) R3-P1-05: Schema ASCII fallback map vs deployed readback semantics:
+    //   (i) failed first local pin rolls back cleanly (NO kRecoveryRequired),
+    //   (ii) simultaneous global + first local schema pin seeds from post-global,
+    //   (iii) schema kRestoreAsciiSwitchMap accepts empty deployed schema map!
+    {
+      CHECK(!base_snap.schemas.at("sc_alpha").has_deployed_ascii_switch_keys);
+      // (i) Failed first local pin rollback.
+      hare::ShortcutApplyRequest req_rb;
+      req_rb.user_dir = env.user_dir;
+      req_rb.shared_dir = env.shared_dir;
+      req_rb.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      req_rb.expected_snapshots[alpha_t] =
+          base_snap.documents.at(alpha_t).doc.file_snapshot;
+      req_rb.expected_sha256s[alpha_t] =
+          base_snap.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation ms_rb;
+      ms_rb.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+      ms_rb.target = alpha_t;
+      ms_rb.schema_id = "sc_alpha";
+      ms_rb.field_key = "Shift_R";
+      ms_rb.payload = "clear";
+      req_rb.drafts[alpha_t].mutations.push_back(ms_rb);
+      req_rb.batch_faults.fail_deploy = true;
+      const auto r_rb = hare::ExecuteShortcutApplyTransaction(
+          req_rb, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_rb.code ==
+                        hare::ConfigTransactionCode::kDeployFailedRolledBack &&
+                    r_rb.rolled_back && !r_rb.recovery_required,
+                r_rb.diagnostic);
+
+      // (ii) Simultaneous global + first local schema ASCII edit.
+      hare::ShortcutApplyRequest req_both;
+      req_both.user_dir = env.user_dir;
+      req_both.shared_dir = env.shared_dir;
+      req_both.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      for (const auto& t : {def_t, alpha_t}) {
+        req_both.expected_snapshots[t] =
+            base_snap.documents.at(t).doc.file_snapshot;
+        req_both.expected_sha256s[t] = base_snap.documents.at(t).doc.sha256;
+      }
+      hare::ShortcutMutation mg_sw;
+      mg_sw.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+      mg_sw.target = def_t;
+      mg_sw.field_key = "Shift_L";
+      mg_sw.payload = "commit_code";
+      req_both.drafts[def_t].mutations.push_back(mg_sw);
+      req_both.drafts[alpha_t].mutations.push_back(ms_rb);
+      const auto r_both = hare::ExecuteShortcutApplyTransaction(
+          req_both, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_both.Succeeded() && r_both.has_trusted_refresh,
+                r_both.diagnostic);
+      const auto& sc_sw = r_both.refreshed_snapshot.schemas.at("sc_alpha")
+                              .deployed_ascii_switch_keys;
+      CHECK(sc_sw.count("Shift_L") > 0 && sc_sw.at("Shift_L") == "commit_code");
+      CHECK(sc_sw.count("Shift_R") > 0 && sc_sw.at("Shift_R") == "clear");
+
+      // (iii) Schema kRestoreAsciiSwitchMap back to global fallback succeeds!
+      hare::ShortcutApplyRequest req_rst;
+      req_rst.user_dir = env.user_dir;
+      req_rst.shared_dir = env.shared_dir;
+      req_rst.expected_dependency_fingerprint =
+          r_both.refreshed_snapshot.combined_dependency_fingerprint;
+      req_rst.expected_snapshots[alpha_t] =
+          r_both.refreshed_snapshot.documents.at(alpha_t).doc.file_snapshot;
+      req_rst.expected_sha256s[alpha_t] =
+          r_both.refreshed_snapshot.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation ms_rst;
+      ms_rst.op = hare::ShortcutMutationOp::kRestoreAsciiSwitchMap;
+      ms_rst.target = alpha_t;
+      ms_rst.schema_id = "sc_alpha";
+      req_rst.drafts[alpha_t].mutations.push_back(ms_rst);
+      const auto r_rst = hare::ExecuteShortcutApplyTransaction(
+          req_rst, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_rst.Succeeded() && r_rst.has_trusted_refresh,
+                r_rst.diagnostic);
+      CHECK(!r_rst.refreshed_snapshot.schemas.at("sc_alpha")
+                 .has_deployed_ascii_switch_keys);
+      base_snap = r_rst.refreshed_snapshot;
+
+      // (iv) R4-P2-01: Same-batch global Shift_L + schema ASCII restore +
+      // schema Shift_R starting from a schema with extra Alt_L: clear!
+      hare::ShortcutApplyRequest req_pin;
+      req_pin.user_dir = env.user_dir;
+      req_pin.shared_dir = env.shared_dir;
+      req_pin.expected_dependency_fingerprint =
+          base_snap.combined_dependency_fingerprint;
+      req_pin.expected_snapshots[alpha_t] =
+          base_snap.documents.at(alpha_t).doc.file_snapshot;
+      req_pin.expected_sha256s[alpha_t] =
+          base_snap.documents.at(alpha_t).doc.sha256;
+      hare::ShortcutMutation m_alt;
+      m_alt.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+      m_alt.target = alpha_t;
+      m_alt.schema_id = "sc_alpha";
+      m_alt.field_key = "Alt_L";
+      m_alt.payload = "clear";
+      req_pin.drafts[alpha_t].mutations.push_back(m_alt);
+      const auto r_pin = hare::ExecuteShortcutApplyTransaction(
+          req_pin, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_pin.Succeeded() && r_pin.has_trusted_refresh,
+                r_pin.diagnostic);
+      CHECK(r_pin.refreshed_snapshot.schemas.at("sc_alpha")
+                .deployed_ascii_switch_keys.count("Alt_L") > 0);
+
+      hare::ShortcutApplyRequest req_r4;
+      req_r4.user_dir = env.user_dir;
+      req_r4.shared_dir = env.shared_dir;
+      req_r4.expected_dependency_fingerprint =
+          r_pin.refreshed_snapshot.combined_dependency_fingerprint;
+      for (const auto& t : {def_t, alpha_t}) {
+        req_r4.expected_snapshots[t] =
+            r_pin.refreshed_snapshot.documents.at(t).doc.file_snapshot;
+        req_r4.expected_sha256s[t] =
+            r_pin.refreshed_snapshot.documents.at(t).doc.sha256;
+      }
+      hare::ShortcutMutation mg_noop;
+      mg_noop.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+      mg_noop.target = def_t;
+      mg_noop.field_key = "Shift_L";
+      mg_noop.payload = "noop";
+      hare::ShortcutMutation ms_reedit;
+      ms_reedit.op = hare::ShortcutMutationOp::kSetAsciiSwitchKey;
+      ms_reedit.target = alpha_t;
+      ms_reedit.schema_id = "sc_alpha";
+      ms_reedit.field_key = "Shift_R";
+      ms_reedit.payload = "commit_code";
+      req_r4.drafts[def_t].mutations.push_back(mg_noop);
+      req_r4.drafts[alpha_t].mutations.push_back(ms_rst);
+      req_r4.drafts[alpha_t].mutations.push_back(ms_reedit);
+      const auto r_r4 = hare::ExecuteShortcutApplyTransaction(
+          req_r4, rime.api, nullptr, make_hooks());
+      CHECK_MSG(r_r4.Succeeded() && r_r4.has_trusted_refresh, r_r4.diagnostic);
+      const auto& sw_r4 = r_r4.refreshed_snapshot.schemas.at("sc_alpha")
+                              .deployed_ascii_switch_keys;
+      CHECK(sw_r4.count("Shift_L") > 0 && sw_r4.at("Shift_L") == "noop");
+      CHECK(sw_r4.count("Shift_R") > 0 && sw_r4.at("Shift_R") == "commit_code");
+      CHECK(sw_r4.count("Alt_L") == 0);
+      base_snap = r_r4.refreshed_snapshot;
+    }
+
+    // (d) R2-P1-08 + R3-P1-06: Strict manifest checks — zero-target
+    // `in_progress`, truncated `target.N`, duplicate `target.0`, and
+    // target-swapped manifest ALL fail reconciliation and keep recovery locks!
+    {
+      const auto bad_dir = env.user_dir / L".hare-settings" / L"batch_trunc_r2";
+      std::filesystem::create_directories(bad_dir);
+      const auto bad_mf = bad_dir / L"batch-manifest.txt";
+      const std::string sha_a(64u, 'a');
+      const std::string sha_b(64u, 'b');
+
+      // 1. Zero-target manifest with outcome=in_progress (NOT reconciled).
+      WriteTextFile(bad_mf,
+                    "version=1\r\n"
+                    "batch_id=batch_trunc_r2\r\n"
+                    "phase=publish\r\n"
+                    "outcome=in_progress\r\n"
+                    "target_count=0\r\n");
+      {
+        const auto found =
+            hare::DiscoverUnresolvedBatchTransactions(env.user_dir);
+        bool saw_corrupt = false;
+        for (const auto& u : found) {
+          if (u.batch_id == "batch_trunc_r2" && u.corrupt)
+            saw_corrupt = true;
+        }
+        CHECK(saw_corrupt);
+        CHECK(!hare::MarkBatchTransactionReconciled(bad_mf));
+        hare::SettingsTransactionRequest stx;
+        stx.user_dir = env.user_dir;
+        stx.shared_dir = env.shared_dir;
+        stx.target = wsl_t;
+        stx.expected_snapshot = hare::ReadTargetFileSnapshot(
+            hare::ResolveConfigTargetPath(env.user_dir, wsl_t), nullptr,
+            &stx.expected_sha256);
+        stx.proposed_bytes = "patch:\n  style/paging_on_scroll: false\n";
+        const auto stx_res =
+            hare::ExecuteSettingsTransaction(stx, rime.api, make_hooks());
+        CHECK(stx_res.code == hare::ConfigTransactionCode::kRecoveryRequired &&
+              stx_res.recovery_required);
+      }
+
+      // 2. Truncated target.0 record (missing pipe-delimited fields).
+      WriteTextFile(bad_mf,
+                    "version=1\r\n"
+                    "batch_id=batch_trunc_r2\r\n"
+                    "phase=publish\r\n"
+                    "outcome=in_progress\r\n"
+                    "target_count=1\r\n"
+                    "target.0=default.custom.yaml|PRESENT\r\n");
+      CHECK(!hare::MarkBatchTransactionReconciled(bad_mf));
+
+      // 3. Duplicate target.0 key.
+      WriteTextFile(bad_mf,
+                    "version=1\r\n"
+                    "batch_id=batch_trunc_r2\r\n"
+                    "phase=publish\r\n"
+                    "outcome=in_progress\r\n"
+                    "target_count=1\r\n"
+                    "target.0=default.custom.yaml|ABSENT||" + sha_b +
+                        "|1|0|0\r\n"
+                        "target.0=weasel.custom.yaml|ABSENT||" + sha_b +
+                        "|1|0|0\r\n");
+      CHECK(!hare::MarkBatchTransactionReconciled(bad_mf));
+
+      // 4. Target-swapped valid manifest rejected when target set/SHA differ.
+      const std::string valid_def_mf =
+          "version=1\r\n"
+          "batch_id=batch_trunc_r2\r\n"
+          "phase=publish\r\n"
+          "outcome=recovery_required\r\n"
+          "target_count=1\r\n"
+          "target.0=default.custom.yaml|PRESENT|" + sha_a + "|" + sha_b +
+          "|1|0|1\r\n";
+      std::string orig_mf_sha;
+      CHECK(hare::ComputeSha256HexString(valid_def_mf, &orig_mf_sha));
+      const std::string swapped_wsl_mf =
+          "version=1\r\n"
+          "batch_id=batch_trunc_r2\r\n"
+          "phase=publish\r\n"
+          "outcome=recovery_required\r\n"
+          "target_count=1\r\n"
+          "target.0=weasel.custom.yaml|PRESENT|" + sha_a + "|" + sha_b +
+          "|1|0|1\r\n";
+      WriteTextFile(bad_mf, swapped_wsl_mf);
+      CHECK(!hare::MarkBatchTransactionReconciled(bad_mf, nullptr,
+                                                  "batch_trunc_r2", 1,
+                                                  {def_t}, orig_mf_sha));
+
+      // Clean up with valid terminal reconciled manifest.
+      WriteTextFile(bad_mf,
+                    "version=1\r\n"
+                    "batch_id=batch_trunc_r2\r\n"
+                    "phase=publish\r\n"
+                    "outcome=reconciled\r\n"
+                    "target_count=1\r\n"
+                    "target.0=default.custom.yaml|PRESENT|" + sha_a + "|" +
+                        sha_b + "|1|0|0\r\n");
+      CHECK(hare::DiscoverUnresolvedBatchTransactions(env.user_dir).empty());
+    }
+
+    // (e) R4-P1-03: Real 2-target mid-batch publish failure where target 0
+    // rollback fails yields 2 target_results vs 1 recovery_record;
+    // MarkBatchTransactionReconciled rejects the 1-target subset and succeeds
+    // with the full 2-target list!
+    {
+      hare::SettingsBatchRequest b2;
+      b2.user_dir = env.user_dir;
+      b2.shared_dir = env.shared_dir;
+      auto d1 = read_doc(def_t);
+      d1.proposed_bytes = "patch:\n  switcher/hotkeys:\n    - F8\n";
+      auto d2 = read_doc(wsl_t);
+      d2.proposed_bytes = "patch:\n  style/paging_on_scroll: false\n";
+      b2.documents = {d1, d2};
+      b2.faults.fail_publish_at_index = 1;
+      b2.faults.fail_rollback_at_index = 0;
+      const auto r2 =
+          hare::ExecuteSettingsBatchTransaction(b2, rime.api, make_hooks());
+      CHECK(r2.recovery_required);
+      CHECK(r2.target_results.size() == 2u);
+      CHECK(r2.recovery_records.size() == 1u);
+      CHECK(!r2.manifest_sha256.empty());
+      CHECK(!hare::MarkBatchTransactionReconciled(
+          r2.manifest_path, nullptr, r2.batch_id, 1u,
+          {r2.recovery_records[0].target}, r2.manifest_sha256));
+      std::vector<hare::ConfigTarget> all_targets;
+      for (const auto& tr : r2.target_results)
+        all_targets.push_back(tr.target);
+      CHECK(hare::MarkBatchTransactionReconciled(
+          r2.manifest_path, nullptr, r2.batch_id, all_targets.size(),
+          all_targets, r2.manifest_sha256));
+      CHECK(hare::DiscoverUnresolvedBatchTransactions(env.user_dir).empty());
+    }
+  }
+
+  // 12. P2-01: Mixed-case schema ID (`MySchema`) end-to-end membership,
+  // filename, plan, deploy, and readback!
+  rime.api->join_maintenance_thread();
+  rime.api->finalize();
+  {
+    IsolatedEnv env_mc;
+    if (!env_mc.Init(repo_root, run_id, "shortcuts_mixed_case"))
+      return false;
+    WriteMinimalShortcutsFixtures(env_mc);
+    WriteTextFile(env_mc.shared_dir / L"MySchema.schema.yaml",
+                  "schema:\n  schema_id: MySchema\n  name: MixedCase\n"
+                  "switches:\n  - name: ascii_punct\n    states: [CN, EN]\n"
+                  "engine:\n  processors: [ascii_composer, key_binder, speller, selector, express_editor]\n"
+                  "  segmentors: [abc_segmentor]\n"
+                  "  translators: [table_translator]\n"
+                  "translator: { dictionary: sc_demo, prism: MySchema }\n"
+                  "key_binder: { import_preset: default }\n");
+    WriteTextFile(env_mc.user_dir / L"default.custom.yaml",
+                  "patch:\n  schema_list:\n    - { schema: MySchema }\n");
+    CHECK(DeployShortcutsFixtures(rime, env_mc));
+    CHECK(hare::IsEnumeratedEnabledSchema(rime.api, "MySchema"));
+    CHECK(!hare::IsEnumeratedEnabledSchema(rime.api, "myschema"));
+    std::string exact_id;
+    CHECK(hare::ResolveEnumeratedEnabledSchemaId(rime.api, "myschema", &exact_id));
+    CHECK(exact_id == "MySchema");
+
+    hare::ShortcutReadRequest rr;
+    rr.user_dir = env_mc.user_dir;
+    rr.shared_dir = env_mc.shared_dir;
+    const auto mc_snap = hare::ReadShortcutSettings(rime.api, nullptr, rr);
+    CHECK(mc_snap.ok && mc_snap.schemas.count("MySchema") > 0);
+    const hare::ConfigTarget mc_t{hare::ConfigTargetKind::kSchema, "MySchema"};
+    hare::ShortcutApplyRequest mc_req;
+    mc_req.user_dir = env_mc.user_dir;
+    mc_req.shared_dir = env_mc.shared_dir;
+    mc_req.expected_dependency_fingerprint =
+        mc_snap.combined_dependency_fingerprint;
+    mc_req.expected_snapshots[mc_t] =
+        mc_snap.documents.at(mc_t).doc.file_snapshot;
+    mc_req.expected_sha256s[mc_t] = mc_snap.documents.at(mc_t).doc.sha256;
+    hare::ShortcutMutation mc_m;
+    mc_m.op = hare::ShortcutMutationOp::kAddRule;
+    mc_m.target = mc_t;
+    mc_m.schema_id = "MySchema";
+    mc_m.condition_text = "always";
+    mc_m.key_text = "F6";
+    mc_m.action_kind = hare::ShortcutActionKind::kToggle;
+    mc_m.payload = "ascii_punct";
+    mc_req.drafts[mc_t].mutations.push_back(mc_m);
+    const auto mc_res = hare::ExecuteShortcutApplyTransaction(
+        mc_req, rime.api, nullptr, make_hooks());
+    CHECK_MSG(mc_res.Succeeded() && mc_res.has_trusted_refresh,
+              mc_res.diagnostic);
+    CHECK(std::filesystem::exists(env_mc.user_dir / L"MySchema.custom.yaml"));
+  }
+
+  rime.api->join_maintenance_thread();
+  rime.api->finalize();
+  std::cout << "[PASS] shortcuts_batch_transaction\n";
+  return true;
+}
+
+bool RunShortcutsSearchAndNavigationCase(const fs::path& repo_root,
+                                         const std::string& run_id) {
+  std::cout << "[CASE] shortcuts_search_and_navigation (" << ArchName()
+            << ")\n";
+  LoadedRime rime;
+  if (!LoadShippedRimeDll(repo_root, &rime))
+    return false;
+  IsolatedEnv env;
+  if (!env.Init(repo_root, run_id, "shortcuts_search_and_navigation"))
+    return false;
+  WriteMinimalShortcutsFixtures(env);
+  CHECK(DeployShortcutsFixtures(rime, env));
+
+  const auto cat = hare::ReadDescriptorCatalog(rime.api, env.user_dir,
+                                               env.shared_dir, "sc_alpha");
+  CHECK(cat.ok);
+
+  auto find_desc = [&](const std::string& id) -> const hare::SettingDescriptor* {
+    for (const auto& d : cat.descriptors) {
+      if (d.id == id)
+        return &d;
+    }
+    return nullptr;
+  };
+
+  // Verify migrated descriptors belong to shortcuts (section 4), non-writable.
+  const char* const kMigrated[] = {
+      "nav.schemas.hotkeys",   "default.shift_l",       "default.shift_r",
+      "default.control_l",     "default.control_r",     "default.caps_lock",
+      "default.good_old_caps_lock", "weasel.paging_on_scroll",
+  };
+  for (const char* id : kMigrated) {
+    const auto* d = find_desc(id);
+    CHECK_MSG(d != nullptr, std::string("Missing descriptor: ") + id);
+    CHECK_MSG(d->owner == "shortcuts",
+              std::string("Descriptor must be owned by shortcuts: ") + id);
+    CHECK(!d->writable && d->type == hare::DescriptorValueType::kAction);
+    const auto nav = hare::ResolveDescriptorNavigation(*d);
+    CHECK(nav.section == static_cast<int>(hare::SettingsSection::kShortcuts));
+  }
+
+  // Verify protected Shortcuts paths rejected in contributed hare-settings.yaml.
+  RimeConfig sc_cfg = {nullptr};
+  CHECK(rime.api->schema_open("sc_alpha", &sc_cfg));
+  const auto bad_contrib = hare::ParseContributedSettingsYaml(
+      "schema_version: 1\nschema_id: sc_alpha\nsettings:\n"
+      "  - id: bad1\n    path: key_binder/bindings\n"
+      "    type: string\n    max_length: 32\n    label: bad\n",
+      "sc_alpha", rime.api, &sc_cfg);
+  rime.api->config_close(&sc_cfg);
+  CHECK(!bad_contrib.ok);
+
+  rime.api->join_maintenance_thread();
+  rime.api->finalize();
+  std::cout << "[PASS] shortcuts_search_and_navigation\n";
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -9924,6 +14599,22 @@ int main(int argc, char** argv) {
       ok = RunPhase3AppearanceAndSkinsNativeCase(repo_root, run_id);
     } else if (subcase == "phase4_slint_general_advanced_import_real_rime") {
       ok = RunPhase4SlintGeneralAdvancedImportRealRimeCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_merge_semantics") {
+      ok = RunShortcutsMergeSemanticsCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_effective_rules") {
+      ok = RunShortcutsEffectiveRulesCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_candidate_navigation") {
+      ok = RunShortcutsCandidateNavigationCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_ascii_composer") {
+      ok = RunShortcutsAsciiComposerCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_lossless_yaml") {
+      ok = RunShortcutsLosslessYamlCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_wanxiang") {
+      ok = RunShortcutsWanxiangCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_batch_transaction") {
+      ok = RunShortcutsBatchTransactionCase(repo_root, run_id);
+    } else if (subcase == "shortcuts_search_and_navigation") {
+      ok = RunShortcutsSearchAndNavigationCase(repo_root, run_id);
     } else {
       std::cerr << "[FAIL] Unknown subcase: " << subcase << "\n";
       return 1;
@@ -9955,6 +14646,14 @@ int main(int argc, char** argv) {
       "phase2_plugins_native_controller",
       "phase3_appearance_and_skins_native",
       "phase4_slint_general_advanced_import_real_rime",
+      "shortcuts_merge_semantics",
+      "shortcuts_effective_rules",
+      "shortcuts_candidate_navigation",
+      "shortcuts_ascii_composer",
+      "shortcuts_lossless_yaml",
+      "shortcuts_wanxiang",
+      "shortcuts_batch_transaction",
+      "shortcuts_search_and_navigation",
   };
   for (const auto& c : cases) {
     if (!RunSubcaseInChildProcess(c, run_id)) {

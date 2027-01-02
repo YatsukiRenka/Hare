@@ -917,6 +917,15 @@ void ResetUiState(SettingsApp& ui,
   ui.set_focused_control_id("");
   ui.set_gen_search_focus_pending(false);
   ui.set_plugins_focus_switch_index(-1);
+  ui.set_shortcuts_switcher_input("");
+  ui.set_shortcuts_rule_search_query("");
+  ui.set_shortcuts_capture_manual_text("");
+  ui.set_shortcuts_proc_add_error("");
+  ui.set_shortcuts_rule_editor_open(false);
+  ui.set_shortcuts_conflicts_panel_open(false);
+  ui.set_shortcuts_ctx_capture_active(false);
+  ui.set_shortcuts_capture_state(0);
+  ui.set_shortcuts_ascii_pin_confirm_open(false);
   ui.invoke_set_workspace_scroll_y(0.0f);
   hare::ApplyDirtyStateToUi(ui, {}, loc);
 }
@@ -1217,14 +1226,16 @@ void RunPluginsComboBoxSyncTest(slint::ComponentHandle<SettingsApp> ui) {
           "P2-3 switch row selected_index must revert to 0 on discard");
   }
 
-  // Symbol expand key ComboBox reverts on Discard.
-  ui->set_plugins_symbols_key_index(0);
-  ui->invoke_plugins_symbols_key_selected("F6");
-  Check(ui->get_plugins_symbols_key_index() == 0,
-        "P2-3 symbols key edit should select F6 (index 0)");
-  ui->invoke_plugins_discard();
-  Check(ui->get_plugins_symbols_key_index() == 2,
-        "P2-3 symbols key ComboBox must revert to F8 (index 2) on discard");
+  // Read-only symbol expand key badge & jump callback to Shortcuts.
+  Check(std::string(ui->get_plugins_symbols_key_label()) == "F8",
+        "P2-3 symbols read-only key label must be F8");
+  ui->invoke_plugins_open_shortcuts_symbol_key();
+  Check(session.CurrentRoute().section == hare::SettingsSection::kShortcuts &&
+            session.CurrentRoute().target_schema_id == "luna_pinyin" &&
+            session.CurrentRoute().focus_item == "hk-symbol-expand",
+        "P2-3 open-shortcuts-symbol-key must navigate to Shortcuts/hk-symbol-expand");
+  ui->invoke_navigate(static_cast<int>(hare::SettingsSection::kPlugins), 0);
+  Check(WaitDrain(session), "P2-3 return to plugins drain timeout");
 
   // Re-dirty schema A, attempt B -> Stay -> Apply must target schema A!
   ui->invoke_plugins_lua_toggled("lua:f:0", false);
@@ -1400,13 +1411,22 @@ int wmain(int argc, wchar_t* argv[]) {
   RunLocalizationUnitTests();
   RunBaselineComparatorSelfTest(out_dir);
 
-  // Phase 2 hotkey capture canonicalization unit tests.
+  // Phase 2/5 hotkey capture canonicalization unit tests.
   Check(hare::FormatCapturedRimeHotkey(true, false, false, "`") ==
             "Control+grave",
         "Ctrl+` must format as Control+grave");
   Check(hare::FormatCapturedRimeHotkey(true, false, true, "~") ==
-            "Control+Shift+grave",
-        "Ctrl+Shift+~ must format as Control+Shift+grave");
+            "Control+Shift+asciitilde",
+        "Ctrl+Shift+~ must preserve exact Shift symbol as Control+Shift+asciitilde");
+  Check(hare::FormatCapturedRimeHotkey(true, false, false, ".") ==
+            "Control+period",
+        "Ctrl+. must format as Control+period");
+  Check(hare::FormatCapturedRimeHotkey(false, false, true, "\t") == "Shift+Tab",
+        "Shift+Tab must format as Shift+Tab");
+  Check(hare::FormatCapturedRimeHotkey(false, false, false, "\x1B") == "Escape",
+        "Escape must format as Escape");
+  Check(hare::FormatCapturedRimeHotkey(false, false, false, "\n") == "Return",
+        "Return must format as Return");
   Check(hare::FormatCapturedRimeHotkey(false, false, false, "\xEF\x9C\x87") ==
             "F4",
         "Slint F4 must format as F4");
@@ -1416,6 +1436,22 @@ int wmain(int argc, wchar_t* argv[]) {
         "Ctrl+A must lowercase base key");
   Check(hare::FormatCapturedRimeHotkey(false, false, false, "").empty(),
         "Empty key capture must return empty");
+  {
+    const auto p_num = hare::ParseShortcutKey(
+        "Control+Shift+3", hare::ShortcutKeyPurpose::kAccept);
+    Check(p_num.ok, "ParseShortcutKey Control+Shift+3");
+    const auto pair3 = hare::GetShortcutCompatibilityPair(p_num.key);
+    Check(pair3.alternate.has_value() &&
+              pair3.alternate->canonical == "Control+Shift+numbersign",
+          "Control+Shift+3 compat pair must be Control+Shift+numbersign");
+    const auto p_tab =
+        hare::ParseShortcutKey("Shift+Tab", hare::ShortcutKeyPurpose::kAccept);
+    Check(p_tab.ok, "ParseShortcutKey Shift+Tab");
+    const auto pair_tab = hare::GetShortcutCompatibilityPair(p_tab.key);
+    Check(pair_tab.alternate.has_value() &&
+              pair_tab.alternate->canonical == "ISO_Left_Tab",
+          "Shift+Tab compat pair must be ISO_Left_Tab");
+  }
 
   {
     weasel::PreviewRenderer d2d_renderer;
@@ -1877,6 +1913,24 @@ int wmain(int argc, wchar_t* argv[]) {
         s.sequence = req.sequence;
         s.resolved_scheme_id = "aqua";
         return s;
+      };
+      ops.validate_shortcut_key = [](const std::string& raw,
+                                         hare::ShortcutKeyPurpose purpose) {
+        hare::ShortcutKeyResolver ext;
+        ext.get_keycode_by_name = [](const char* name) -> int {
+          return (name && std::string(name) == "XF86Launch1") ? 0x1008FF41 : 0;
+        };
+        ext.get_key_name = [](int kc) -> const char* {
+          return (kc == 0x1008FF41) ? "XF86Launch1" : nullptr;
+        };
+        if (raw.find("XF86Launch1") != std::string::npos) {
+          return hare::ParseShortcutKey(raw, purpose, &ext);
+        }
+        hare::ShortcutKeyParseResult res;
+        res.ok = false;
+        res.code = "unknown_key";
+        res.diagnostic = "Unknown extended key";
+        return res;
       };
       ops.finalize_rime = []() {};
       hare::UserDirectoryResolution bound;
@@ -2685,7 +2739,7 @@ int wmain(int argc, wchar_t* argv[]) {
       d_hk.target = hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""};
       d_hk.type = hare::DescriptorValueType::kAction;
       d_hk.label = "方案切换快捷键";
-      d_hk.owner = "schemas";
+      d_hk.owner = "shortcuts";
       d_hk.focus_item = "sc-hk-input";
       s.descriptors.push_back(d_hk);
       hare::SettingDescriptor d_ps;
@@ -2777,10 +2831,50 @@ int wmain(int argc, wchar_t* argv[]) {
       sym.schema_id = req.schema_id;
       return sym;
     };
+    ops.read_shortcuts = [](const hare::ShortcutReadRequest& req) {
+      hare::ShortcutSnapshot snap;
+      snap.ok = true;
+      snap.user_dir = req.user_dir;
+      snap.shared_dir = req.shared_dir;
+      snap.catalog.ok = true;
+      hare::SchemaTarget s1;
+      s1.schema_id = "sc_one";
+      s1.display_name = "One";
+      snap.catalog.schemas = {s1};
+      snap.catalog.selected_schema_id = "sc_one";
+      snap.selected_schema_id = "sc_one";
+      snap.global.switcher_hotkeys = {"Control+grave", "F4"};
+      snap.global.default_switcher_hotkeys = {"Control+grave", "F4"};
+      snap.global.page_size = 5;
+      hare::ShortcutSchemaSnapshot ss;
+      ss.target = s1;
+      ss.source_verified = true;
+      ss.page_size = 5;
+      ss.symbol_snapshot.ok = true;
+      ss.symbol_snapshot.schema_id = "sc_one";
+      ss.symbol_snapshot.enabled = true;
+      ss.symbol_snapshot.ownership = hare::SymbolOwnershipStatus::kManaged;
+      ss.symbol_snapshot.modules_present = true;
+      ss.symbol_snapshot.expand_key = "F8";
+      snap.schemas["sc_one"] = ss;
+      hare::ShortcutDocument doc_def;
+      doc_def.doc.ok = true;
+      doc_def.doc.target = hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""};
+      doc_def.doc.sha256 = "sha_def_sc";
+      doc_def.doc.file_snapshot.state = weasel::FileHashState::kPresent;
+      snap.documents[doc_def.doc.target] = doc_def;
+      hare::ShortcutDocument doc_s1;
+      doc_s1.doc.ok = true;
+      doc_s1.doc.target = hare::ConfigTarget{hare::ConfigTargetKind::kSchema, "sc_one"};
+      doc_s1.doc.sha256 = "sha_s1_sc";
+      doc_s1.doc.file_snapshot.state = weasel::FileHashState::kPresent;
+      snap.documents[doc_s1.doc.target] = doc_s1;
+      return snap;
+    };
     ops.finalize_rime = []() {};
 
     auto& bind_ui = ui;
-    ResetUiState(*bind_ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+    ResetUiState(*bind_ui, hare::SettingsLocale::kZhCn, false, 5, 0);
     hare::SettingsBindings* bind_ptr = nullptr;
     hare::SettingsSessionCallbacks scbs;
     scbs.on_route_changed = [&](const hare::SettingsRoute& r) {
@@ -2791,6 +2885,9 @@ int wmain(int argc, wchar_t* argv[]) {
     };
     scbs.on_plugins_changed = [&](const hare::PluginsViewState& st) {
       if (bind_ptr) bind_ptr->HandlePluginsChanged(st);
+    };
+    scbs.on_shortcuts_changed = [&](const hare::ShortcutsViewState& st) {
+      if (bind_ptr) bind_ptr->HandleShortcutsChanged(st);
     };
     scbs.on_appearance_changed = [&](const hare::AppearanceViewState& st) {
       if (bind_ptr) bind_ptr->HandleAppearanceChanged(st);
@@ -2888,21 +2985,23 @@ int wmain(int argc, wchar_t* argv[]) {
           "ap-font-point keyboard edit marks Appearance draft dirty");
     sess.Appearance().DiscardDraft();
 
-    // R2-P2-1: sc-hk-input real widget focus + keyboard input
+    // R2-P2-1: sc-hk-input real widget focus + keyboard input (now in Shortcuts)
     sess.Navigate({hare::SettingsSection::kGeneral, hare::SettingsSubview::kNone});
     bind_ui->invoke_gen_action_clicked("nav.schemas.hotkeys");
     Check(wait_cond([&]() {
             pump_ui();
-            return sess.Schemas().State().loaded &&
+            return sess.CurrentRoute().section ==
+                       hare::SettingsSection::kShortcuts &&
+                   sess.Shortcuts().State().loaded &&
                    std::string(bind_ui->get_focused_control_id()) ==
                        "sc-hk-input" &&
                    bindings.LastAppliedFocusItemForTest() == "sc-hk-input";
           }),
-          "nav.schemas.hotkeys really focuses sc-hk-input");
+          "nav.schemas.hotkeys really focuses sc-hk-input in Shortcuts");
     bind_ui->window().dispatch_key_press_event("F");
     bind_ui->window().dispatch_key_release_event("F");
     pump_ui();
-    Check(std::string(bind_ui->get_schemas_hotkey_input()).find('F') !=
+    Check(std::string(bind_ui->get_shortcuts_switcher_input()).find('F') !=
               std::string::npos,
           "sc-hk-input receives real keyboard input after semantic focus");
 
@@ -3170,14 +3269,14 @@ int wmain(int argc, wchar_t* argv[]) {
     };
 
     // #26 p4_general_search_920_light_zhCN.png
-    ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+    ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 5, 0);
     hare::ApplyGeneralStateToUi(*ui, make_general_fixture(false),
                                 hare::SettingsLocale::kZhCn, true, false, true);
     CaptureShot(*ui, adapter, out_dir, "p4_general_search_920_light_zhCN.png",
                 920);
 
     // #27 p4_general_empty_680_dark_enUS.png
-    ResetUiState(*ui, hare::SettingsLocale::kEnUs, true, 4, 0);
+    ResetUiState(*ui, hare::SettingsLocale::kEnUs, true, 5, 0);
     hare::ApplyGeneralStateToUi(*ui, make_general_fixture(true),
                                 hare::SettingsLocale::kEnUs, true, false, true);
     CaptureShot(*ui, adapter, out_dir, "p4_general_empty_680_dark_enUS.png",
@@ -3185,7 +3284,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
     // #28 p4_general_advanced_920_light_zhCN.png
     {
-      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 4);
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 5, 4);
       hare::GeneralViewState st;
       st.schema_id = "luna_pinyin";
       st.adv_loaded = true;
@@ -3220,7 +3319,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
     // #29 p4_general_advanced_guards_920_dark_zhCN.png
     {
-      ResetUiState(*ui, hare::SettingsLocale::kZhCn, true, 4, 4);
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, true, 5, 4);
       hare::GeneralViewState st;
       st.schema_id = "luna_pinyin";
       st.adv_loaded = true;
@@ -3247,7 +3346,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
     // #30 p4_general_advanced_oversized_1280_light_zhCN.png
     {
-      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 4);
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 5, 4);
       hare::GeneralViewState st;
       st.schema_id = "luna_pinyin";
       st.adv_loaded = true;
@@ -3270,7 +3369,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
     // #31 p4_import_plan_920_light_zhCN.png
     {
-      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 5, 0);
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 6, 0);
       hare::ImportViewState st;
       st.loaded = true;
       st.stage = hare::ImportStage::kPlanReview;
@@ -3335,7 +3434,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
     // #32 p4_import_progress_920_dark_zhCN.png
     {
-      ResetUiState(*ui, hare::SettingsLocale::kZhCn, true, 5, 0);
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, true, 6, 0);
       hare::ImportViewState st;
       st.loaded = true;
       st.busy = true;
@@ -3358,7 +3457,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
     // #33 p4_import_recovery_680_light_zhCN.png
     {
-      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 5, 0);
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 6, 0);
       hare::ImportViewState st;
       st.loaded = true;
       st.stage = hare::ImportStage::kResult;
@@ -3402,7 +3501,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
     // #34 p4_import_empty_leveldb_1280_light_enUS.png
     {
-      ResetUiState(*ui, hare::SettingsLocale::kEnUs, false, 5, 0);
+      ResetUiState(*ui, hare::SettingsLocale::kEnUs, false, 6, 0);
       hare::ImportViewState st;
       st.loaded = true;
       st.stage = hare::ImportStage::kEmptyOrLevelDbOnly;
@@ -3414,13 +3513,1364 @@ int wmain(int argc, wchar_t* argv[]) {
       CaptureShot(*ui, adapter, out_dir,
                   "p4_import_empty_leveldb_1280_light_enUS.png", 1280);
     }
+
+    // =========================================================================
+    // Phase 5: Shortcuts / Hotkeys — 12 Baselines + 680x560 Check + Key Tests
+    // =========================================================================
+    auto make_shortcut_rule = [](const std::string& id,
+                                 const std::string& key_spec,
+                                 hare::ShortcutCondition cond,
+                                 hare::ShortcutActionKind ak,
+                                 const std::string& payload,
+                                 hare::ShortcutOrigin origin,
+                                 const std::string& src_path,
+                                 bool shadowed = false,
+                                 bool disabled_managed = false,
+                                 bool unsupported = false) {
+      hare::ShortcutRule r;
+      r.id = id;
+      const auto pk = hare::ParseShortcutKey(
+          key_spec, hare::ShortcutKeyPurpose::kAccept);
+      if (pk.ok) {
+        r.event = pk.key;
+      } else {
+        r.event.canonical = key_spec;
+        r.event.original = key_spec;
+      }
+      r.condition = cond;
+      r.action.kind = ak;
+      r.action.payload = payload;
+      r.action.original_payload = payload;
+      r.origin = origin;
+      r.source_path = src_path;
+      r.shadowed = shadowed;
+      r.disabled_managed = disabled_managed;
+      r.unsupported = unsupported;
+      r.writable = !unsupported;
+      r.original_target =
+          (origin == hare::ShortcutOrigin::kDefault)
+              ? hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""}
+              : hare::ConfigTarget{hare::ConfigTargetKind::kSchema,
+                                   "luna_pinyin"};
+      return r;
+    };
+
+    auto make_shortcuts_fixture = [&](hare::ShortcutCategory cat,
+                                      hare::ShortcutScope scope =
+                                          hare::ShortcutScope::kSchema) {
+      hare::ShortcutsViewState st;
+      st.loaded = true;
+      st.scope = scope;
+      st.active_category = cat;
+      st.selected_schema_id = "luna_pinyin";
+      st.selected_schema_name = "Luna Pinyin";
+      st.schemas = {
+          {"luna_pinyin", "Luna Pinyin"},
+          {"wanxiang_pro", "Wanxiang Pro"},
+      };
+      st.page_size = 5;
+      st.alternative_select_keys = "asdfg";
+      st.alternative_select_labels = {"A", "S", "D", "F", "G"};
+      st.switcher_hotkeys = {"Control+grave", "Control+Shift+grave", "F4"};
+      st.global.switcher_hotkeys = st.switcher_hotkeys;
+      st.global.switcher_overridden = true;
+      st.paging_on_scroll = true;
+      st.global.paging_on_scroll_overridden = true;
+      st.has_local_ascii_switch_map = false;
+      st.ascii_switch_keys = {
+          {"Shift_L", "inline_ascii"},
+          {"Shift_R", "commit_text"},
+          {"Control_L", "noop"},
+          {"Control_R", "noop"},
+          {"Caps_Lock", "clear"},
+          {"Eisu_toggle", "clear"},
+      };
+      st.ascii_good_old_caps_lock = true;
+      st.ascii_inline_uppercase = false;
+      st.ascii_inline_keypad = true;
+
+      hare::SchemaSwitchInfo sw_punct;
+      sw_punct.name = "ascii_punct";
+      sw_punct.states = {"。", "."};
+      hare::SchemaSwitchInfo sw_conv;
+      sw_conv.kind = hare::SwitchKind::kRadioOptions;
+      sw_conv.name = "conversion";
+      sw_conv.options = {"s2s", "s2t", "s2hk", "s2tw"};
+      sw_conv.states = {"简", "繁", "港", "台"};
+      st.switches = {sw_punct, sw_conv};
+
+      st.symbol_snapshot.ok = true;
+      st.symbol_snapshot.schema_id = "luna_pinyin";
+      st.symbol_snapshot.enabled = true;
+      st.symbol_snapshot.ownership = hare::SymbolOwnershipStatus::kManaged;
+      st.symbol_snapshot.modules_present = true;
+      st.symbol_snapshot.expand_key = "F8";
+
+      st.presets = {
+          {hare::ShortcutPresetId::kPagingMinusEqual,
+           hare::ShortcutPresetStatus::kOn, {}, {}, {}},
+          {hare::ShortcutPresetId::kPagingBrackets,
+           hare::ShortcutPresetStatus::kPartial,
+           {},
+           {{"paging", "bracketleft", "send", "Page_Up"}},
+           {"Missing bracketleft binding"},
+           {}},
+          {hare::ShortcutPresetId::kPagingCommaPeriod,
+           hare::ShortcutPresetStatus::kOff, {}, {}, {}},
+          {hare::ShortcutPresetId::kPagingTab,
+           hare::ShortcutPresetStatus::kOverridden, {}, {}, {}},
+          {hare::ShortcutPresetId::kEmacsEditing,
+           hare::ShortcutPresetStatus::kOn, {}, {}, {}},
+          {hare::ShortcutPresetId::kMoveByWordWithTab,
+           hare::ShortcutPresetStatus::kOn, {}, {}, {}},
+          {hare::ShortcutPresetId::kRotateCandidateWithTab,
+           hare::ShortcutPresetStatus::kPartial, {}, {}, {"vertical"}},
+      };
+
+      st.effective_rules = {
+          make_shortcut_rule("r_punct", "Control+period",
+                             hare::ShortcutCondition::kAlways,
+                             hare::ShortcutActionKind::kToggle, "ascii_punct",
+                             hare::ShortcutOrigin::kHareManaged,
+                             "luna_pinyin.custom.yaml"),
+          make_shortcut_rule("r_ascii", "Control+Shift+space",
+                             hare::ShortcutCondition::kAlways,
+                             hare::ShortcutActionKind::kToggle, "ascii_mode",
+                             hare::ShortcutOrigin::kDefault, "default.yaml"),
+          make_shortcut_rule("r_full", "Shift+space",
+                             hare::ShortcutCondition::kAlways,
+                             hare::ShortcutActionKind::kToggle, "full_shape",
+                             hare::ShortcutOrigin::kDefault, "default.yaml"),
+          make_shortcut_rule("r_conv", "Control+Shift+4",
+                             hare::ShortcutCondition::kAlways,
+                             hare::ShortcutActionKind::kSetOption, "s2t",
+                             hare::ShortcutOrigin::kUserCustom,
+                             "luna_pinyin.custom.yaml"),
+          make_shortcut_rule("r_next", "Control+Shift+2",
+                             hare::ShortcutCondition::kAlways,
+                             hare::ShortcutActionKind::kSelect, ".next",
+                             hare::ShortcutOrigin::kDefault, "default.yaml"),
+          make_shortcut_rule("r_dir", "Control+Alt+1",
+                             hare::ShortcutCondition::kAlways,
+                             hare::ShortcutActionKind::kSelect, "wanxiang_pro",
+                             hare::ShortcutOrigin::kUserCustom,
+                             "luna_pinyin.custom.yaml"),
+          make_shortcut_rule("r_prev", "minus",
+                             hare::ShortcutCondition::kHasMenu,
+                             hare::ShortcutActionKind::kSend, "Page_Up",
+                             hare::ShortcutOrigin::kDefault, "default.yaml",
+                             /*shadowed=*/true),
+          make_shortcut_rule("r_nextp", "equal",
+                             hare::ShortcutCondition::kHasMenu,
+                             hare::ShortcutActionKind::kSend, "Page_Down",
+                             hare::ShortcutOrigin::kDefault, "default.yaml"),
+          make_shortcut_rule("r_dis", "comma",
+                             hare::ShortcutCondition::kPaging,
+                             hare::ShortcutActionKind::kSend, "Page_Up",
+                             hare::ShortcutOrigin::kHareManaged,
+                             "luna_pinyin.custom.yaml", false,
+                             /*disabled_managed=*/true),
+          make_shortcut_rule("r_unsup", "Control+F12",
+                             hare::ShortcutCondition::kUnsupported,
+                             hare::ShortcutActionKind::kUnsupported,
+                             "custom_expr", hare::ShortcutOrigin::kUnresolved,
+                             "external.yaml", false, false,
+                             /*unsupported=*/true),
+      };
+      st.filtered_rules = st.effective_rules;
+
+      st.global_impacts = {
+          {"luna_pinyin", "Luna Pinyin",
+           hare::ShortcutGlobalImpactKind::kEffective, "Inherits defaults"},
+          {"wanxiang_pro", "Wanxiang Pro",
+           hare::ShortcutGlobalImpactKind::kOverriddenLocally, "Local overrides"},
+      };
+
+      hare::ShortcutConflict cf1;
+      cf1.id = "cf_sw_sym";
+      cf1.severity = hare::ShortcutConflictSeverity::kError;
+      cf1.code = "switcher_symbol_conflict";
+      cf1.normalized_event = "F4";
+      cf1.winner_code = "switcher";
+      cf1.winner_description = "switcher/hotkeys wins";
+      cf1.rule_ids = {"r_punct"};
+      hare::ShortcutConflict cf2;
+      cf2.id = "cf_tab";
+      cf2.schema_id = "luna_pinyin";
+      cf2.severity = hare::ShortcutConflictSeverity::kReview;
+      cf2.code = "tab_competition";
+      cf2.normalized_event = "Tab";
+      cf2.winner_code = "selector";
+      cf2.winner_description = "selector runs before key_binder";
+      hare::ShortcutResolution tab_res;
+      tab_res.kind = hare::ShortcutResolutionKind::kKeepTabWord;
+      cf2.resolutions = {tab_res};
+      hare::ShortcutConflict cf3;
+      cf3.id = "cf_dup";
+      cf3.severity = hare::ShortcutConflictSeverity::kReview;
+      cf3.code = "rule_shadowed";
+      cf3.normalized_event = "Control+period";
+      cf3.winner_code = "later_rule";
+      cf3.winner_description = "Later rule overrides earlier rule";
+      hare::ShortcutResolution dis_res;
+      dis_res.kind = hare::ShortcutResolutionKind::kDisableInherited;
+      cf3.resolutions = {dis_res};
+      st.conflicts = {cf1, cf2, cf3};
+      st.error_conflict_count = 1;
+      st.review_conflict_count = 2;
+
+      hare::ShortcutTargetStatus dt1;
+      dt1.target = hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""};
+      dt1.filename = "default.custom.yaml";
+      dt1.dirty = true;
+      dt1.mutation_count = 1;
+      hare::ShortcutTargetStatus dt2;
+      dt2.target = hare::ConfigTarget{hare::ConfigTargetKind::kSchema,
+                                      "luna_pinyin"};
+      dt2.filename = "luna_pinyin.custom.yaml";
+      dt2.dirty = true;
+      dt2.mutation_count = 2;
+      st.dirty_targets = {dt1, dt2};
+      st.dirty = true;
+      st.can_apply = true;
+      return st;
+    };
+
+    // #35 p5_modes_920_light_zhCN.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kModes);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      CaptureShot(*ui, adapter, out_dir, "p5_modes_920_light_zhCN.png", 920);
+    }
+
+    // #36 p5_modes_1280_dark_zhTW.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhTw, true, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kModes,
+                                       hare::ShortcutScope::kGlobal);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhTw);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhTw, true,
+                                    true);
+      // Scroll Card M2 into full view so D4's dynamic radio group selector
+      // (s2t) and untruncated compat keycaps sit cleanly above the fold.
+      ui->set_shortcuts_requested_scroll_y(-196.0f);
+      ui->set_shortcuts_scroll_gen(ui->get_shortcuts_scroll_gen() + 1);
+      CaptureShot(*ui, adapter, out_dir, "p5_modes_1280_dark_zhTW.png", 1280);
+      ui->set_shortcuts_requested_scroll_y(0.0f);
+      ui->set_shortcuts_scroll_gen(ui->get_shortcuts_scroll_gen() + 1);
+    }
+
+    // #37 p5_candidates_680_light_enUS.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kEnUs, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kCandidates);
+      hare::ApplyDirtyStateToUi(
+          *ui, {hare::SettingsSection::kShortcuts, hare::SettingsSection::kImport},
+          hare::SettingsLocale::kEnUs);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kEnUs, true,
+                                    true);
+      CaptureShot(*ui, adapter, out_dir, "p5_candidates_680_light_enUS.png",
+                  680);
+    }
+
+    // #38 p5_candidates_920_dark_zhCN.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, true, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kCandidates);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      CaptureShot(*ui, adapter, out_dir, "p5_candidates_920_dark_zhCN.png",
+                  920);
+    }
+
+    // #39 p5_ascii_920_light_zhCN.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kAscii);
+      st.ascii_switch_keys["Caps_Lock"] = "inline_ascii";
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      ui->set_shortcuts_ascii_pin_confirm_open(true);
+      ui->set_shortcuts_ascii_pin_preview_text(
+          "Shift_L: inline_ascii, Shift_R: commit_text, Caps_Lock: clear");
+      CaptureShot(*ui, adapter, out_dir, "p5_ascii_920_light_zhCN.png", 920);
+      ui->set_shortcuts_ascii_pin_confirm_open(false);
+    }
+
+    // #40 p5_features_680_dark_zhTW.png (8 hotkeys to verify 4-row wrap)
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhTw, true, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kFeatures);
+      st.switcher_hotkeys = {"Control+grave", "Control+Shift+grave", "F4",
+                             "F5",            "F6",                  "F7",
+                             "F8",            "F9"};
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhTw);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhTw, true,
+                                    true);
+      CaptureShot(*ui, adapter, out_dir, "p5_features_680_dark_zhTW.png", 680);
+    }
+
+    // #41 p5_editing_920_light_enUS.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kEnUs, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kEditing);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kEnUs);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kEnUs, true,
+                                    true);
+      CaptureShot(*ui, adapter, out_dir, "p5_editing_920_light_enUS.png", 920);
+    }
+
+    // #42 p5_rules_1280_light_zhCN.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kRules);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      CaptureShot(*ui, adapter, out_dir, "p5_rules_1280_light_zhCN.png", 1280);
+    }
+
+    // #43 p5_rule_editor_920_dark_enUS.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kEnUs, true, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kRules);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kEnUs);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kEnUs, true,
+                                    true);
+      ui->set_shortcuts_rule_editor_open(true);
+      ui->set_shortcuts_rule_editor_mode(0);
+      ui->set_shortcuts_rule_editor_when_index(2);
+      ui->set_shortcuts_rule_editor_action_index(2);
+      ui->set_shortcuts_rule_editor_accept("Control+Shift+3");
+      ui->set_shortcuts_rule_editor_payload("ascii_punct");
+      ui->set_shortcuts_rule_editor_target("luna_pinyin.custom.yaml");
+      ui->set_shortcuts_rule_editor_preview(
+          "{ when: has_menu, accept: Control+Shift+3, toggle: ascii_punct }");
+      ui->set_shortcuts_rule_editor_can_save(true);
+      CaptureShot(*ui, adapter, out_dir, "p5_rule_editor_920_dark_enUS.png",
+                  920);
+      ui->set_shortcuts_rule_editor_open(false);
+    }
+
+    // #44 p5_capture_680_light_zhCN.png (Armed state per SPEC-shortcuts.md §10.3)
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kModes);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      ui->set_shortcuts_ctx_capture_active(true);
+      ui->set_shortcuts_ctx_capture_title("中英文标点切换");
+      ui->set_shortcuts_capture_state(1);
+      ui->set_shortcuts_capture_countdown(8);
+      CaptureShot(*ui, adapter, out_dir, "p5_capture_680_light_zhCN.png", 680);
+      ui->set_shortcuts_ctx_capture_active(false);
+      ui->set_shortcuts_capture_state(0);
+    }
+
+    // #44b p5_capture_preview_680_light_zhCN.png (Candidate Preview state)
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kModes);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      ui->set_shortcuts_ctx_capture_active(true);
+      ui->set_shortcuts_ctx_capture_title("中英文标点切换");
+      ui->set_shortcuts_capture_state(2);
+      ui->set_shortcuts_capture_candidate_key("Control+Shift+3");
+      ui->set_shortcuts_capture_target_filename("luna_pinyin.custom.yaml");
+      ui->set_shortcuts_capture_has_compat_pair(true);
+      ui->set_shortcuts_capture_compat_pair_key("Control+Shift+numbersign");
+      ui->set_shortcuts_capture_include_compat_pair(true);
+      ui->set_shortcuts_capture_conflict_text(
+          "注意：该按键可能覆盖现有方案规则。");
+      ui->set_shortcuts_capture_conflict_blocking(false);
+      CaptureShot(*ui, adapter, out_dir,
+                  "p5_capture_preview_680_light_zhCN.png", 680);
+      ui->set_shortcuts_ctx_capture_active(false);
+      ui->set_shortcuts_capture_state(0);
+    }
+
+    // #45 p5_conflicts_920_light_zhCN.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kRules);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      ui->set_shortcuts_conflicts_panel_open(true);
+      CaptureShot(*ui, adapter, out_dir, "p5_conflicts_920_light_zhCN.png",
+                  920);
+      ui->set_shortcuts_conflicts_panel_open(false);
+    }
+
+    // #46 p5_recovery_680_dark_enUS.png
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kEnUs, true, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kModes);
+      st.recovery_locked = true;
+      st.recovery_backup_path =
+          L"C:\\Users\\Demo\\Hare\\.hare-settings\\batch-20270101";
+      st.dirty = false;
+      st.dirty_targets.clear();
+      st.can_apply = false;
+      st.target_statuses.push_back(hare::ShortcutTargetStatus{
+          hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""},
+          "default.custom.yaml", false, 0, true, st.recovery_backup_path,
+          "batch-20270101"});
+      st.target_statuses.push_back(hare::ShortcutTargetStatus{
+          hare::ConfigTarget{hare::ConfigTargetKind::kSchema, "luna_pinyin"},
+          "luna_pinyin.custom.yaml", false, 0, true, st.recovery_backup_path,
+          "batch-20270101"});
+      st.status_level = "recovery";
+      st.status_code = "recovery_required";
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kEnUs, true,
+                                    true);
+      CaptureShot(*ui, adapter, out_dir, "p5_recovery_680_dark_enUS.png", 680);
+    }
+
+    // Non-baseline 680x560 minimum-height visual verification render
+    {
+      ResetUiState(*ui, hare::SettingsLocale::kZhCn, false, 4, 0);
+      auto st = make_shortcuts_fixture(hare::ShortcutCategory::kModes);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kShortcuts},
+                                hare::SettingsLocale::kZhCn);
+      hare::ApplyShortcutsStateToUi(*ui, st, hare::SettingsLocale::kZhCn, true,
+                                    true);
+      const uint32_t pw = static_cast<uint32_t>(std::lround(680 * 1.5f));
+      const uint32_t ph = static_cast<uint32_t>(std::lround(560 * 1.5f));
+      adapter->Configure(pw, ph, 1.5f);
+      std::vector<slint::Rgb8Pixel> frame;
+      adapter->RenderTo(&frame);
+      adapter->SettleAndRenderTo(&frame);
+      Check(HasNonTrivialVariance(frame), "Blank 680x560 screenshot");
+      const auto min_path = out_dir / "p5_minheight_680x560_light_zhCN.png";
+      Check(SaveRgb8Png(min_path, pw, ph, frame),
+            "Failed saving 680x560 screenshot");
+      std::cout << "[SHOT-EXTRA] " << min_path.string() << " (" << pw << "x"
+                << ph << ")\n";
+    }
+
+    // Phase 5 Interactive Shortcuts & Real Slint Key-Dispatch Tests
+    {
+      hare::UserDirectoryResolution bound;
+      bound.path = L"D:\\ShortcutsInteractiveTest";
+      bound.origin = hare::UserDirectoryOrigin::kDefault;
+
+      int shortcuts_apply_calls = 0;
+      bool include_inh_eq = false;
+      bool include_tab_conflict = false;
+      bool tab_only_on_wanxiang = false;
+      hare::SettingsRimeOps ops;
+      ops.initialize_rime = [](std::string*) { return true; };
+      ops.read_schema_catalog = []() {
+        hare::SchemaCatalogResult c;
+        c.ok = true;
+        c.selected_schema_id = "luna_pinyin";
+        c.schemas = {{"luna_pinyin", "Luna Pinyin"},
+                     {"wanxiang_pro", "Wanxiang Pro"}};
+        return c;
+      };
+      ops.ensure_user_dir = [](std::string*) { return true; };
+      ops.read_descriptors = [](const std::string& sid) {
+        hare::DescriptorCatalogSnapshot s;
+        s.ok = true;
+        s.schema_id = sid;
+        s.schema_name = "Luna Pinyin";
+        s.default_custom_snapshot = {weasel::FileHashState::kPresent, 101};
+        s.default_custom_sha256 = "sha_def_p5";
+        s.weasel_custom_snapshot = {weasel::FileHashState::kPresent, 102};
+        s.weasel_custom_sha256 = "sha_wsl_p5";
+        s.schema_custom_snapshot = {weasel::FileHashState::kPresent, 103};
+        s.schema_custom_sha256 = "sha_s1_p5";
+        auto add_nav = [&](const char* id, const char* focus) {
+          hare::SettingDescriptor d;
+          d.id = id;
+          d.source = hare::DescriptorSource::kSpecialized;
+          d.target = hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""};
+          d.type = hare::DescriptorValueType::kAction;
+          d.label = id;
+          d.owner = "shortcuts";
+          d.focus_item = focus;
+          s.descriptors.push_back(d);
+        };
+        add_nav("nav.shortcuts.punct", "hk-ascii-punct");
+        add_nav("nav.shortcuts.select_keys", "hk-select-keys");
+        add_nav("nav.shortcuts.rules", "hk-rule-search");
+        add_nav("nav.shortcuts.symbol_expand", "hk-symbol-expand");
+        return s;
+      };
+      ops.read_shortcuts = [&](const hare::ShortcutReadRequest& req) {
+        hare::ShortcutSnapshot snap;
+        snap.ok = true;
+        snap.default_source_verified = true;
+        snap.default_attribution_exact = true;
+        snap.user_dir = req.user_dir;
+        snap.shared_dir = req.shared_dir;
+        snap.catalog.ok = true;
+        snap.catalog.schemas = {{"luna_pinyin", "Luna Pinyin"},
+                                {"wanxiang_pro", "Wanxiang Pro"}};
+        snap.catalog.selected_schema_id = "luna_pinyin";
+        snap.selected_schema_id = "luna_pinyin";
+        snap.global.switcher_hotkeys = {"Control+grave", "F4"};
+        snap.global.default_switcher_hotkeys = {"Control+grave", "F4"};
+        snap.global.page_size = 5;
+        hare::ShortcutSchemaSnapshot ss;
+        ss.target = {"luna_pinyin", "Luna Pinyin"};
+        ss.source_verified = true;
+        ss.attribution_exact = true;
+        ss.can_safely_materialize_detached = true;
+        ss.can_safely_materialize_local = true;
+        ss.import_preset = "default";
+        ss.has_key_binder = true;
+        ss.has_ascii_composer = true;
+        ss.has_selector = true;
+        ss.has_editor = true;
+        ss.has_navigator = true;
+        ss.has_local_ascii_switch_map = false;
+        ss.ascii_switch_keys = {
+            {"Shift_L", "inline_ascii"},
+            {"Shift_R", "commit_text"},
+            {"Control_L", "noop"},
+            {"Control_R", "noop"},
+            {"Caps_Lock", "inline_ascii"},
+            {"Eisu_toggle", "clear"},
+        };
+        ss.page_size = 5;
+        ss.symbol_snapshot.ok = true;
+        ss.symbol_snapshot.schema_id = "luna_pinyin";
+        ss.symbol_snapshot.enabled = true;
+        ss.symbol_snapshot.ownership = hare::SymbolOwnershipStatus::kManaged;
+        ss.symbol_snapshot.modules_present = true;
+        ss.symbol_snapshot.expand_key = "F8";
+        auto r_inh = make_shortcut_rule(
+            "r_inh", "minus", hare::ShortcutCondition::kHasMenu,
+            hare::ShortcutActionKind::kSend, "Page_Up",
+            hare::ShortcutOrigin::kDefault, "default.yaml");
+        r_inh.semantic_fingerprint = hare::ComputeBindingSemanticId(
+            "has_menu", "minus", "send", "Page_Up");
+        auto r_inh_eq = make_shortcut_rule(
+            "r_inh_eq", "equal", hare::ShortcutCondition::kHasMenu,
+            hare::ShortcutActionKind::kSend, "Page_Down",
+            hare::ShortcutOrigin::kDefault, "default.yaml");
+        r_inh_eq.semantic_fingerprint = hare::ComputeBindingSemanticId(
+            "has_menu", "equal", "send", "Page_Down");
+        snap.global.default_effective_rules = {r_inh};
+        ss.effective_rules = {r_inh};
+        if (include_inh_eq) {
+          snap.global.default_effective_rules.push_back(r_inh_eq);
+          ss.effective_rules.push_back(r_inh_eq);
+        }
+        ss.effective_rules.push_back(make_shortcut_rule(
+            "r_cust", "Control+q", hare::ShortcutCondition::kComposing,
+            hare::ShortcutActionKind::kSend, "Escape",
+            hare::ShortcutOrigin::kUserCustom, "luna_pinyin.custom.yaml"));
+        if (include_tab_conflict) {
+          auto add_tab = [&](const char* id, const char* key, const char* pay) {
+            auto rt = make_shortcut_rule(
+                id, key, hare::ShortcutCondition::kHasMenu,
+                hare::ShortcutActionKind::kSend, pay,
+                hare::ShortcutOrigin::kDefault, "default.yaml");
+            rt.semantic_fingerprint =
+                hare::ComputeBindingSemanticId("has_menu", key, "send", pay);
+            snap.global.default_effective_rules.push_back(rt);
+            ss.effective_rules.push_back(rt);
+          };
+          add_tab("r_tab_0", "Tab", "Page_Down");
+          add_tab("r_tab_1", "Shift+Tab", "Page_Up");
+          add_tab("r_tab_2", "ISO_Left_Tab", "Page_Up");
+          hare::ShortcutProcessorBinding sb;
+          sb.processor = "selector";
+          sb.config_path = "selector/bindings";
+          sb.key = hare::ParseShortcutKey("Tab",
+                                          hare::ShortcutKeyPurpose::kProcessorMap)
+                       .key;
+          sb.action = "next_candidate";
+          sb.origin = hare::ShortcutOrigin::kDefault;
+          ss.selector_bindings.push_back(sb);
+          snap.global.selector_bindings.push_back(sb);
+        }
+        snap.schemas["luna_pinyin"] = ss;
+        hare::ShortcutSchemaSnapshot ss2 = ss;
+        ss2.target = {"wanxiang_pro", "Wanxiang Pro"};
+        if (tab_only_on_wanxiang) {
+          auto add_wx_tab = [&](const char* id, const char* key,
+                                const char* pay) {
+            auto rt = make_shortcut_rule(
+                id, key, hare::ShortcutCondition::kHasMenu,
+                hare::ShortcutActionKind::kSend, pay,
+                hare::ShortcutOrigin::kDefault, "default.yaml");
+            rt.semantic_fingerprint =
+                hare::ComputeBindingSemanticId("has_menu", key, "send", pay);
+            ss2.effective_rules.push_back(rt);
+          };
+          add_wx_tab("wx_tab_0", "Tab", "Page_Down");
+          add_wx_tab("wx_tab_1", "Shift+Tab", "Page_Up");
+          add_wx_tab("wx_tab_2", "ISO_Left_Tab", "Page_Up");
+          hare::ShortcutProcessorBinding sb;
+          sb.processor = "selector";
+          sb.config_path = "selector/bindings";
+          sb.key = hare::ParseShortcutKey("Tab",
+                                          hare::ShortcutKeyPurpose::kProcessorMap)
+                       .key;
+          sb.action = "next_candidate";
+          sb.origin = hare::ShortcutOrigin::kDefault;
+          ss2.selector_bindings.push_back(sb);
+        }
+        snap.schemas["wanxiang_pro"] = ss2;
+        hare::ShortcutDocument doc_def;
+        doc_def.doc.ok = true;
+        doc_def.doc.target =
+            hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""};
+        doc_def.doc.sha256 = "sha_def_p5";
+        doc_def.doc.file_snapshot.state = weasel::FileHashState::kPresent;
+        doc_def.doc.file_snapshot.hash = 101;
+        snap.documents[doc_def.doc.target] = doc_def;
+        hare::ShortcutDocument doc_wsl;
+        doc_wsl.doc.ok = true;
+        doc_wsl.doc.target =
+            hare::ConfigTarget{hare::ConfigTargetKind::kWeasel, ""};
+        doc_wsl.doc.sha256 = "sha_wsl_p5";
+        doc_wsl.doc.file_snapshot.state = weasel::FileHashState::kPresent;
+        doc_wsl.doc.file_snapshot.hash = 102;
+        snap.documents[doc_wsl.doc.target] = doc_wsl;
+        hare::ShortcutDocument doc_s1;
+        doc_s1.doc.ok = true;
+        doc_s1.doc.target = hare::ConfigTarget{hare::ConfigTargetKind::kSchema,
+                                               "luna_pinyin"};
+        doc_s1.doc.sha256 = "sha_s1_p5";
+        doc_s1.doc.file_snapshot.state = weasel::FileHashState::kPresent;
+        doc_s1.doc.file_snapshot.hash = 103;
+        snap.documents[doc_s1.doc.target] = doc_s1;
+        hare::ShortcutDocument doc_s2;
+        doc_s2.doc.ok = true;
+        doc_s2.doc.target = hare::ConfigTarget{hare::ConfigTargetKind::kSchema,
+                                               "wanxiang_pro"};
+        doc_s2.doc.sha256 = "sha_s2_p5";
+        doc_s2.doc.file_snapshot.state = weasel::FileHashState::kPresent;
+        doc_s2.doc.file_snapshot.hash = 104;
+        snap.documents[doc_s2.doc.target] = doc_s2;
+        return snap;
+      };
+      ops.apply_shortcuts = [&](const hare::ShortcutApplyRequest& req) {
+        ++shortcuts_apply_calls;
+        hare::ShortcutApplyResult res;
+        res.code = hare::ConfigTransactionCode::kOk;
+        res.all_final_snapshots_match_published = true;
+        res.has_trusted_refresh = true;
+        res.refreshed_snapshot = ops.read_shortcuts(hare::ShortcutReadRequest{
+            req.user_dir, req.shared_dir, req.preferred_schema_id, {}});
+        for (const auto& [t, _] : req.drafts) {
+          hare::SettingsBatchTargetResult tr;
+          tr.target = t;
+          tr.published = true;
+          tr.final_snapshot_matches_published = true;
+          res.target_results.push_back(tr);
+        }
+        return res;
+      };
+      ops.validate_shortcut_key = [](const std::string& raw,
+                                         hare::ShortcutKeyPurpose purpose) {
+        hare::ShortcutKeyResolver ext;
+        ext.get_keycode_by_name = [](const char* name) -> int {
+          return (name && std::string(name) == "XF86Launch1") ? 0x1008FF41 : 0;
+        };
+        ext.get_key_name = [](int kc) -> const char* {
+          return (kc == 0x1008FF41) ? "XF86Launch1" : nullptr;
+        };
+        if (raw.find("XF86Launch1") != std::string::npos) {
+          return hare::ParseShortcutKey(raw, purpose, &ext);
+        }
+        hare::ShortcutKeyParseResult res;
+        res.ok = false;
+        res.code = "unknown_key";
+        res.diagnostic = "Unknown extended key";
+        return res;
+      };
+      ops.finalize_rime = []() {};
+
+      ResetUiState(*ui, hare::SettingsLocale::kEnUs, false, 0, 0);
+      hare::SettingsBindings* bptr = nullptr;
+      hare::SettingsSessionCallbacks scbs;
+      scbs.on_route_changed = [&](const hare::SettingsRoute& r) {
+        if (bptr) bptr->HandleRouteChanged(r);
+      };
+      scbs.on_general_changed = [&](const hare::GeneralViewState& s) {
+        if (bptr) bptr->HandleGeneralChanged(s);
+      };
+      scbs.on_shortcuts_changed = [&](const hare::ShortcutsViewState& s) {
+        if (bptr) bptr->HandleShortcutsChanged(s);
+      };
+      scbs.on_dirty_changed = [&](const std::set<hare::SettingsSection>& d) {
+        if (bptr) bptr->HandleDirtyChanged(d);
+      };
+      scbs.disable_preview_renderers_for_test = true;
+      hare::SettingsSession sess(
+          bound, std::move(ops),
+          [](hare::SettingsRime*) { return hare::CloudSettingsOps{}; },
+          std::move(scbs));
+      hare::SettingsBindings bindings(ui, &sess, hare::SettingsLocale::kEnUs,
+                                      hare::SettingsPlatformCallbacks{});
+      bptr = &bindings;
+      bindings.Attach();
+      Check(sess.Start([]() { return true; }, /*auto_load_cloud=*/false),
+            "P5 interactive session started");
+
+      auto pump = [&]() {
+        sess.DrainCompletions();
+        slint::platform::update_timers_and_animations();
+        std::vector<slint::Rgb8Pixel> frame;
+        adapter->RenderTo(&frame);
+      };
+      auto wait_ok = [&](const std::function<bool()>& pred) {
+        const auto dl =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < dl) {
+          pump();
+          if (pred()) return true;
+          ::Sleep(10);
+        }
+        return false;
+      };
+      const slint::SharedString kCtrl(slint::platform::key_codes::Control);
+      const slint::SharedString kAlt(slint::platform::key_codes::Alt);
+      const slint::SharedString kShift(slint::platform::key_codes::Shift);
+      const slint::SharedString kTab(slint::platform::key_codes::Tab);
+      const slint::SharedString kBacktab(slint::platform::key_codes::Backtab);
+      const slint::SharedString kEsc(slint::platform::key_codes::Escape);
+      const slint::SharedString kRet(slint::platform::key_codes::Return);
+      const slint::SharedString kBksp(slint::platform::key_codes::Backspace);
+      const slint::SharedString kUp(slint::platform::key_codes::UpArrow);
+      const slint::SharedString kF8(slint::platform::key_codes::F8);
+      auto press_combo = [&](bool c, bool a, bool s,
+                             const slint::SharedString& key) {
+        if (c) ui->window().dispatch_key_press_event(kCtrl);
+        if (a) ui->window().dispatch_key_press_event(kAlt);
+        if (s) ui->window().dispatch_key_press_event(kShift);
+        ui->window().dispatch_key_press_event(key);
+        ui->window().dispatch_key_release_event(key);
+        if (s) ui->window().dispatch_key_release_event(kShift);
+        if (a) ui->window().dispatch_key_release_event(kAlt);
+        if (c) ui->window().dispatch_key_release_event(kCtrl);
+        pump();
+      };
+
+      adapter->Configure(1380, 1140, 1.5f);
+      pump();
+      ui->invoke_focus_global_keys();
+      pump();
+
+      // Exact Ctrl+1..7 routing & modifier rejection
+      press_combo(true, false, false, "5");
+      Check(wait_ok([&]() {
+              return sess.CurrentRoute().section ==
+                         hare::SettingsSection::kShortcuts &&
+                     sess.Shortcuts().State().loaded;
+            }),
+            "Ctrl+5 navigates to Shortcuts and loads it");
+      press_combo(true, false, false, "6");
+      Check(wait_ok([&]() {
+              return sess.CurrentRoute().section ==
+                         hare::SettingsSection::kGeneral &&
+                     sess.General().State().loaded;
+            }),
+            "Ctrl+6 navigates to General");
+      press_combo(true, false, false, "7");
+      Check(sess.CurrentRoute().section == hare::SettingsSection::kImport,
+            "Ctrl+7 navigates to Import");
+      press_combo(true, true, false, "5");
+      Check(sess.CurrentRoute().section == hare::SettingsSection::kImport,
+            "Ctrl+Alt+5 must NOT navigate away from Import");
+      press_combo(true, false, true, "5");
+      Check(sess.CurrentRoute().section == hare::SettingsSection::kImport,
+            "Ctrl+Shift+5 must NOT navigate away from Import");
+      press_combo(true, false, false, "k");
+      Check(sess.CurrentRoute().section == hare::SettingsSection::kGeneral,
+            "Ctrl+K opens General search");
+
+      // General search semantic focus jumps into Shortcuts
+      ui->invoke_gen_action_clicked("nav.shortcuts.punct");
+      Check(wait_ok([&]() {
+              return sess.CurrentRoute().section ==
+                         hare::SettingsSection::kShortcuts &&
+                     sess.Shortcuts().State().active_category ==
+                         hare::ShortcutCategory::kModes &&
+                     bindings.LastAppliedFocusItemForTest() == "hk-ascii-punct";
+            }),
+            "nav.shortcuts.punct jumps to kModes and focuses hk-ascii-punct");
+      sess.Navigate({hare::SettingsSection::kGeneral, hare::SettingsSubview::kNone});
+      pump();
+      ui->invoke_gen_action_clicked("nav.shortcuts.select_keys");
+      Check(wait_ok([&]() {
+              return sess.Shortcuts().State().active_category ==
+                         hare::ShortcutCategory::kCandidates &&
+                     bindings.LastAppliedFocusItemForTest() == "hk-select-keys";
+            }),
+            "nav.shortcuts.select_keys focuses hk-select-keys");
+      ui->window().dispatch_key_press_event("a");
+      ui->window().dispatch_key_release_event("a");
+      pump();
+      Check(std::string(ui->get_shortcuts_alt_select_keys_text()).find('a') !=
+                std::string::npos,
+            "hk-select-keys receives keyboard input after jump");
+      sess.Shortcuts().DiscardDrafts();
+
+      sess.Navigate({hare::SettingsSection::kGeneral, hare::SettingsSubview::kNone});
+      pump();
+      ui->invoke_gen_action_clicked("nav.shortcuts.rules");
+      Check(wait_ok([&]() {
+              return sess.Shortcuts().State().active_category ==
+                         hare::ShortcutCategory::kRules &&
+                     bindings.LastAppliedFocusItemForTest() == "hk-rule-search";
+            }),
+            "nav.shortcuts.rules focuses hk-rule-search");
+      ui->window().dispatch_key_press_event("p");
+      ui->window().dispatch_key_release_event("p");
+      pump();
+      Check(std::string(ui->get_shortcuts_rule_search_query()).find('p') !=
+                std::string::npos,
+            "hk-rule-search receives keyboard input after jump");
+      ui->invoke_shortcuts_rule_search_cleared();
+
+      sess.Navigate({hare::SettingsSection::kGeneral, hare::SettingsSubview::kNone});
+      pump();
+      ui->invoke_gen_action_clicked("nav.shortcuts.symbol_expand");
+      Check(wait_ok([&]() {
+              return sess.Shortcuts().State().active_category ==
+                         hare::ShortcutCategory::kFeatures &&
+                     bindings.LastAppliedFocusItemForTest() ==
+                         "hk-symbol-expand";
+            }),
+            "nav.shortcuts.symbol_expand focuses hk-symbol-expand");
+
+      // Shortcuts symbol-key F6..F9 edit & discard reverts cleanly
+      ui->invoke_shortcuts_symbol_key_selected("F6");
+      pump();
+      Check(sess.Shortcuts().State().dirty &&
+                std::string(ui->get_shortcuts_symbol_current_key()) == "F6",
+            "Shortcuts symbol key edit sets F6 dirty");
+      ui->invoke_shortcuts_discard();
+      pump();
+      Check(!sess.Shortcuts().State().dirty &&
+                std::string(ui->get_shortcuts_symbol_current_key()) == "F8",
+            "Shortcuts discard reverts symbol key back to F8");
+
+      // HareKeyCapture real key dispatch: Tab, Shift+Tab, Escape, Return, BackSpace,
+      // Control+period, Control+Shift+3/#, brackets, arrows, F8, autorepeat, modifier-only,
+      // unsupported, cancel on route change / CancelActiveShortcutCapture.
+      ui->invoke_shortcuts_category_selected(0);
+      pump();
+      auto arm_row = [&]() {
+        ui->invoke_shortcuts_start_row_capture("punct:ascii_punct");
+        pump();
+        Check(ui->get_shortcuts_capture_armed() &&
+                  ui->get_shortcuts_capture_state() == 1,
+              "HareKeyCapture armed state");
+      };
+      arm_row();
+      press_combo(true, false, false, ".");
+      Check(ui->get_shortcuts_capture_state() == 2 &&
+                std::string(ui->get_shortcuts_capture_candidate_key()) ==
+                    "Control+period",
+            "HareKeyCapture captures Control+period");
+      // Ctrl+S suppressed in armed state; confirm key marks dirty without auto-saving
+      ui->invoke_shortcuts_confirm_capture(false);
+      pump();
+      Check(ui->get_shortcuts_capture_state() == 0 &&
+                sess.Shortcuts().State().dirty && shortcuts_apply_calls == 0,
+            "Confirm capture stages draft without auto-saving");
+
+      arm_row();
+      press_combo(true, false, true, "3");
+      Check(ui->get_shortcuts_capture_state() == 2 &&
+                std::string(ui->get_shortcuts_capture_candidate_key()) ==
+                    "Control+Shift+3" &&
+                ui->get_shortcuts_capture_has_compat_pair() &&
+                std::string(ui->get_shortcuts_capture_compat_pair_key()) ==
+                    "Control+Shift+numbersign",
+            "HareKeyCapture exposes Shift compat pair for Control+Shift+3");
+      ui->invoke_shortcuts_cancel_capture();
+      pump();
+
+      for (const auto& [label, key, expected] :
+           std::vector<std::tuple<const char*, slint::SharedString, const char*>>{
+               {"Tab", kTab, "Tab"},
+               {"Shift+Tab", kBacktab, "ISO_Left_Tab"},
+               {"Escape", kEsc, "Escape"},
+               {"Return", kRet, "Return"},
+               {"BackSpace", kBksp, "BackSpace"},
+               {"UpArrow", kUp, "Up"},
+               {"F8", kF8, "F8"},
+               {"bracketleft", "[", "bracketleft"},
+               {"bracketright", "]", "bracketright"},
+           }) {
+        arm_row();
+        ui->window().dispatch_key_press_event(key);
+        ui->window().dispatch_key_release_event(key);
+        pump();
+        Check(ui->get_shortcuts_capture_state() == 2 &&
+                  std::string(ui->get_shortcuts_capture_candidate_key()) ==
+                      expected,
+              std::string("HareKeyCapture captures ") + label + " as " +
+                  expected + " (got " +
+                  std::string(ui->get_shortcuts_capture_candidate_key()) + ")");
+        ui->invoke_shortcuts_cancel_capture();
+        pump();
+      }
+
+      // Modifier-only & autorepeat ignored while armed
+      arm_row();
+      ui->window().dispatch_key_press_event(kCtrl);
+      ui->window().dispatch_key_release_event(kCtrl);
+      ui->invoke_shortcuts_key_captured(true, false, false, false, false, true, "a");
+      pump();
+      Check(ui->get_shortcuts_capture_state() == 1,
+            "Modifier-only and autorepeat keep capture Armed");
+      // AltGr-composed event rejected -> state 3 (P2-04)
+      ui->invoke_shortcuts_key_captured(true, true, false, false, true, false, "@");
+      pump();
+      Check(ui->get_shortcuts_capture_state() == 3,
+            "AltGr capture transitions to unsupported state 3");
+      // Unsupported event -> state 3
+      arm_row();
+      ui->invoke_shortcuts_key_captured(false, false, false, false, false, false, "");
+      pump();
+      Check(ui->get_shortcuts_capture_state() == 3,
+            "Unsupported capture transitions to state 3");
+      ui->invoke_shortcuts_cancel_capture();
+      pump();
+
+      // P2-04: Switcher compat pairing adds BOTH keys respecting 8-key cap.
+      ui->invoke_shortcuts_category_selected(3);
+      pump();
+      ui->invoke_shortcuts_start_switcher_capture();
+      pump();
+      press_combo(true, false, true, "3");
+      Check(ui->get_shortcuts_capture_state() == 2 &&
+                ui->get_shortcuts_capture_has_compat_pair() &&
+                std::string(ui->get_shortcuts_capture_compat_pair_key()) ==
+                    "Control+Shift+numbersign",
+            "Switcher capture offers compat pair when room exists");
+      ui->invoke_shortcuts_confirm_capture(true);
+      pump();
+      {
+        const auto& hks = sess.Shortcuts().State().switcher_hotkeys;
+        Check(std::find(hks.begin(), hks.end(), "Control+Shift+3") != hks.end() &&
+                  std::find(hks.begin(), hks.end(),
+                            "Control+Shift+numbersign") != hks.end(),
+              "Switcher confirm(true) adds BOTH primary and compat hotkeys");
+      }
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+
+      // D1: Custom paging `when` dropdown indices 0..4 round-trip accurately.
+      // Add a schema-local Page_Down rule (no inherited Page_Down in fixture)
+      // so editing its condition via the dropdown runs directly without
+      // requiring detached projection confirmation or unshadowing r_inh.
+      ui->invoke_shortcuts_rule_open_add();
+      pump();
+      ui->invoke_shortcuts_rule_editor_when_changed(2);    // has_menu
+      ui->invoke_shortcuts_rule_editor_action_changed(0);  // send
+      ui->invoke_shortcuts_rule_editor_payload_edited("Page_Down");
+      ui->set_shortcuts_rule_editor_accept("equal");
+      ui->invoke_shortcuts_rule_editor_accept_edited("equal");
+      pump();
+      ui->invoke_shortcuts_rule_editor_save();
+      pump();
+      for (int ci = 0; ci < 5; ++ci) {
+        static const char* const kExpected[5] = {
+            "predicting", "paging", "has_menu", "composing", "always"};
+        ui->invoke_shortcuts_custom_paging_condition_changed("paging:next", ci);
+        pump();
+        auto cp_model = ui->get_shortcuts_custom_paging_rows();
+        Check(cp_model && cp_model->row_count() >= 2 &&
+                  cp_model->row_data(1)->condition_index == ci &&
+                  std::string(cp_model->row_data(1)->condition_text) ==
+                      kExpected[ci],
+              std::string("D1 custom paging condition index ") +
+                  std::to_string(ci) + " maps to " + kExpected[ci]);
+      }
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+
+      // D2: Caps_Lock coerced legacy value displays labeled item at idx 4,
+      // and picking idx 3 (clear) removes legacy item and warning.
+      {
+        auto am = ui->get_shortcuts_ascii_primary_keys();
+        bool found_legacy = false;
+        for (size_t i = 0; i < am->row_count(); ++i) {
+          const auto row = *am->row_data(i);
+          if (std::string(row.key_name) == "Caps_Lock") {
+            found_legacy = row.coerced_warning && row.value_index == 4 &&
+                           row.value_labels && row.value_labels->row_count() == 5;
+          }
+        }
+        Check(found_legacy,
+              "D2 Caps_Lock legacy value shown at index 4 with warning");
+        ui->invoke_shortcuts_ascii_key_changed("Caps_Lock", 3);
+        pump();
+        if (ui->get_shortcuts_ascii_pin_confirm_open()) {
+          ui->invoke_shortcuts_ascii_pin_confirm();
+          pump();
+        }
+        auto am2 = ui->get_shortcuts_ascii_primary_keys();
+        bool cleared = false;
+        for (size_t i = 0; i < am2->row_count(); ++i) {
+          const auto row = *am2->row_data(i);
+          if (std::string(row.key_name) == "Caps_Lock") {
+            cleared = !row.coerced_warning && row.value_index == 3 &&
+                      row.value_labels && row.value_labels->row_count() == 4;
+          }
+        }
+        Check(cleared,
+              "D2 selecting clear removes Caps_Lock legacy item and warning");
+      }
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+
+      // D6: toggle-expand flips row.expanded on real rule rows.
+      ui->invoke_shortcuts_rule_action("r_inh", "toggle-expand");
+      pump();
+      {
+        auto rm = ui->get_shortcuts_rule_rows();
+        bool exp = false;
+        for (size_t i = 0; i < rm->row_count(); ++i) {
+          if (std::string(rm->row_data(i)->rule_id) == "r_inh")
+            exp = rm->row_data(i)->expanded;
+        }
+        Check(exp, "D6 rule-action toggle-expand expands rule details");
+      }
+      ui->invoke_shortcuts_rule_action("r_inh", "toggle-expand");
+      pump();
+
+      // P1-13: Rule editor manual input works WITHOUT arming capture.
+      ui->invoke_shortcuts_rule_open_add();
+      pump();
+      ui->invoke_shortcuts_rule_editor_payload_edited("ascii_punct");
+      ui->invoke_shortcuts_rule_editor_action_changed(2);  // toggle
+      ui->invoke_shortcuts_rule_editor_accept_edited("F9");
+      pump();
+      Check(ui->get_shortcuts_rule_editor_can_save() &&
+                std::string(ui->get_shortcuts_rule_editor_preview())
+                        .find("F9") != std::string::npos,
+            "P1-13 manual rule editor input updates preview & can-save");
+      ui->invoke_shortcuts_rule_editor_save();
+      pump();
+      {
+        bool saw_f9 = false;
+        for (const auto& r : sess.Shortcuts().State().effective_rules) {
+          if (r.event.canonical == "F9")
+            saw_f9 = true;
+        }
+        Check(saw_f9, "P1-13 rule editor saves manually entered key F9");
+      }
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+
+      // P2-03 + R2-P2-01: Async extended key validation, REAL save into draft
+      // effective rules, and stale callback rejection.
+      ui->invoke_shortcuts_rule_open_add();
+      pump();
+      ui->invoke_shortcuts_rule_editor_payload_edited("ascii_punct");
+      ui->invoke_shortcuts_rule_editor_action_changed(2);
+      ui->set_shortcuts_rule_editor_accept("XF86Launch1");
+      ui->invoke_shortcuts_rule_editor_accept_edited("XF86Launch1");
+      Check(wait_ok([&]() { return ui->get_shortcuts_rule_editor_can_save(); }),
+            "P2-03 async worker validates extended key XF86Launch1");
+      ui->invoke_shortcuts_rule_editor_save();
+      pump();
+      {
+        bool saw_xf86 = false;
+        for (const auto& r : sess.Shortcuts().State().effective_rules) {
+          if (r.event.canonical == "XF86Launch1")
+            saw_xf86 = true;
+        }
+        Check(sess.Shortcuts().State().dirty && saw_xf86,
+              "R2-P2-01 validated extended key XF86Launch1 saves into draft");
+      }
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+      ui->invoke_shortcuts_rule_open_add();
+      pump();
+      ui->invoke_shortcuts_rule_editor_payload_edited("ascii_punct");
+      ui->invoke_shortcuts_rule_editor_action_changed(2);
+      ui->set_shortcuts_rule_editor_accept("XF86Launch1");
+      ui->invoke_shortcuts_rule_editor_accept_edited("XF86Launch1");
+      ui->set_shortcuts_rule_editor_accept("F6");
+      ui->invoke_shortcuts_rule_editor_accept_edited("F6");
+      pump();
+      Check(std::string(ui->get_shortcuts_rule_editor_accept()) == "F6" &&
+                ui->get_shortcuts_rule_editor_can_save(),
+            "P2-03 stale async callback does not overwrite newer key F6");
+      ui->invoke_shortcuts_rule_editor_cancel();
+      pump();
+
+      // R3-P2-01: Modifier + extended key async validation, preview, and draft
+      // save without double-prefixing modifiers!
+      for (const char* mod_key : {"Control+XF86Launch1", "Shift+XF86Launch1"}) {
+        ui->invoke_shortcuts_rule_open_add();
+        pump();
+        ui->invoke_shortcuts_rule_editor_payload_edited("ascii_punct");
+        ui->invoke_shortcuts_rule_editor_action_changed(2);
+        ui->set_shortcuts_rule_editor_accept(mod_key);
+        ui->invoke_shortcuts_rule_editor_accept_edited(mod_key);
+        Check(wait_ok([&]() { return ui->get_shortcuts_rule_editor_can_save(); }),
+              std::string("R3-P2-01 validates ") + mod_key);
+        Check(std::string(ui->get_shortcuts_rule_editor_preview()).find(mod_key) !=
+                  std::string::npos,
+              std::string("R3-P2-01 preview keeps canonical ") + mod_key);
+        ui->invoke_shortcuts_rule_editor_save();
+        pump();
+        bool saw_mk = false;
+        for (const auto& r : sess.Shortcuts().State().effective_rules) {
+          if (r.event.canonical == mod_key)
+            saw_mk = true;
+        }
+        Check(sess.Shortcuts().State().dirty && saw_mk,
+              std::string("R3-P2-01 saves ") + mod_key + " into draft");
+        sess.Shortcuts().DiscardDrafts();
+        pump();
+      }
+
+      // R2-P1-05 UI: Inherited preset disable confirmation & cancel/commit.
+      include_inh_eq = true;
+      sess.Shortcuts().Refresh();
+      Check(wait_ok([&]() {
+        return sess.Shortcuts().State().effective_rules.size() == 3u;
+      }), "R2-P1-05 inherited minus/equal fixture refreshed");
+      ui->invoke_shortcuts_preset_toggled(0, false);
+      pump();
+      Check(ui->get_shortcuts_disable_confirm_open() &&
+                !sess.Shortcuts().State().dirty,
+            "R2-P1-05 inherited preset disable opens confirm banner cleanly");
+      ui->invoke_shortcuts_disable_confirm_no();
+      pump();
+      Check(!ui->get_shortcuts_disable_confirm_open() &&
+                !sess.Shortcuts().State().dirty,
+            "R2-P1-05 cancel leaves draft clean");
+      ui->invoke_shortcuts_preset_toggled(0, false);
+      pump();
+      Check(ui->get_shortcuts_disable_confirm_open(),
+            "R2-P1-05 re-trigger opens confirm banner");
+      ui->invoke_shortcuts_disable_confirm_yes();
+      pump();
+      Check(!ui->get_shortcuts_disable_confirm_open() &&
+                sess.Shortcuts().State().dirty,
+            "R2-P1-05 confirm commits inherited preset disable");
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+
+      // R2-P1-05 UI: Atomic Tab conflict resolution through confirmation banner.
+      include_tab_conflict = true;
+      sess.Shortcuts().Refresh();
+      Check(wait_ok([&]() {
+        return sess.Shortcuts().State().selector_bindings.size() == 1u;
+      }), "R2-P1-05 Tab conflict fixture refreshed");
+      ui->invoke_shortcuts_resolve_tab_conflict(0);
+      pump();
+      Check(ui->get_shortcuts_disable_confirm_open() &&
+                !sess.Shortcuts().State().dirty &&
+                sess.Shortcuts().State().selector_bindings.size() == 1u,
+            "R2-P1-05 Tab conflict resolution holds pending banner atomically");
+      ui->invoke_shortcuts_disable_confirm_yes();
+      pump();
+      Check(!ui->get_shortcuts_disable_confirm_open() &&
+                sess.Shortcuts().State().dirty &&
+                sess.Shortcuts().State().selector_bindings.empty(),
+            "R2-P1-05 Tab conflict confirm commits all 3 steps atomically");
+      include_inh_eq = false;
+      include_tab_conflict = false;
+      sess.Shortcuts().DiscardDrafts();
+      sess.Shortcuts().Refresh();
+      Check(wait_ok([&]() {
+        return sess.Shortcuts().State().selector_bindings.empty() &&
+               sess.Shortcuts().State().effective_rules.size() == 2u;
+      }), "R2-P1-05 Tab conflict fixture restored");
+
+      // R3-P1-04: Tab conflict banner & resolution strictly scoped to target
+      // schema (ONLY wanxiang_pro has Tab conflict while luna_pinyin is active).
+      include_inh_eq = true;
+      tab_only_on_wanxiang = true;
+      sess.Shortcuts().Refresh();
+      Check(wait_ok([&]() {
+        return sess.Shortcuts().State().effective_rules.size() == 3u;
+      }), "R3-P1-04 wanxiang-only Tab conflict fixture refreshed");
+      Check(!ui->get_shortcuts_tab_conflict_visible() &&
+                std::string(ui->get_shortcuts_tab_conflict_id()).empty(),
+            "R3-P1-04 Tab conflict banner hidden on clean luna_pinyin");
+      sess.Shortcuts().SelectSchema("wanxiang_pro");
+      pump();
+      const std::string wx_cid(ui->get_shortcuts_tab_conflict_id());
+      Check(ui->get_shortcuts_tab_conflict_visible() && !wx_cid.empty(),
+            "R3-P1-04 Tab conflict banner visible on wanxiang_pro");
+      sess.Shortcuts().SelectSchema("luna_pinyin");
+      pump();
+      Check(!ui->get_shortcuts_tab_conflict_visible(),
+            "R3-P1-04 Tab conflict banner hidden again on luna_pinyin");
+      ui->invoke_shortcuts_conflict_resolve(wx_cid.c_str(), "keep_word");
+      pump();
+      Check(ui->get_shortcuts_disable_confirm_open() &&
+                !sess.Shortcuts().State().dirty,
+            "R3-P1-04 resolving wanxiang_pro holds pending banner");
+      ui->invoke_shortcuts_disable_confirm_yes();
+      pump();
+      Check(sess.Shortcuts().HasDirtyTarget(
+                hare::ConfigTarget{hare::ConfigTargetKind::kSchema,
+                                   "wanxiang_pro"}) &&
+                !sess.Shortcuts().HasDirtyTarget(
+                    hare::ConfigTarget{hare::ConfigTargetKind::kSchema,
+                                       "luna_pinyin"}) &&
+                !sess.Shortcuts().HasDirtyTarget(
+                    hare::ConfigTarget{hare::ConfigTargetKind::kDefault, ""}),
+            "R3-P1-04 resolves ONLY wanxiang_pro, never luna_pinyin or global");
+      {
+        hare::ShortcutResolution bad_res;
+        bad_res.kind = hare::ShortcutResolutionKind::kKeepTabWord;
+        Check(!sess.Shortcuts().ResolveConflict("stale_conflict_id", bad_res),
+              "R3-P1-04 rejects stale conflict_id");
+      }
+      include_inh_eq = false;
+      tab_only_on_wanxiang = false;
+      sess.Shortcuts().DiscardDrafts();
+      sess.Shortcuts().Refresh();
+      Check(wait_ok([&]() {
+        return sess.Shortcuts().State().effective_rules.size() == 2u;
+      }), "R3-P1-04 fixture restored");
+
+      // P2-02: Processor add/edit/remove for ascii_composer, editor, navigator.
+      ui->invoke_shortcuts_processor_add("ascii_composer", "", "Return", 0);
+      pump();
+      Check(ui->get_shortcuts_ascii_binding_rows()->row_count() >= 1,
+            "P2-02 ascii_composer binding added");
+      {
+        const std::string rid(
+            ui->get_shortcuts_ascii_binding_rows()->row_data(0)->row_id);
+        ui->invoke_shortcuts_processor_action_changed(rid.c_str(), 2);  // noop
+        pump();
+        Check(std::string(ui->get_shortcuts_ascii_binding_rows()
+                              ->row_data(0)
+                              ->action) == "noop",
+              "P2-02 ascii_composer binding edited to noop");
+        ui->invoke_shortcuts_processor_remove(rid.c_str());
+        pump();
+      }
+      ui->invoke_shortcuts_processor_add("editor", "", "Control+k", 0);
+      ui->invoke_shortcuts_processor_add("navigator", "", "Control+j", 1);
+      pump();
+      Check(sess.Shortcuts().State().dirty,
+            "P2-02 editor & navigator bindings added to draft");
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+
+      // Re-dirty via capture so Ctrl+S check below has a clean dirty draft.
+      arm_row();
+      press_combo(true, false, false, ".");
+      ui->invoke_shortcuts_confirm_capture(false);
+      pump();
+
+      // Capture cancels on Ctrl+S suppression check, CancelActiveShortcutCapture, and route change
+      arm_row();
+      press_combo(true, false, false, "s");
+      Check(shortcuts_apply_calls == 0,
+            "Ctrl+S must NOT apply while capture is armed");
+      bindings.CancelActiveShortcutCapture();
+      pump();
+      Check(ui->get_shortcuts_capture_state() == 0,
+            "CancelActiveShortcutCapture disarms capture");
+      arm_row();
+      sess.Navigate({hare::SettingsSection::kGeneral, hare::SettingsSubview::kNone});
+      pump();
+      Check(ui->get_shortcuts_capture_state() == 0,
+            "Navigating away cancels active capture");
+
+      // Blocking confirmation cards (inherited disable / custom delete / ascii pin)
+      sess.Navigate({hare::SettingsSection::kShortcuts, hare::SettingsSubview::kNone});
+      pump();
+      ui->invoke_shortcuts_rule_action("r_inh", "disable");
+      pump();
+      Check(ui->get_shortcuts_disable_confirm_open() &&
+                ui->get_shortcuts_blocking_confirm_open(),
+            "Disabling inherited rule opens blocking confirmation");
+      press_combo(true, false, false, "s");
+      Check(shortcuts_apply_calls == 0,
+            "Ctrl+S suppressed while blocking confirmation open");
+      ui->invoke_shortcuts_disable_confirm_no();
+      pump();
+      ui->invoke_shortcuts_rule_action("r_cust", "delete");
+      pump();
+      Check(ui->get_shortcuts_delete_confirm_open() &&
+                ui->get_shortcuts_blocking_confirm_open(),
+            "Deleting user custom rule opens blocking confirmation");
+      ui->invoke_shortcuts_delete_confirm_no();
+      pump();
+      // D8: 3 pending dirty targets render safely & can-apply tracks dirty-shortcuts.
+      ui->invoke_shortcuts_wheel_toggled(true);
+      ui->invoke_shortcuts_switcher_add("F6");
+      ui->invoke_shortcuts_suggest_punct("Control+period", false);
+      pump();
+      Check(ui->get_shortcuts_dirty_targets() &&
+                ui->get_shortcuts_dirty_targets()->row_count() == 3 &&
+                ui->get_dirty_shortcuts() && ui->get_shortcuts_can_apply(),
+            "D8 3 dirty targets populate strip and sync dirty-shortcuts");
+      sess.Shortcuts().DiscardDrafts();
+      pump();
+
+      ui->invoke_shortcuts_ascii_key_changed("Shift_L", 1);
+      pump();
+      Check(ui->get_shortcuts_ascii_pin_confirm_open() &&
+                ui->get_shortcuts_blocking_confirm_open(),
+            "Schema-level ascii switch edit opens pin confirmation");
+      ui->invoke_shortcuts_ascii_pin_cancel();
+      pump();
+      arm_row();
+      press_combo(true, false, false, ".");
+      ui->invoke_shortcuts_confirm_capture(false);
+      pump();
+
+      // Ctrl+S DOES apply when clean of blockers and dirty
+      ui->invoke_focus_global_keys();
+      pump();
+      Check(ui->get_shortcuts_can_apply(), "Shortcuts draft should be applyable");
+      press_combo(true, false, false, "s");
+      Check(wait_ok([&]() { return shortcuts_apply_calls == 1; }),
+            "Ctrl+S applies Shortcuts draft when unblocked");
+
+      // 680px en-US compact 7-section nav reachability check for Data Import
+      adapter->Configure(1020, 1140, 1.5f);
+      hare::ApplyDirtyStateToUi(*ui, {hare::SettingsSection::kImport},
+                                hare::SettingsLocale::kEnUs);
+      sess.Navigate({hare::SettingsSection::kImport, hare::SettingsSubview::kNone});
+      pump();
+      Check(ui->get_active_section() == 6 && ui->get_dirty_import(),
+            "680px en-US compact nav reaches section 6 (Data Import) with dirty flag");
+
+      sess.Shutdown();
+      bptr = nullptr;
+    }
   }
   }
 
   weasel::ResetPreviewGraphicsResources();
   g_baseline_ctx = nullptr;
-  Check(baseline_ctx.captured.size() == 41u,
-        "Expected 41 captured screenshots, got " +
+  Check(baseline_ctx.captured.size() == 54u,
+        "Expected 54 captured screenshots, got " +
             std::to_string(baseline_ctx.captured.size()));
   if (baseline_ctx.update_baselines) {
     Check(WriteBaselineManifest(
@@ -3438,6 +4888,6 @@ int wmain(int argc, wchar_t* argv[]) {
     return 1;
   }
   std::cout
-      << "TestSettingsSlint PASSED (all unit tests, 9 P1 + 10 P2 + 11 P3 + 11 P4 PNGs).\n";
+      << "TestSettingsSlint PASSED (all unit tests, 9 P1 + 10 P2 + 11 P3 + 11 P4 + 13 P5 PNGs (54 total)).\n";
   return 0;
 }

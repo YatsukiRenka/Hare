@@ -147,22 +147,14 @@ std::string SectionDisplayName(SettingsLocale loc, SettingsSection s) {
       return PickStr(loc, "方案与部署", "方案與部署", "Schemas & Deployment");
     case SettingsSection::kPlugins:
       return PickStr(loc, "插件与开关", "外掛與開關", "Plugins & Switches");
+    case SettingsSection::kShortcuts:
+      return PickStr(loc, "快捷键", "快捷鍵", "Shortcuts");
     case SettingsSection::kGeneral:
       return PickStr(loc, "通用设置", "一般設定", "General Settings");
     case SettingsSection::kImport:
     default:
       return PickStr(loc, "数据导入", "資料匯入", "Data Import");
   }
-}
-
-int SymbolKeyToIndex(const std::string& key) {
-  if (key == "F6")
-    return 0;
-  if (key == "F7")
-    return 1;
-  if (key == "F9")
-    return 3;
-  return 2;
 }
 
 std::string SymbolOwnershipBadge(SettingsLocale loc,
@@ -235,126 +227,15 @@ std::string FormatCapturedRimeHotkey(bool ctrl,
                                      bool alt,
                                      bool shift,
                                      const std::string& key_text) {
-  if (key_text.empty())
-    return {};
-
-  std::string base;
-  if (key_text.size() == 1u) {
-    const unsigned char c = static_cast<unsigned char>(key_text[0]);
-    if (c >= 'a' && c <= 'z') {
-      base.assign(1u, static_cast<char>(c));
-    } else if (c >= 'A' && c <= 'Z') {
-      base.assign(1u, static_cast<char>(std::tolower(c)));
-    } else if (c >= '0' && c <= '9') {
-      base.assign(1u, static_cast<char>(c));
-    } else {
-      switch (c) {
-        case '`':
-        case '~':
-          base = "grave";
-          break;
-        case ' ':
-          base = "space";
-          break;
-        case '\t':
-          base = "Tab";
-          break;
-        case '\n':
-        case '\r':
-          base = "Return";
-          break;
-        case 0x08:
-          base = "BackSpace";
-          break;
-        case 0x7F:
-          base = "Delete";
-          break;
-        case '-':
-        case '_':
-          base = "minus";
-          break;
-        case '=':
-        case '+':
-          base = "equal";
-          break;
-        case '[':
-        case '{':
-          base = "bracketleft";
-          break;
-        case ']':
-        case '}':
-          base = "bracketright";
-          break;
-        case '\\':
-        case '|':
-          base = "backslash";
-          break;
-        case ';':
-        case ':':
-          base = "semicolon";
-          break;
-        case '\'':
-        case '"':
-          base = "apostrophe";
-          break;
-        case ',':
-        case '<':
-          base = "comma";
-          break;
-        case '.':
-        case '>':
-          base = "period";
-          break;
-        case '/':
-        case '?':
-          base = "slash";
-          break;
-        default:
-          return {};
-      }
-    }
-  } else if (key_text.size() == 3u &&
-             static_cast<unsigned char>(key_text[0]) == 0xEFu &&
-             static_cast<unsigned char>(key_text[1]) == 0x9Cu) {
-    const unsigned char b2 = static_cast<unsigned char>(key_text[2]);
-    if (b2 >= 0x84u && b2 <= 0x8Fu) {
-      base = "F" + std::to_string(static_cast<int>(b2 - 0x84u + 1u));
-    } else if (b2 == 0x80u) {
-      base = "Up";
-    } else if (b2 == 0x81u) {
-      base = "Down";
-    } else if (b2 == 0x82u) {
-      base = "Left";
-    } else if (b2 == 0x83u) {
-      base = "Right";
-    } else if (b2 == 0xA7u) {
-      base = "Insert";
-    } else if (b2 == 0xA8u) {
-      base = "Delete";
-    } else if (b2 == 0xA9u) {
-      base = "Home";
-    } else if (b2 == 0xABu) {
-      base = "End";
-    } else if (b2 == 0xACu) {
-      base = "Page_Up";
-    } else if (b2 == 0xADu) {
-      base = "Page_Down";
-    } else {
-      return {};
-    }
-  } else {
-    return {};
-  }
-
-  std::string out;
-  if (ctrl)
-    out += "Control+";
-  if (alt)
-    out += "Alt+";
-  if (shift)
-    out += "Shift+";
-  out += base;
-  return ValidateRimeHotkey(out) ? out : std::string();
+  ShortcutKeyInput input;
+  input.text = key_text;
+  input.control = ctrl;
+  input.alt = alt;
+  input.shift = shift;
+  input.meta = false;
+  input.repeat = false;
+  const ShortcutKeyParseResult res = NormalizeCapturedShortcut(input);
+  return res.ok ? res.key.canonical : std::string();
 }
 
 SettingsLocale DetectSettingsLocale() {
@@ -368,6 +249,7 @@ SettingsLocale DetectSettingsLocale() {
 
 void ApplySettingsLocalization(SettingsApp& ui, SettingsLocale loc) {
   ui.global<Theme>().set_is_zh_tw(loc == SettingsLocale::kZhTw);
+  ui.set_en_us_mode(loc == SettingsLocale::kEnUs);
   auto& t = ui.global<L10n>();
 
   auto set = [&](const char* cn, const char* tw, const char* en) {
@@ -389,6 +271,7 @@ void ApplySettingsLocalization(SettingsApp& ui, SettingsLocale loc) {
       set("方案与部署", "方案與部署", "Schemas & Deployment"));
   t.set_nav_plugins(
       set("插件与开关", "外掛與開關", "Plugins & Switches"));
+  t.set_nav_shortcuts(set("快捷键", "快捷鍵", "Shortcuts"));
   t.set_nav_general(set("通用设置", "一般設定", "General Settings"));
   t.set_nav_import(set("数据导入", "資料匯入", "Data Import"));
   t.set_dirty_badge(set("未保存", "未儲存", "Unsaved"));
@@ -1376,6 +1259,430 @@ void ApplySettingsLocalization(SettingsApp& ui, SettingsLocale loc) {
   t.set_imp_st_5(set("部署", "部署", "Deploy"));
   t.set_imp_st_6(set("词库", "詞庫", "Dicts"));
   t.set_imp_st_7(set("重载", "重載", "Reload"));
+
+  // Shortcuts migration summary cards (SchemasView / PluginsView)
+  t.set_badge_managed_in_shortcuts(
+      set("由快捷键统一管理", "由快捷鍵統一管理", "Managed in Shortcuts"));
+  t.set_btn_goto_shortcuts(
+      set("前往快捷键设置 →", "前往快捷鍵設定 →", "Open Shortcuts →"));
+  t.set_schemas_hotkeys_summary_hint(
+      set("全局切换快捷键已在「快捷键」分区统一编辑与冲突检测。",
+          "全域切換快速鍵已在「快捷鍵」分區統一編輯與衝突偵測。",
+          "Global switcher hotkeys are edited and conflict-checked in Shortcuts."));
+  t.set_schemas_hotkeys_empty(
+      set("未自定义（使用 Rime 默认选单快捷键）。",
+          "未自訂（使用 Rime 預設選單快速鍵）。",
+          "Not configured (uses Rime default switcher hotkeys)."));
+  t.set_schemas_alt_keys_too_short_title(
+      set("每页候选数超过自定义选词键数量",
+          "每頁候選數超過自訂選詞鍵數量",
+          "Page size exceeds custom selection keys"));
+  t.set_plugins_symbols_use_recommended_prefix(
+      set("使用 ", "使用 ", "Use "));
+  t.set_plugins_symbols_use_recommended_suffix(
+      set(" 并启用", " 並啟用", " & Enable"));
+  t.set_plugins_symbols_resolve_conflicts(
+      set("前往快捷键解决冲突", "前往快捷鍵解決衝突", "Resolve in Shortcuts"));
+
+  // HareKeyCapture 5-state recorder
+  t.set_kc_btn_record(set("录制按键", "錄製按鍵", "Record Key"));
+  t.set_kc_btn_stop(set("停止", "停止", "Stop"));
+  t.set_kc_btn_rerecord(set("重新录制", "重新錄製", "Re-record"));
+  t.set_kc_btn_confirm(set("使用此键", "使用此鍵", "Use Key"));
+  t.set_kc_btn_apply_manual(set("应用", "套用", "Apply"));
+  t.set_kc_unbound(set("未绑定", "未綁定", "Unbound"));
+  t.set_kc_manual_ph(
+      set("例如 Control+period、F8", "例如 Control+period、F8",
+          "e.g. Control+period, F8"));
+  t.set_kc_armed_prompt(
+      set("正在录制…请按下目标快捷键（可录制 Tab、Shift+Tab、回车与 Esc）",
+          "正在錄製…請按下目標快速鍵（可錄製 Tab、Shift+Tab、Enter 與 Esc）",
+          "Recording… Press target shortcut (Tab, Shift+Tab, Return, and Escape are recordable)"));
+  t.set_kc_captured_label(set("已捕获按键：", "已擷取按鍵：", "Captured key:"));
+  t.set_kc_target_prefix(set("写入目标：", "寫入目標：", "Target: "));
+  t.set_kc_compat_check_prefix(
+      set("同时绑定 Shift 变体（", "同時綁定 Shift 變體（",
+          "Also bind Shift variant ("));
+  t.set_kc_compat_check_suffix(set("）", "）", ")"));
+  t.set_kc_compat_preview_prefix(
+      set("将写入：", "將寫入：", "Will write: "));
+  t.set_kc_unsupported_hint(
+      set("无法直接录制该按键。请在下方手动输入规范 Rime 键名（例如 KP_1、Eisu_toggle）。",
+          "無法直接錄製該按鍵。請在下方手動輸入規範 Rime 鍵名（例如 KP_1、Eisu_toggle）。",
+          "This key could not be recorded directly. Enter a canonical Rime key name below (e.g. KP_1, Eisu_toggle)."));
+  t.set_kc_validating(set("正在校验按键…", "正在驗證按鍵…", "Validating key…"));
+
+  // Shortcuts workspace header, scope & categories
+  t.set_hk_title(set("快捷键", "快捷鍵", "Shortcuts"));
+  t.set_hk_subtitle(
+      set("统一管理标点切换、候选翻页、选词键、中英切换键、选单热键与自定义规则。",
+          "統一管理標點切換、候選翻頁、選詞鍵、中英切換鍵、選單熱鍵與自訂規則。",
+          "Manage punctuation toggles, paging, selection keys, modifier switching, switcher hotkeys, and custom bindings."));
+  t.set_hk_scope_schema(set("当前方案", "目前方案", "This Schema"));
+  t.set_hk_scope_global(set("全局默认", "全域預設", "Global Defaults"));
+  t.set_hk_lbl_preview_schema(set("预览方案", "預覽方案", "Preview Schema"));
+  t.set_hk_lbl_target(set("目标：", "目標：", "Target:"));
+  t.set_hk_lbl_conflict_zero(set("0 个冲突", "0 個衝突", "0 conflicts"));
+  t.set_hk_lbl_conflict_suffix(
+      set(" 项待检查 →", " 項待檢查 →", " to review →"));
+  t.set_hk_global_no_consumers(
+      set("当前没有已启用方案直接继承此全局默认配置。",
+          "目前沒有已啟用方案直接繼承此全域預設設定。",
+          "No enabled schema currently inherits this global default."));
+  t.set_hk_btn_edit_in_schema(
+      set("在当前方案中编辑", "在目前方案中編輯", "Edit in This Schema"));
+  t.set_hk_cat_modes(set("模式与开关", "模式與開關", "Modes & Switches"));
+  t.set_hk_cat_candidates(
+      set("候选与翻页", "候選與翻頁", "Candidates & Paging"));
+  t.set_hk_cat_ascii(set("中英切换", "中英切換", "Chinese / English"));
+  t.set_hk_cat_features(
+      set("选单与内置", "選單與內建", "Switcher & Features"));
+  t.set_hk_cat_editing(
+      set("编辑与导航", "編輯與導覽", "Editing & Navigation"));
+  t.set_hk_cat_rules(set("全部规则", "全部規則", "All Rules"));
+  t.set_hk_loading(
+      set("正在加载已部署快捷键与来源归属…",
+          "正在載入已部署快捷鍵與來源歸屬…",
+          "Loading deployed shortcuts and source attribution…"));
+  t.set_hk_empty_schemas(
+      set("未找到已启用的输入方案，请先在「方案与部署」中至少启用一个方案。",
+          "找不到已啟用的輸入方案，請先在「方案與部署」中至少啟用一個方案。",
+          "No enabled input schemas found. Enable at least one schema in Schemas & Deployment first."));
+  t.set_hk_btn_goto_schemas(
+      set("前往方案与部署 →", "前往方案與部署 →", "Open Schemas →"));
+
+  // Shortcuts origin, preset & status badges
+  t.set_hk_origin_default(set("default.yaml", "default.yaml", "default.yaml"));
+  t.set_hk_origin_managed(set("紫毫托管", "紫毫託管", "Hare Managed"));
+  t.set_hk_origin_custom(set("用户自定义", "使用者自訂", "User Custom"));
+  t.set_hk_origin_unresolved(set("来源未解析", "來源未解析", "Unresolved"));
+  t.set_hk_preset_on(set("已开启", "已開啟", "On"));
+  t.set_hk_preset_off(set("未开启", "未開啟", "Off"));
+  t.set_hk_preset_partial(set("部分生效", "部分生效", "Partial"));
+  t.set_hk_preset_overridden(set("已被覆盖", "已被覆寫", "Overridden"));
+  t.set_hk_status_active(set("生效中", "生效中", "Active"));
+  t.set_hk_status_shadowed(set("被遮蔽", "被遮蔽", "Shadowed"));
+  t.set_hk_status_disabled(set("已停用", "已停用", "Disabled"));
+  t.set_hk_status_unsupported(set("不支持", "不支援", "Unsupported"));
+  t.set_hk_status_modified(set("已修改", "已修改", "Modified"));
+  t.set_hk_badge_global_weasel(
+      set("全局 · weasel.custom.yaml", "全域 · weasel.custom.yaml",
+          "Global · weasel.custom.yaml"));
+  t.set_hk_badge_global_default(
+      set("全局 · default.custom.yaml", "全域 · default.custom.yaml",
+          "Global · default.custom.yaml"));
+  t.set_hk_badge_pinned(set("已本地固定", "已本機固定", "Pinned locally"));
+  t.set_hk_badge_radio(set("单选组", "單選組", "Radio"));
+  t.set_hk_badge_binary(set("二元开关", "二元開關", "Binary"));
+
+  // Common Shortcuts actions & banners
+  t.set_hk_btn_edit(set("编辑", "編輯", "Edit"));
+  t.set_hk_btn_modify_record(
+      set("编辑 / 录制", "編輯 / 錄製", "Edit / Record"));
+  t.set_hk_btn_override(set("覆盖", "覆寫", "Override"));
+  t.set_hk_btn_disable(set("停用", "停用", "Disable"));
+  t.set_hk_btn_delete(set("删除", "刪除", "Delete"));
+  t.set_hk_btn_reenable(set("重新启用", "重新啟用", "Re-enable"));
+  t.set_hk_btn_restore_inherit(set("恢复继承", "恢復繼承", "Restore"));
+  t.set_hk_btn_remove_record(set("移除记录", "移除紀錄", "Remove Record"));
+  t.set_hk_btn_inspect(set("来源/详情", "來源/詳情", "Details"));
+  t.set_hk_bin_toggle(set("切换 (toggle)", "切換 (toggle)", "Toggle (toggle)"));
+  t.set_hk_bin_set(
+      set("开启 (set_option)", "開啟 (set_option)", "Enable (set_option)"));
+  t.set_hk_bin_unset(
+      set("关闭 (unset_option)", "關閉 (unset_option)",
+          "Disable (unset_option)"));
+  t.set_hk_proc_key_ph(
+      set("规范键名（如 Tab、Control+k）", "規範鍵名（如 Tab、Control+k）",
+          "Canonical key (e.g. Tab, Control+k)"));
+  t.set_hk_btn_restore_map(
+      set("恢复默认映射", "恢復預設映射", "Restore Default Map"));
+  t.set_hk_btn_open_advanced(
+      set("在高级文本中打开 →", "在進階文字中開啟 →", "Open in Advanced YAML →"));
+  t.set_hk_btn_open_plugins(
+      set("前往插件与开关 →", "前往外掛與開關 →", "Manage in Plugins →"));
+  t.set_hk_btn_view_conflict(set("查看冲突", "查看衝突", "View Conflicts"));
+  t.set_hk_btn_resolve_conflict(set("去解决", "去解決", "Resolve"));
+  t.set_hk_btn_complete_missing(set("补全缺失项", "補全缺失項", "Fill Missing"));
+  t.set_hk_btn_clear_filters(set("清空筛选", "清除篩選", "Clear Filters"));
+  t.set_hk_btn_add_rule(set("+ 新增规则", "+ 新增規則", "+ Add Rule"));
+  t.set_hk_btn_add_direct(set("添加直达", "新增直達", "Add Direct"));
+  t.set_hk_btn_add_binding(set("添加映射", "新增映射", "Add Mapping"));
+  t.set_hk_btn_reload_disk(
+      set("从磁盘重新加载", "從磁碟重新載入", "Reload from Disk"));
+  t.set_hk_btn_reconcile(
+      set("我已核对备份，解锁", "我已核對備份，解鎖",
+          "I Verified Backups, Unlock"));
+  t.set_hk_btn_rebase(set("检查并重基", "檢查並重基", "Review & Rebase"));
+  t.set_hk_btn_goto_owner(set("查看占用分区 →", "查看佔用分區 →", "View Owner →"));
+  t.set_hk_btn_confirm_apply_draft(
+      set("确认写入草稿", "確認寫入草稿", "Confirm Draft Change"));
+  t.set_hk_btn_cancel_confirm(set("取消", "取消", "Cancel"));
+  t.set_hk_lbl_pending_targets(
+      set("待保存文件：", "待儲存檔案：", "Pending files:"));
+  t.set_hk_lbl_suggestions(set("常用推荐：", "常用推薦：", "Suggestions:"));
+  t.set_hk_lbl_move_left(set("←", "←", "←"));
+  t.set_hk_lbl_move_right(set("→", "→", "→"));
+  t.set_hk_lbl_remove(set("×", "×", "×"));
+  t.set_hk_a11y_prev(set("前移", "前移", "Move earlier"));
+  t.set_hk_a11y_next(set("后移", "後移", "Move later"));
+  t.set_hk_a11y_remove(set("移除", "移除", "Remove"));
+  t.set_hk_a11y_discard_file(
+      set("放弃文件修改", "放棄檔案修改", "Discard changes in"));
+
+  // Category 0: Modes & Switches
+  t.set_hk_m1_title(set("高频常用", "高頻常用", "Frequent Shortcuts"));
+  t.set_hk_punct_title(
+      set("中英文标点切换", "中英文標點切換", "Chinese / English Punctuation"));
+  t.set_hk_punct_desc(
+      set("切换中文标点与半角英文标点（ascii_punct）。",
+          "切換中文標點與半形英文標點（ascii_punct）。",
+          "Toggle between Chinese and ASCII punctuation (ascii_punct)."));
+  t.set_hk_paging_quick_title(set("候选翻页", "候選翻頁", "Candidate Paging"));
+  t.set_hk_paging_quick_btn(
+      set("前往候选与翻页 →", "前往候選與翻頁 →", "Open Candidates & Paging →"));
+  t.set_hk_paging_wheel_on(
+      set("滚轮翻页：已开启", "滾輪翻頁：已開啟", "Mouse wheel: On"));
+  t.set_hk_paging_wheel_off(
+      set("滚轮翻页：已关闭", "滾輪翻頁：已關閉", "Mouse wheel: Off"));
+  t.set_hk_m2_title(
+      set("输入模式与方案切换", "輸入模式與方案切換",
+          "Input Modes & Schema Switching"));
+  t.set_hk_m3_title(
+      set("其他方案开关", "其他方案開關", "Other Schema Switches"));
+  t.set_hk_schema_next_title(
+      set("切换下一方案（select: .next）", "切換下一方案（select: .next）",
+          "Next Schema (select: .next)"));
+  t.set_hk_schema_next_desc(
+      set("按选单顺序循环切换；仅启用一个方案时不会产生切换效果。",
+          "依選單順序循環切換；僅啟用一個方案時不會產生切換效果。",
+          "Cycles in switcher order. Has no effect if only one schema is enabled."));
+  t.set_hk_schema_direct_title(
+      set("直达指定方案", "直達指定方案", "Switch Directly to Schema"));
+  t.set_hk_suggest_period(
+      set("+ Control+period", "+ Control+period", "+ Control+period"));
+  t.set_hk_suggest_shift3(
+      set("+ Control+Shift+3（+ #）", "+ Control+Shift+3（+ #）",
+          "+ Control+Shift+3 (+ #)"));
+  t.set_hk_radio_cycle_label(
+      set("循环切换全部选项", "循環切換全部選項", "Cycle all options"));
+  t.set_hk_radio_select_label(
+      set("切换至指定选项", "切換至指定選項", "Select specific option"));
+
+  // Category 1: Candidates & Paging
+  t.set_hk_c1_title(set("翻页键预设", "翻頁鍵預設", "Paging Key Presets"));
+  t.set_hk_c1_custom_prev(
+      set("自定义上一页（Page_Up）", "自訂上一頁（Page_Up）",
+          "Custom Previous Page (Page_Up)"));
+  t.set_hk_c1_custom_next(
+      set("自定义下一页（Page_Down）", "自訂下一頁（Page_Down）",
+          "Custom Next Page (Page_Down)"));
+  t.set_hk_c2_title(set("鼠标滚轮翻页", "滑鼠滾輪翻頁", "Mouse Wheel Paging"));
+  t.set_hk_c2_toggle(
+      set("使用滚轮翻页候选", "使用滾輪翻頁候選", "Page candidates with wheel"));
+  t.set_hk_c2_desc(
+      set("开启：滚轮整页翻动。关闭：滚轮逐个移动候选高亮。",
+          "開啟：滾輪整頁翻動。關閉：滾輪逐個移動候選高亮度。",
+          "On: scroll changes whole pages. Off: scroll moves candidate highlight."));
+  t.set_hk_c3_title(
+      set("快捷选中第 2 / 3 候选", "快捷選中第 2 / 3 候選",
+          "Quick 2nd / 3rd Candidate"));
+  t.set_hk_c3_cand2(set("选中第 2 候选", "選中第 2 候選", "Select 2nd candidate"));
+  t.set_hk_c3_cand3(set("选中第 3 候选", "選中第 3 候選", "Select 3rd candidate"));
+  t.set_hk_c3_too_small(
+      set("当前每页候选数小于该位置，无法生效。",
+          "目前每頁候選數小於該位置，無法生效。",
+          "Unavailable because effective page_size is smaller than this position."));
+  t.set_hk_c4_title(
+      set("使用 Tab 轮换候选", "使用 Tab 輪換候選", "Rotate Candidates with Tab"));
+  t.set_hk_c4_toggle(
+      set("启用 Tab 轮换候选", "啟用 Tab 輪換候選", "Use Tab to rotate candidates"));
+  t.set_hk_c4_expand(
+      set("▸ 配置 4 组选词器布局映射（selector/*/bindings）",
+          "▸ 設定 4 組選詞器版面映射（selector/*/bindings）",
+          "▸ Configure 4 selector layout maps (selector/*/bindings)"));
+  t.set_hk_c4_collapse(
+      set("▾ 收起 4 组选词器布局映射", "▾ 收起 4 組選詞器版面映射",
+          "▾ Hide 4 selector layout maps"));
+  t.set_hk_c5_title(
+      set("自定义选词键（menu/alternative_select_keys）",
+          "自訂選詞鍵（menu/alternative_select_keys）",
+          "Custom Selection Keys (menu/alternative_select_keys)"));
+  t.set_hk_c5_ph(
+      set("留空使用数字键（例如 asdfg 或 67890）",
+          "留空使用數字鍵（例如 asdfg 或 67890）",
+          "Leave empty for numeric keys (e.g. asdfg or 67890)"));
+  t.set_hk_c5_clear_numeric(set("恢复数字键", "恢復數字鍵", "Use Numbers"));
+  t.set_hk_c5_preview(set("键位预览：", "鍵位預覽：", "Position preview:"));
+  t.set_hk_c5_labels_prefix(
+      set("显示标签覆盖（只读，不改变实际选词键）：",
+          "顯示標籤覆寫（唯讀，不改變實際選詞鍵）：",
+          "Display labels override (read-only, does not change keys): "));
+  t.set_hk_c5_hint(
+      set("不重复的可打印非空白 ASCII 字符；长度须 >= page_size 且 <= 10。",
+          "不重複的可列印非空白 ASCII 字元；長度須 >= page_size 且 <= 10。",
+          "Unique printable non-whitespace ASCII; length must be >= page_size and <= 10."));
+  t.set_hk_layout_default(set("横向多行", "橫向多行", "Horizontal stacked"));
+  t.set_hk_layout_linear(set("横向单行", "橫向單行", "Horizontal linear"));
+  t.set_hk_layout_vertical(set("纵向多行", "縱向多行", "Vertical stacked"));
+  t.set_hk_layout_vertical_linear(
+      set("纵向单行", "縱向單行", "Vertical linear"));
+
+  // Category 2: Chinese / English
+  t.set_hk_a0_title(
+      set("方案级 ascii_composer/switch_key 会整体替换默认表，是否将继承条目一并固定到本地？",
+          "方案層級 ascii_composer/switch_key 會整體取代預設表，是否將繼承項目一併固定到本機？",
+          "Schema-level ascii_composer/switch_key replaces the entire default table. Pin all inherited entries locally?"));
+  t.set_hk_a0_confirm(
+      set("保留继承项并应用", "保留繼承項並套用", "Keep Inherited & Apply"));
+  t.set_hk_a1_title(
+      set("修饰键短按切换（ascii_composer/switch_key）",
+          "修飾鍵短按切換（ascii_composer/switch_key）",
+          "Modifier Tap Switching (ascii_composer/switch_key)"));
+  t.set_hk_a1_hint(
+      set("仅在单独按下并松开时触发；与其他键组合会取消本次切换。",
+          "僅在單獨按下並鬆開時觸發；與其他鍵組合會取消本次切換。",
+          "Triggered on short press-and-release; combining with another key cancels the pending tap."));
+  t.set_hk_a1_caps_warn(
+      set("librime 会在运行时将此值强制转为 clear，请选择明确允许的行为。",
+          "librime 會在執行期將此值強制轉為 clear，請選擇明確允許的行為。",
+          "librime coerces this value to 'clear' at runtime. Choose an explicit allowed action."));
+  t.set_hk_a2_title(
+      set("中英输入行为标志", "中英輸入行為標誌", "Composer Behavior Flags"));
+  t.set_hk_a3_expand(
+      set("▸ 高级：Alt / Super 修饰键与 ascii_composer/bindings",
+          "▸ 進階：Alt / Super 修飾鍵與 ascii_composer/bindings",
+          "▸ Advanced: Alt / Super modifiers & ascii_composer/bindings"));
+  t.set_hk_a3_collapse(
+      set("▾ 收起高级修饰键与绑定", "▾ 收起進階修飾鍵與綁定",
+          "▾ Hide advanced modifier keys & bindings"));
+  t.set_hk_a3_win_hint(
+      set("Windows 前端可能限制 Alt/Super 短按事件的传递。",
+          "Windows 前端可能限制 Alt/Super 短按事件的傳遞。",
+          "Windows frontends may limit delivery of Alt/Super tap events."));
+  t.set_hk_a3_bindings_title(
+      set("ascii_composer/bindings", "ascii_composer/bindings",
+          "ascii_composer/bindings"));
+
+  // Category 3: Switcher & Built-in Features
+  t.set_hk_f1_title(
+      set("全局选单快捷键", "全域選單快速鍵", "Global Switcher Hotkeys"));
+  t.set_hk_f1_min_one(
+      set("至少保留 1 个快捷键", "至少保留 1 個快速鍵", "Keep at least 1 hotkey"));
+  t.set_hk_f1_presets(
+      set("常用预设（点击显式添加）：", "常用預設（點擊明確新增）：",
+          "Common presets (explicit assignment):"));
+  t.set_hk_f2_title(
+      set("内置符号展开键", "內建符號展開鍵", "Built-in Symbol Expansion Key"));
+  t.set_hk_f2_disabled(
+      set("当前方案尚未启用符号候选功能。",
+          "目前方案尚未啟用符號候選功能。",
+          "Symbol expansion is not enabled for this schema yet."));
+  t.set_hk_f2_example_prefix(set("示例：", "範例：", "Example: "));
+  t.set_hk_f2_example_glyphs(
+      set("→ ① ② ③ ④ ⑤ → ⇒ ⇢", "→ ① ② ③ ④ ⑤ → ⇒ ⇢",
+          "→ ① ② ③ ④ ⑤ → ⇒ ⇢"));
+
+  // Category 4: Editing & Navigation
+  t.set_hk_e1_title(
+      set("编辑与导航预设", "編輯與導覽預設", "Editing & Navigation Presets"));
+  t.set_hk_e1_emacs(set("Emacs 风格编辑", "Emacs 風格編輯", "Emacs-style editing"));
+  t.set_hk_e1_emacs_desc(
+      set("使用 Ctrl+p/n/b/f/a/e/d/h/g 进行光标移动与编辑。",
+          "使用 Ctrl+p/n/b/f/a/e/d/h/g 進行游標移動與編輯。",
+          "Ctrl+p/n/b/f/a/e/d/h/g navigation and editing."));
+  t.set_hk_e1_word_tab(
+      set("Tab 按词移动光标", "Tab 按詞移動游標", "Move by word with Tab"));
+  t.set_hk_e1_word_tab_desc(
+      set("Tab / Shift+Tab 与 ISO_Left_Tab 按音节/词移动。",
+          "Tab / Shift+Tab 與 ISO_Left_Tab 按音節/詞移動。",
+          "Tab / Shift+Tab & ISO_Left_Tab move by syllable/word."));
+  t.set_hk_tab_keep_word(set("保留按词移动", "保留按詞移動", "Keep Word Move"));
+  t.set_hk_tab_keep_paging(set("保留 Tab 翻页", "保留 Tab 翻頁", "Keep Tab Paging"));
+  t.set_hk_tab_keep_rotate(set("保留 Tab 轮换", "保留 Tab 輪換", "Keep Tab Rotate"));
+  t.set_hk_e2_title(
+      set("常用编辑与光标动作", "常用編輯與游標動作",
+          "Common Editing & Cursor Actions"));
+  t.set_hk_e3_expand(
+      set("▸ 高级：原生处理器映射与只读方案扩展",
+          "▸ 進階：原生處理器映射與唯讀方案擴充",
+          "▸ Advanced: Native processor maps & read-only schema extensions"));
+  t.set_hk_e3_collapse(
+      set("▾ 收起原生处理器映射与只读扩展",
+          "▾ 收起原生處理器映射與唯讀擴充",
+          "▾ Hide native processor maps & read-only extensions"));
+  t.set_hk_e3_editor(
+      set("编辑器（editor/bindings）", "編輯器（editor/bindings）",
+          "Editor (editor/bindings)"));
+  t.set_hk_e3_navigator(
+      set("导航器（navigator/*/bindings）", "導覽器（navigator/*/bindings）",
+          "Navigator (navigator/*/bindings)"));
+  t.set_hk_e3_navigator_vertical(
+      set("导航器（竖排）", "導覽器（直排）", "Navigator (vertical)"));
+  t.set_hk_e3_chord(
+      set("并击（chord_composer/bindings）", "並擊（chord_composer/bindings）",
+          "Chord (chord_composer/bindings)"));
+  t.set_hk_e3_chord_absent(
+      set("当前方案未启用 chord_composer。",
+          "目前方案未啟用 chord_composer。",
+          "This schema does not enable chord_composer."));
+  t.set_hk_e3_ext_title(
+      set("只读方案扩展", "唯讀方案擴充", "Read-only Schema Extensions"));
+
+  // Category 5: All Rules & Modals
+  t.set_hk_r1_search_ph(
+      set("搜索按键、动作、选项、方案或 YAML 路径…",
+          "搜尋按鍵、動作、選項、方案或 YAML 路徑…",
+          "Search keys, actions, options, schemas, or YAML paths…"));
+  t.set_hk_flt_all(set("全部", "全部", "All"));
+  t.set_hk_flt_conflicts(set("冲突", "衝突", "Conflicts"));
+  t.set_hk_flt_managed(set("紫毫托管", "紫毫託管", "Hare Managed"));
+  t.set_hk_flt_custom(set("用户自定义", "使用者自訂", "User Custom"));
+  t.set_hk_flt_inherited(set("继承", "繼承", "Inherited"));
+  t.set_hk_flt_shadowed(set("被遮蔽", "被遮蔽", "Shadowed"));
+  t.set_hk_flt_unsupported(set("不支持", "不支援", "Unsupported"));
+  t.set_hk_rules_empty(
+      set("未找到匹配的快捷键规则，请调整筛选条件或新增自定义规则。",
+          "找不到符合的快捷鍵規則，請調整篩選條件或新增自訂規則。",
+          "No matching shortcut rules found. Adjust filters or add a custom rule."));
+  t.set_hk_re_title_add(set("新增自定义规则", "新增自訂規則", "Add Custom Rule"));
+  t.set_hk_re_title_edit(set("编辑规则", "編輯規則", "Edit Rule"));
+  t.set_hk_re_title_override(
+      set("覆盖继承规则", "覆寫繼承規則", "Override Inherited Rule"));
+  t.set_hk_re_when(set("触发条件（when）", "觸發條件（when）", "Condition (when)"));
+  t.set_hk_re_action(set("动作", "動作", "Action"));
+  t.set_hk_re_payload(set("参数", "參數", "Parameter"));
+  t.set_hk_re_accept(set("触发按键（accept）", "觸發按鍵（accept）", "Trigger Key (accept)"));
+  t.set_hk_re_preview(set("YAML 预览：", "YAML 預覽：", "YAML Preview:"));
+  t.set_hk_re_save_draft(set("写入草稿", "寫入草稿", "Apply to Draft"));
+  t.set_hk_dis_title(
+      set("停用继承规则并固定当前生效列表？",
+          "停用繼承規則並固定目前生效清單？",
+          "Disable inherited rule and pin effective list?"));
+  t.set_hk_dis_confirm(
+      set("停用并固定列表", "停用並固定清單", "Disable & Pin List"));
+  t.set_hk_del_title(
+      set("删除这条手写自定义规则？",
+          "刪除這條手寫自訂規則？",
+          "Delete this handwritten custom rule?"));
+  t.set_hk_del_confirm(set("确认删除", "確認刪除", "Confirm Delete"));
+  t.set_hk_conflicts_title(set("当前冲突项", "目前衝突項", "Active Conflicts"));
+  t.set_hk_rec_title(
+      set("上一次多文件部署未正常完成，相关目标文件已锁定保护。",
+          "上一次多檔案部署未正常完成，相關目標檔案已鎖定保護。",
+          "Previous multi-file deployment did not finish cleanly. Affected targets are locked."));
+  t.set_hk_src_changed_title(
+      set("上游源文件已变更，当前固定列表可能已过期。",
+          "上游來源檔案已變更，目前固定清單可能已過期。",
+          "Upstream source file changed; this pinned list may be outdated."));
+  t.set_hk_ownership_title(
+      set("托管快捷键区块在外部被修改，已暂停自动覆盖。",
+          "託管快捷鍵區塊在外部被修改，已暫停自動覆寫。",
+          "Managed shortcut block was modified externally. Automatic overwrite is paused."));
+  t.set_hk_drift_title(
+      set("检测到磁盘外部变更。当前草稿已保留，请重新加载后核对。",
+          "偵測到磁碟外部變更。目前草稿已保留，請重新載入後核對。",
+          "External disk change detected. Your draft is preserved; reload to reconcile."));
 }
 
 std::string LocalizedCloudBannerFooterSummary(SettingsLocale loc,
@@ -1769,6 +2076,1760 @@ std::string LocalizedPluginsStatusText(SettingsLocale loc,
                  "Plugin operation failed.");
 }
 
+namespace {
+
+std::string LocalizedWorkspaceNameList(SettingsLocale loc,
+                                       const std::string& csv);
+
+std::string LocalizedAsciiSwitchValueLabel(SettingsLocale loc,
+                                           std::string_view val) {
+  if (val == "noop")
+    return PickStr(loc, "无操作 (noop)", "無操作 (noop)", "No action (noop)");
+  if (val == "commit_text")
+    return PickStr(loc, "上屏候选项 (commit_text)", "上屏候選項 (commit_text)",
+                   "Commit text (commit_text)");
+  if (val == "commit_code")
+    return PickStr(loc, "上屏编码 (commit_code)", "上屏編碼 (commit_code)",
+                   "Commit code (commit_code)");
+  if (val == "clear")
+    return PickStr(loc, "清空输入 (clear)", "清空輸入 (clear)",
+                   "Clear input (clear)");
+  if (val == "inline_ascii")
+    return PickStr(loc, "临时英文 (inline_ascii)", "暫時英文 (inline_ascii)",
+                   "Inline ASCII (inline_ascii)");
+  if (val == "set_ascii_mode")
+    return PickStr(loc, "切至英文 (set_ascii_mode)",
+                   "切至英文 (set_ascii_mode)",
+                   "Set ASCII (set_ascii_mode)");
+  if (val == "unset_ascii_mode")
+    return PickStr(loc, "切回中文 (unset_ascii_mode)",
+                   "切回中文 (unset_ascii_mode)",
+                   "Set native (unset_ascii_mode)");
+  return std::string(val);
+}
+
+std::vector<const char*> AsciiSwitchValueList(bool for_caps_lock) {
+  if (for_caps_lock)
+    return {"noop", "commit_text", "commit_code", "clear"};
+  return {"noop",         "commit_text",   "commit_code",     "clear",
+          "inline_ascii", "set_ascii_mode", "unset_ascii_mode"};
+}
+
+int AsciiSwitchValueIndex(const std::string& val, bool for_caps_lock) {
+  const auto list = AsciiSwitchValueList(for_caps_lock);
+  for (size_t i = 0; i < list.size(); ++i) {
+    if (val == list[i])
+      return static_cast<int>(i);
+  }
+  return 0;
+}
+
+std::string AsciiSwitchValueAt(int idx, bool for_caps_lock) {
+  const auto list = AsciiSwitchValueList(for_caps_lock);
+  if (idx < 0 || static_cast<size_t>(idx) >= list.size())
+    return "noop";
+  return list[static_cast<size_t>(idx)];
+}
+
+std::vector<const char*> ProcessorActionOptions(const std::string& proc) {
+  if (proc == "selector") {
+    return {"previous_candidate", "next_candidate", "previous_page",
+            "next_page",          "home",           "end",
+            "noop"};
+  }
+  if (proc == "ascii_composer") {
+    return {"commit_raw_input", "commit_raw_input_with_space", "noop"};
+  }
+  if (proc == "editor") {
+    return {"confirm",          "toggle_selection", "commit_comment",
+            "commit_raw_input", "commit_script_text", "commit_composition",
+            "revert",           "back",             "back_syllable",
+            "delete_candidate", "delete",           "cancel",
+            "noop"};
+  }
+  if (proc == "navigator") {
+    return {"rewind",           "forward",           "left_by_char",
+            "right_by_char",    "left_by_syllable",  "right_by_syllable",
+            "left_by_char_no_loop", "right_by_char_no_loop",
+            "left_by_syllable_no_loop", "right_by_syllable_no_loop",
+            "home",             "end",               "noop"};
+  }
+  return {"commit_raw_input", "noop"};
+}
+
+int ProcessorActionIndex(const std::string& proc, const std::string& action) {
+  const auto opts = ProcessorActionOptions(proc);
+  for (size_t i = 0; i < opts.size(); ++i) {
+    if (action == opts[i])
+      return static_cast<int>(i);
+  }
+  return 0;
+}
+
+const char* ShortcutConditionByIndex(int idx) {
+  static const char* const kConds[] = {"predicting", "paging", "has_menu",
+                                       "composing", "always"};
+  if (idx < 0 || idx >= 5)
+    return "has_menu";
+  return kConds[idx];
+}
+
+int ShortcutConditionIndex(ShortcutCondition c) {
+  switch (c) {
+    case ShortcutCondition::kPredicting:
+      return 0;
+    case ShortcutCondition::kPaging:
+      return 1;
+    case ShortcutCondition::kHasMenu:
+      return 2;
+    case ShortcutCondition::kComposing:
+      return 3;
+    case ShortcutCondition::kAlways:
+      return 4;
+    default:
+      return 2;
+  }
+}
+
+ShortcutActionKind ShortcutActionKindByIndex(int idx) {
+  switch (idx) {
+    case 0:
+      return ShortcutActionKind::kSend;
+    case 1:
+      return ShortcutActionKind::kSendSequence;
+    case 2:
+      return ShortcutActionKind::kToggle;
+    case 3:
+      return ShortcutActionKind::kSetOption;
+    case 4:
+      return ShortcutActionKind::kUnsetOption;
+    case 5:
+      return ShortcutActionKind::kSelect;
+    default:
+      return ShortcutActionKind::kSend;
+  }
+}
+
+int ShortcutActionKindIndex(ShortcutActionKind k) {
+  switch (k) {
+    case ShortcutActionKind::kSend:
+      return 0;
+    case ShortcutActionKind::kSendSequence:
+      return 1;
+    case ShortcutActionKind::kToggle:
+      return 2;
+    case ShortcutActionKind::kSetOption:
+      return 3;
+    case ShortcutActionKind::kUnsetOption:
+      return 4;
+    case ShortcutActionKind::kSelect:
+      return 5;
+    default:
+      return 0;
+  }
+}
+
+std::string ShortcutOriginBadge(SettingsLocale loc,
+                                ShortcutOrigin o,
+                                std::string* out_tone) {
+  switch (o) {
+    case ShortcutOrigin::kDefault:
+      if (out_tone)
+        *out_tone = "neutral";
+      return "default.yaml";
+    case ShortcutOrigin::kSchema:
+      if (out_tone)
+        *out_tone = "neutral";
+      return PickStr(loc, "方案", "方案", "Schema");
+    case ShortcutOrigin::kHareManaged:
+      if (out_tone)
+        *out_tone = "accent";
+      return PickStr(loc, "紫毫托管", "紫毫託管", "Hare Managed");
+    case ShortcutOrigin::kUserCustom:
+      if (out_tone)
+        *out_tone = "warn";
+      return PickStr(loc, "用户自定义", "使用者自訂", "User Custom");
+    case ShortcutOrigin::kUnresolved:
+    default:
+      if (out_tone)
+        *out_tone = "warn";
+      return PickStr(loc, "来源未解析", "來源未解析", "Unresolved");
+  }
+}
+
+std::string FormatShortcutActionSummary(const ShortcutAction& a) {
+  if (a.kind == ShortcutActionKind::kUnsupported) {
+    return a.original_payload.empty() ? "unsupported" : a.original_payload;
+  }
+  std::string out = ShortcutActionKindString(a.kind);
+  if (!a.payload.empty()) {
+    out += ": ";
+    out += a.payload;
+  }
+  return out;
+}
+
+std::string FormatShortcutGlobalSummary(SettingsLocale loc,
+                                        const ShortcutsViewState& st) {
+  int eff = 0;
+  int part = 0;
+  int ov = 0;
+  int unav = 0;
+  for (const auto& g : st.global_impacts) {
+    switch (g.kind) {
+      case ShortcutGlobalImpactKind::kEffective:
+        ++eff;
+        break;
+      case ShortcutGlobalImpactKind::kPartiallyEffective:
+        ++part;
+        break;
+      case ShortcutGlobalImpactKind::kOverriddenLocally:
+        ++ov;
+        break;
+      default:
+        ++unav;
+        break;
+    }
+  }
+  std::string out;
+  if (loc == SettingsLocale::kEnUs) {
+    out = "Affects " + std::to_string(eff) + " effective";
+    if (part > 0)
+      out += ", " + std::to_string(part) + " partial";
+    if (ov > 0)
+      out += ", " + std::to_string(ov) + " overridden";
+    if (unav > 0)
+      out += ", " + std::to_string(unav) + " unavailable";
+  } else {
+    out = PickStr(loc, "影响 ", "影響 ", "Affects ") + std::to_string(eff) +
+          PickStr(loc, " 个生效", " 個生效", " effective");
+    if (part > 0)
+      out += " · " + std::to_string(part) +
+             PickStr(loc, " 部分", " 部分", " partial");
+    if (ov > 0)
+      out += " · " + std::to_string(ov) +
+             PickStr(loc, " 已覆盖", " 已覆寫", " overridden");
+    if (unav > 0)
+      out += " · " + std::to_string(unav) +
+             PickStr(loc, " 不可用", " 不可用", " unavailable");
+  }
+  return out;
+}
+
+std::string SelectorLayoutName(int tab) {
+  switch (tab) {
+    case 1:
+      return "linear";
+    case 2:
+      return "vertical";
+    case 3:
+      return "vertical/linear";
+    case 0:
+    default:
+      return "";
+  }
+}
+
+const std::vector<ShortcutRule>& ActiveRulesForScope(
+    const ShortcutsViewState& state) {
+  if (state.scope == ShortcutScope::kGlobal &&
+      !state.global.default_effective_rules.empty()) {
+    return state.global.default_effective_rules;
+  }
+  return state.effective_rules;
+}
+
+const ShortcutRule* FindShortcutRuleById(const ShortcutsViewState& state,
+                                         const std::string& rule_id) {
+  for (const auto& r : state.effective_rules) {
+    if (r.id == rule_id)
+      return &r;
+  }
+  for (const auto& r : state.global.default_effective_rules) {
+    if (r.id == rule_id)
+      return &r;
+  }
+  return nullptr;
+}
+
+int CategoryIndexForConflict(const ShortcutConflict& c) {
+  if (c.code.find("switcher") != std::string::npos ||
+      c.code.find("symbol") != std::string::npos) {
+    return 3;
+  }
+  if (c.code.find("tab") != std::string::npos ||
+      c.code.find("editing") != std::string::npos ||
+      c.code.find("word") != std::string::npos) {
+    return 4;
+  }
+  if (c.code.find("ascii") != std::string::npos ||
+      c.code.find("caps") != std::string::npos) {
+    return 2;
+  }
+  if (c.code.find("page") != std::string::npos ||
+      c.code.find("select_keys") != std::string::npos ||
+      c.code.find("paging") != std::string::npos ||
+      c.code.find("candidate") != std::string::npos) {
+    return 1;
+  }
+  if (c.code.find("switch") != std::string::npos ||
+      c.code.find("punct") != std::string::npos) {
+    return 0;
+  }
+  return 5;
+}
+
+float ShortcutScrollYForFocus(const std::string& focus) {
+  if (focus == "hk-schema-select")
+    return -240.0f;
+  if (focus.rfind("hk-switch-", 0) == 0)
+    return -360.0f;
+  if (focus == "hk-wheel")
+    return -220.0f;
+  if (focus == "hk-rotate-tab" || focus == "hk-select-keys")
+    return -480.0f;
+  if (focus == "hk-ascii-good_old_caps_lock")
+    return -280.0f;
+  return 0.0f;
+}
+
+std::string LocalizedShortcutConflictTitle(SettingsLocale loc,
+                                           const ShortcutConflict& c) {
+  if (c.code == "switcher_vs_symbol" || c.code == "switcher_symbol_conflict") {
+    return PickStr(loc, "选单热键与符号展开键冲突",
+                   "選單熱鍵與符號展開鍵衝突",
+                   "Switcher hotkey conflicts with symbol expand key");
+  }
+  if (c.code == "duplicate_switcher_hotkey") {
+    return PickStr(loc, "选单热键重复", "選單熱鍵重複",
+                   "Duplicate switcher hotkey");
+  }
+  if (c.code == "symbol_key_reserved") {
+    return PickStr(loc, "符号展开键已被其他映射占用",
+                   "符號展開鍵已被其他映射佔用",
+                   "Symbol expand key is reserved by another binding");
+  }
+  if (c.code == "tab_mode_conflict" || c.code == "tab_competition") {
+    return PickStr(loc, "Tab 键在多个模式间冲突",
+                   "Tab 鍵在多個模式間衝突",
+                   "Tab is assigned to multiple modes");
+  }
+  if (c.code == "duplicate_event_condition" || c.code == "rule_shadowed") {
+    return PickStr(loc, "同一条件下的按键规则被覆盖",
+                   "同一條件下的按鍵規則被覆寫",
+                   "Rule shadowed for the same key and condition");
+  }
+  if (c.code == "duplicate_identical_rule") {
+    return PickStr(loc, "同一条件下存在重复规则",
+                   "同一條件下存在重複規則",
+                   "Duplicate identical rule for the same key and condition");
+  }
+  if (c.code == "condition_overlap") {
+    return PickStr(loc, "同一按键在不同条件下重叠",
+                   "同一按鍵在不同條件下重疊",
+                   "Same key bound under overlapping conditions");
+  }
+  if (c.code == "caps_lock_coerced") {
+    return PickStr(loc, "Caps_Lock 值会被 librime 强制转为 clear",
+                   "Caps_Lock 值會被 librime 強制轉為 clear",
+                   "Caps_Lock value is coerced to clear by librime");
+  }
+  if (c.code == "alt_select_keys_too_short") {
+    return PickStr(loc, "自定义选词键少于当前每页候选数",
+                   "自訂選詞鍵少於目前每頁候選數",
+                   "Custom selection keys shorter than page_size");
+  }
+  if (c.code == "alt_select_key_overlap") {
+    return PickStr(loc, "自定义选词键与方案编码字符重叠",
+                   "自訂選詞鍵與方案編碼字元重疊",
+                   "Custom selection key overlaps schema alphabet");
+  }
+  if (c.code == "switcher_vs_binding" || c.code == "symbol_vs_binding" ||
+      c.code == "switcher_preempts_rule") {
+    return PickStr(loc, "全局热键遮蔽了方案按键规则",
+                   "全域熱鍵遮蔽了方案按鍵規則",
+                   "Global hotkey intercepts a schema binding");
+  }
+  if (c.code == "special_trigger_collision" ||
+      c.code == "schema_trigger_overlap" || c.code == "alphabet_overlap") {
+    return PickStr(loc, "与方案特殊触发键重叠",
+                   "與方案特殊觸發鍵重疊",
+                   "Overlaps a schema special trigger key");
+  }
+  return c.code.empty()
+             ? PickStr(loc, "按键冲突", "按鍵衝突", "Key conflict")
+             : c.code;
+}
+
+std::string LocalizedShortcutConflictDetail(SettingsLocale loc,
+                                            const ShortcutConflict& c) {
+  if (c.code == "switcher_vs_symbol" || c.code == "switcher_symbol_conflict") {
+    return PickStr(loc,
+                   "全局选单热键与当前方案的符号展开键相同，请修改其中一项。",
+                   "全域選單熱鍵與目前方案的符號展開鍵相同，請修改其中一項。",
+                   "Global switcher hotkey matches the schema symbol expand key.");
+  }
+  if (c.code == "tab_mode_conflict" || c.code == "tab_competition") {
+    return PickStr(loc,
+                   "按词移动、Tab 翻页与 Tab 轮换候选同时启用，请选择要保留的模式。",
+                   "按詞移動、Tab 翻頁與 Tab 輪換候選同時啟用，請選擇要保留的模式。",
+                   "Word move, Tab paging, and Tab rotation compete; choose which to keep.");
+  }
+  if (c.code == "duplicate_event_condition" || c.code == "rule_shadowed") {
+    return PickStr(loc, "相同按键与触发条件存在多条不同动作，后加载的规则生效。",
+                   "相同按鍵與觸發條件存在多條不同動作，後載入的規則生效。",
+                   "Multiple rules share the same key and condition; the later rule wins.");
+  }
+  if (c.code == "duplicate_identical_rule") {
+    return PickStr(loc, "相同按键与触发条件存在完全相同的重复绑定。",
+                   "相同按鍵與觸發條件存在完全相同的重複綁定。",
+                   "Identical duplicate binding exists for the same key and condition.");
+  }
+  if (c.code == "condition_overlap") {
+    return PickStr(loc,
+                   "同一按键在不同条件下绑定，按优先级 predicting > paging > has_menu > composing > always 生效。",
+                   "同一按鍵在不同條件下綁定，依優先順序 predicting > paging > has_menu > composing > always 生效。",
+                   "Same key uses different conditions; priority order determines the winner.");
+  }
+  if (c.code == "switcher_preempts_rule" || c.code == "switcher_vs_binding") {
+    return PickStr(loc, "全局选单热键优先级高于方案按键绑定，将在运行时先行拦截。",
+                   "全域選單熱鍵優先順序高於方案按鍵綁定，將在執行時先行攔截。",
+                   "Global switcher hotkey runs before key_binder and intercepts this rule.");
+  }
+  if (c.code == "symbol_key_reserved" || c.code == "symbol_vs_binding") {
+    return PickStr(loc, "该按键已被其他映射占用，内置符号展开将自动避让失效。",
+                   "該按鍵已被其他映射佔用，內建符號展開將自動避讓失效。",
+                   "This key is used elsewhere, disabling built-in symbol expansion.");
+  }
+  if (c.code == "caps_lock_coerced") {
+    return PickStr(loc, "Caps_Lock 在运行时会被强制视为 clear，请改选显式合法动作。",
+                   "Caps_Lock 在執行時會被強制視為 clear，請改選明確合法動作。",
+                   "Caps_Lock is coerced to clear at runtime; pick an explicit allowed value.");
+  }
+  if (c.code == "schema_trigger_overlap" || c.code == "alphabet_overlap" ||
+      c.code == "special_trigger_collision") {
+    const std::string p =
+        c.explanation_args.empty() ? "" : c.explanation_args[0];
+    return p.empty()
+               ? PickStr(loc, "该按键与方案特殊触发键或编码字符重叠。",
+                         "該按鍵與方案特殊觸發鍵或編碼字元重疊。",
+                         "Overlaps a schema special trigger key or alphabet character.")
+               : PickStr(loc, "与方案配置项重叠：", "與方案設定項重疊：",
+                         "Overlaps schema setting: ") +
+                     p;
+  }
+  if (c.code == "alt_select_key_overlap") {
+    return PickStr(loc, "自定义选词键与方案编码字母重叠，可能干扰正常输入。",
+                   "自訂選詞鍵與方案編碼字母重疊，可能干擾正常輸入。",
+                   "Custom selection key overlaps schema input characters.");
+  }
+  if (c.code == "duplicate_switcher_hotkey") {
+    return PickStr(loc, "选单热键列表中包含重复项。",
+                   "選單熱鍵清單中包含重複項。",
+                   "Switcher hotkey list contains a duplicate entry.");
+  }
+  return c.condition_text.empty()
+             ? std::string()
+             : PickStr(loc, "触发条件：", "觸發條件：", "Condition: ") +
+                   c.condition_text;
+}
+
+std::string LocalizedShortcutConflictWinner(SettingsLocale loc,
+                                            const ShortcutConflict& c) {
+  if (c.winner_code == "switcher")
+    return PickStr(loc, "优先：选单热键（switcher/hotkeys）",
+                   "優先：選單熱鍵（switcher/hotkeys）",
+                   "Winner: switcher/hotkeys");
+  if (c.winner_code == "selector")
+    return PickStr(loc, "优先：选词器（selector）",
+                   "優先：選詞器（selector）", "Winner: selector");
+  if (c.winner_code == "key_binder")
+    return PickStr(loc, "优先：按键绑定（key_binder）",
+                   "優先：按鍵綁定（key_binder）", "Winner: key_binder");
+  if (c.winner_code == "later_rule")
+    return PickStr(loc, "优先：后加载的规则",
+                   "優先：後載入的規則", "Winner: later rule");
+  if (c.winner_code == "higher_priority_condition")
+    return PickStr(loc, "优先：更高优先级条件",
+                   "優先：更高優先順序條件",
+                   "Winner: higher-priority condition");
+  if (c.winner_code == "clear")
+    return PickStr(loc, "运行时转为：clear",
+                   "執行時轉為：clear", "Coerced to: clear");
+  if (loc == SettingsLocale::kEnUs)
+    return c.winner_description;
+  return {};
+}
+
+std::string LocalizedMissingPresetNote(SettingsLocale loc,
+                                       const ShortcutPresetState& p) {
+  if (!p.missing_items.empty()) {
+    const auto& mi = p.missing_items[0];
+    std::string out =
+        PickStr(loc, "缺少绑定：", "缺少綁定：", "Missing binding: ") +
+        mi.accept + " (" + mi.when + ")";
+    if (p.missing_items.size() > 1u) {
+      const std::string cnt = std::to_string(p.missing_items.size());
+      const std::string more = std::to_string(p.missing_items.size() - 1u);
+      if (loc == SettingsLocale::kZhCn)
+        out += " 等 " + cnt + " 项";
+      else if (loc == SettingsLocale::kZhTw)
+        out += " 等 " + cnt + " 項";
+      else
+        out += " +" + more + " more";
+    }
+    return out;
+  }
+  if (!p.missing_descriptions.empty()) {
+    return (loc == SettingsLocale::kEnUs)
+               ? p.missing_descriptions[0]
+               : PickStr(loc, "部分预设绑定缺失，可点击「补全缺失项」",
+                         "部分預設綁定缺失，可點擊「補全缺失項」",
+                         p.missing_descriptions[0].c_str());
+  }
+  return {};
+}
+
+std::string LocalizedPresetTitle(SettingsLocale loc, ShortcutPresetId id) {
+  switch (id) {
+    case ShortcutPresetId::kPagingMinusEqual:
+      return PickStr(loc, "减号 / 等号翻页 (- / =)",
+                     "減號 / 等號翻頁 (- / =)", "Minus / Equal (- / =)");
+    case ShortcutPresetId::kPagingBrackets:
+      return PickStr(loc, "方括号翻页 ([ / ])",
+                     "方括號翻頁 ([ / ])", "Brackets ([ / ])");
+    case ShortcutPresetId::kPagingCommaPeriod:
+      return PickStr(loc, "逗号 / 句号翻页 (, / .)",
+                     "逗號 / 句號翻頁 (, / .)", "Comma / Period (, / .)");
+    case ShortcutPresetId::kPagingTab:
+      return PickStr(loc, "Tab / Shift+Tab 翻页",
+                     "Tab / Shift+Tab 翻頁", "Tab / Shift+Tab");
+    case ShortcutPresetId::kEmacsEditing:
+      return PickStr(loc, "Emacs 风格编辑", "Emacs 風格編輯",
+                     "Emacs-style editing");
+    case ShortcutPresetId::kMoveByWordWithTab:
+      return PickStr(loc, "Tab 按词移动光标", "Tab 按詞移動游標",
+                     "Move by word with Tab");
+    case ShortcutPresetId::kRotateCandidateWithTab:
+      return PickStr(loc, "Tab 轮换候选", "Tab 輪換候選",
+                     "Rotate candidates with Tab");
+  }
+  return {};
+}
+
+std::string LocalizedPresetSummary(ShortcutPresetId id) {
+  switch (id) {
+    case ShortcutPresetId::kPagingMinusEqual:
+      return "has_menu: - / = → Page_Up / Page_Down";
+    case ShortcutPresetId::kPagingBrackets:
+      return "paging: [ / has_menu: ] → Page_Up / Page_Down";
+    case ShortcutPresetId::kPagingCommaPeriod:
+      return "paging: , / has_menu: . → Page_Up / Page_Down";
+    case ShortcutPresetId::kPagingTab:
+      return "has_menu: Tab / Shift+Tab → Page_Down / Page_Up";
+    case ShortcutPresetId::kEmacsEditing:
+      return "Ctrl+p/n/b/f/a/e/d/h/g";
+    case ShortcutPresetId::kMoveByWordWithTab:
+      return "composing: Tab / Shift+Tab / ISO_Left_Tab";
+    case ShortcutPresetId::kRotateCandidateWithTab:
+      return "selector/*/bindings: Tab / Shift+Tab";
+  }
+  return {};
+}
+
+std::string LocalizedModeLabel(SettingsLocale loc, const std::string& opt) {
+  if (opt == "ascii_punct")
+    return PickStr(loc, "中英文标点切换", "中英文標點切換",
+                   "Chinese / English Punctuation");
+  if (opt == "ascii_mode")
+    return PickStr(loc, "中英文模式", "中英文模式", "Chinese / English Mode");
+  if (opt == "full_shape")
+    return PickStr(loc, "全角 / 半角", "全形 / 半形", "Full / Half Shape");
+  if (opt == "extended_charset" || opt == "charset_filter")
+    return PickStr(loc, "扩展字符集", "擴充字元集", "Extended Charset");
+  if (opt == "conversion")
+    return PickStr(loc, "简繁 / 地区转换", "簡繁 / 地區轉換",
+                   "Script Conversion");
+  if (opt == "simplification" || opt == "traditionalization")
+    return PickStr(loc, "简繁切换", "簡繁切換", "Simplified / Traditional");
+  return opt;
+}
+
+std::string LocalizedAsciiKeyLabel(SettingsLocale loc, const std::string& k) {
+  if (k == "Shift_L")
+    return PickStr(loc, "左 Shift（Shift_L）", "左 Shift（Shift_L）",
+                   "Left Shift (Shift_L)");
+  if (k == "Shift_R")
+    return PickStr(loc, "右 Shift（Shift_R）", "右 Shift（Shift_R）",
+                   "Right Shift (Shift_R)");
+  if (k == "Control_L")
+    return PickStr(loc, "左 Ctrl（Control_L）", "左 Ctrl（Control_L）",
+                   "Left Ctrl (Control_L)");
+  if (k == "Control_R")
+    return PickStr(loc, "右 Ctrl（Control_R）", "右 Ctrl（Control_R）",
+                   "Right Ctrl (Control_R)");
+  if (k == "Caps_Lock")
+    return PickStr(loc, "大写锁定（Caps_Lock）", "大寫鎖定（Caps_Lock）",
+                   "Caps Lock (Caps_Lock)");
+  if (k == "Eisu_toggle")
+    return PickStr(loc, "英数切换（Eisu_toggle）", "英數切換（Eisu_toggle）",
+                   "Eisu Toggle (Eisu_toggle)");
+  return k;
+}
+
+struct ShortcutsRowCaches {
+  std::vector<ShortcutModeRow>* mode_rows = nullptr;
+  std::vector<std::string>* direct_schema_ids = nullptr;
+  std::vector<ShortcutProcessorRow>* selector_rows = nullptr;
+  std::vector<ShortcutProcessorRow>* ascii_binding_rows = nullptr;
+  std::vector<ShortcutProcessorRow>* proc_rows = nullptr;
+  std::vector<ShortcutBindingPairRow>* custom_paging_rows = nullptr;
+  std::vector<ShortcutBindingPairRow>* quick_cand_rows = nullptr;
+  std::vector<ShortcutBindingPairRow>* editing_rows = nullptr;
+};
+
+void PopulateShortcutsUi(SettingsApp& ui,
+                         const ShortcutsViewState& state,
+                         SettingsLocale locale,
+                         bool update_shared_chrome,
+                         bool sync_search_input,
+                         int selector_layout_tab,
+                         int proc_tab,
+                         const std::set<std::string>& expanded_rule_ids,
+                         const std::map<std::string, int>& pending_mode_opts,
+                         ShortcutsRowCaches* caches) {
+  ui.set_shortcuts_loaded(state.loaded);
+  ui.set_shortcuts_loading(state.loading);
+  ui.set_shortcuts_has_schemas(!state.schemas.empty());
+  ui.set_shortcuts_can_apply(state.can_apply);
+  ui.set_shortcuts_sync_generation(static_cast<int>(state.sync_generation));
+  ui.set_shortcuts_scope(static_cast<int>(state.scope));
+  ui.set_shortcuts_active_category(static_cast<int>(state.active_category));
+
+  std::vector<slint::SharedString> schema_labels;
+  std::vector<slint::SharedString> enabled_labels;
+  int sel_idx = 0;
+  for (size_t i = 0; i < state.schemas.size(); ++i) {
+    const auto& s = state.schemas[i];
+    std::string lbl = s.display_name.empty() ? s.schema_id : s.display_name;
+    if (!s.display_name.empty() && s.display_name != s.schema_id)
+      lbl += " (" + s.schema_id + ")";
+    schema_labels.emplace_back(lbl.c_str());
+    enabled_labels.emplace_back(lbl.c_str());
+    if (s.schema_id == state.selected_schema_id)
+      sel_idx = static_cast<int>(i);
+  }
+  ui.set_shortcuts_schema_labels(
+      std::make_shared<slint::VectorModel<slint::SharedString>>(
+          std::move(schema_labels)));
+  ui.set_shortcuts_enabled_schema_labels(
+      std::make_shared<slint::VectorModel<slint::SharedString>>(
+          std::move(enabled_labels)));
+  ui.set_shortcuts_selected_schema_index(sel_idx);
+
+  const ConfigTarget active_target =
+      (state.scope == ShortcutScope::kGlobal)
+          ? ConfigTarget{ConfigTargetKind::kDefault, ""}
+          : ConfigTarget{ConfigTargetKind::kSchema, state.selected_schema_id};
+  ui.set_shortcuts_target_filename(
+      ConfigTargetFilename(active_target).c_str());
+
+  bool no_consumers = false;
+  if (state.scope == ShortcutScope::kGlobal) {
+    ui.set_shortcuts_effective_summary(
+        FormatShortcutGlobalSummary(locale, state).c_str());
+    int eff_cnt = 0;
+    for (const auto& g : state.global_impacts) {
+      if (g.kind == ShortcutGlobalImpactKind::kEffective ||
+          g.kind == ShortcutGlobalImpactKind::kPartiallyEffective) {
+        ++eff_cnt;
+      }
+    }
+    no_consumers = !state.schemas.empty() && eff_cnt == 0;
+  } else {
+    std::string ssum = state.selected_schema_name.empty()
+                           ? state.selected_schema_id
+                           : state.selected_schema_name;
+    if (!ssum.empty()) {
+      ssum += " · " + std::to_string(state.effective_rules.size()) +
+              PickStr(locale, " 条生效规则", " 條生效規則", " rules");
+    }
+    ui.set_shortcuts_effective_summary(ssum.c_str());
+  }
+  ui.set_shortcuts_global_no_consumers(no_consumers);
+
+  // Conflicts & per-category counters
+  std::vector<int> cat_counts(6, 0);
+  std::vector<bool> cat_errs(6, false);
+  std::set<std::string> conflict_rule_ids;
+  int total_conflicts = static_cast<int>(state.conflicts.size());
+  bool any_err = false;
+  std::vector<ShortcutConflictRow> cf_rows;
+  cf_rows.reserve(state.conflicts.size());
+  for (const auto& c : state.conflicts) {
+    const int ci = CategoryIndexForConflict(c);
+    ++cat_counts[ci];
+    if (c.severity == ShortcutConflictSeverity::kError) {
+      cat_errs[ci] = true;
+      any_err = true;
+    }
+    for (const auto& rid : c.rule_ids)
+      conflict_rule_ids.insert(rid);
+
+    ShortcutConflictRow cr{};
+    cr.conflict_id = c.id.c_str();
+    cr.severity = (c.severity == ShortcutConflictSeverity::kError)
+                      ? "error"
+                      : (c.severity == ShortcutConflictSeverity::kReview
+                             ? "warn"
+                             : "info");
+    cr.title = LocalizedShortcutConflictTitle(locale, c).c_str();
+    cr.detail = LocalizedShortcutConflictDetail(locale, c).c_str();
+    cr.event_text = c.normalized_event.c_str();
+    cr.winner_text = LocalizedShortcutConflictWinner(locale, c).c_str();
+    for (const auto& res : c.resolutions) {
+      if (res.kind == ShortcutResolutionKind::kDisableInherited)
+        cr.can_disable_inherited = true;
+      if (res.kind == ShortcutResolutionKind::kRestoreInherited)
+        cr.can_restore_inherited = true;
+      if (res.kind == ShortcutResolutionKind::kKeepTabWord ||
+          res.kind == ShortcutResolutionKind::kKeepTabPaging ||
+          res.kind == ShortcutResolutionKind::kKeepTabRotate) {
+        cr.can_resolve_tab = true;
+      }
+    }
+    cf_rows.push_back(std::move(cr));
+  }
+  ui.set_shortcuts_conflict_count(total_conflicts);
+  ui.set_shortcuts_has_error_conflict(any_err);
+  ui.set_shortcuts_category_conflict_counts(
+      std::make_shared<slint::VectorModel<int>>(std::move(cat_counts)));
+  ui.set_shortcuts_category_has_errors(
+      std::make_shared<slint::VectorModel<bool>>(std::move(cat_errs)));
+  ui.set_shortcuts_conflict_rows(
+      std::make_shared<slint::VectorModel<ShortcutConflictRow>>(
+          std::move(cf_rows)));
+
+  // Banners: recovery, cross-workspace conflict, source_changed, ownership, drift
+  ui.set_shortcuts_recovery_locked(state.recovery_locked);
+  ui.set_shortcuts_recovery_backup_path(
+      WideToUtf8(state.recovery_backup_path).c_str());
+  std::string rec_targets;
+  for (const auto& ts : state.target_statuses) {
+    if (ts.recovery_locked) {
+      if (!rec_targets.empty())
+        rec_targets += ", ";
+      rec_targets += ts.filename;
+    }
+  }
+  ui.set_shortcuts_recovery_targets_text(rec_targets.c_str());
+  ui.set_shortcuts_can_reconcile(!state.active_recovery_groups.empty() ||
+                                 state.recovery_locked);
+
+  bool cross_vis = false;
+  std::string cross_owner;
+  std::string cross_text;
+  bool src_changed = false;
+  bool own_conflict = false;
+  std::string own_file;
+  bool drift_vis = state.user_dir_drifted;
+  std::string drift_file;
+  for (const auto& ts : state.target_statuses) {
+    if (ts.conflict_locked && !cross_vis) {
+      cross_vis = true;
+      cross_owner = ts.conflict_owner;
+      cross_text =
+          ts.filename +
+          PickStr(locale, " 正被其他分区编辑：", " 正被其他分區編輯：",
+                  " is currently locked by: ") +
+          LocalizedWorkspaceNameList(locale, ts.conflict_owner);
+    }
+    if (ts.source_changed)
+      src_changed = true;
+    if (ts.ownership_conflict && !own_conflict) {
+      own_conflict = true;
+      own_file = ts.filename;
+    }
+    if (ts.conflict_reload_required && !drift_vis) {
+      drift_vis = true;
+      drift_file = ts.filename;
+    }
+  }
+  ui.set_shortcuts_cross_conflict_visible(cross_vis);
+  ui.set_shortcuts_cross_conflict_text(cross_text.c_str());
+  ui.set_shortcuts_cross_conflict_owner(cross_owner.c_str());
+  ui.set_shortcuts_source_changed_visible(src_changed);
+  ui.set_shortcuts_ownership_conflict_visible(own_conflict);
+  ui.set_shortcuts_ownership_conflict_file(own_file.c_str());
+  ui.set_shortcuts_drift_visible(drift_vis);
+  ui.set_shortcuts_drift_file(drift_file.c_str());
+
+  const std::string st_text = LocalizedShortcutsStatusText(locale, state);
+  const bool suppress_dup_recovery_banner =
+      state.recovery_locked && state.status_code == "recovery_required";
+  ui.set_shortcuts_status_banner_text(
+      (!suppress_dup_recovery_banner &&
+       (state.status_level == "error" || state.status_level == "recovery"))
+          ? st_text.c_str()
+          : "");
+  ui.set_shortcuts_status_banner_severity(
+      state.status_level.empty() ? "info" : state.status_level.c_str());
+
+  const bool global_writable = !state.recovery_locked && !state.user_dir_drifted;
+  const auto& active_rules = ActiveRulesForScope(state);
+
+  // Helper to find latest active rule matching an action predicate.
+  auto find_rule = [&](const std::function<bool(const ShortcutRule&)>& pred)
+      -> const ShortcutRule* {
+    const ShortcutRule* found = nullptr;
+    for (const auto& r : active_rules) {
+      if (!r.disabled_managed && !r.shadowed && pred(r))
+        found = &r;
+    }
+    return found;
+  };
+
+  auto fill_mode_row = [&](const std::string& row_id,
+                           const std::string& focus_id,
+                           const std::string& title,
+                           const std::string& subtitle,
+                           const std::string& opt_name,
+                           bool is_radio,
+                           const std::vector<std::string>& opts,
+                           const std::vector<std::string>& states,
+                           bool show_bin) -> ShortcutModeRow {
+    ShortcutModeRow row{};
+    row.row_id = row_id.c_str();
+    row.focus_id = focus_id.c_str();
+    row.title = title.c_str();
+    row.subtitle = subtitle.c_str();
+    row.is_radio = is_radio;
+    row.show_binary_mode = show_bin && !is_radio;
+    row.writable = global_writable;
+    std::vector<slint::SharedString> olabels;
+    olabels.emplace_back(
+        PickStr(locale, "循环切换", "循環切換", "Cycle options").c_str());
+    for (size_t i = 0; i < opts.size(); ++i) {
+      std::string lbl = opts[i];
+      if (i < states.size() && !states[i].empty())
+        lbl += " (" + states[i] + ")";
+      olabels.emplace_back(lbl.c_str());
+    }
+    row.option_labels =
+        std::make_shared<slint::VectorModel<slint::SharedString>>(
+            std::move(olabels));
+
+    const ShortcutRule* r = find_rule([&](const ShortcutRule& cand) {
+      if (cand.action.kind == ShortcutActionKind::kToggle ||
+          cand.action.kind == ShortcutActionKind::kSetOption ||
+          cand.action.kind == ShortcutActionKind::kUnsetOption) {
+        if (cand.action.payload == opt_name)
+          return true;
+        if (is_radio) {
+          for (const auto& o : opts) {
+            if (cand.action.payload == o)
+              return true;
+          }
+        }
+      }
+      return false;
+    });
+    if (r) {
+      std::string tone;
+      row.key_text = r->event.canonical.c_str();
+      const auto pair = GetShortcutCompatibilityPair(r->event);
+      if (pair.alternate.has_value())
+        row.compat_key = pair.alternate->canonical.c_str();
+      row.condition_text = ShortcutConditionString(r->condition);
+      row.action_summary = FormatShortcutActionSummary(r->action).c_str();
+      row.origin_badge = ShortcutOriginBadge(locale, r->origin, &tone).c_str();
+      row.origin_tone = tone.c_str();
+      row.overridden = (r->origin == ShortcutOrigin::kHareManaged ||
+                        r->origin == ShortcutOrigin::kUserCustom);
+      if (r->action.kind == ShortcutActionKind::kSetOption)
+        row.binary_mode_index = 1;
+      else if (r->action.kind == ShortcutActionKind::kUnsetOption)
+        row.binary_mode_index = 2;
+      if (is_radio) {
+        for (size_t i = 0; i < opts.size(); ++i) {
+          if (r->action.payload == opts[i]) {
+            row.is_radio_select = true;
+            row.selected_option_index = static_cast<int>(i + 1);
+            break;
+          }
+        }
+      }
+      if (conflict_rule_ids.count(r->id) > 0) {
+        row.conflict_text =
+            PickStr(locale, "存在冲突", "存在衝突", "Conflict").c_str();
+      }
+    } else {
+      row.origin_badge = "";
+      row.origin_tone = "neutral";
+      if (is_radio) {
+        if (auto pit = pending_mode_opts.find(row_id);
+            pit != pending_mode_opts.end() && pit->second >= 0 &&
+            static_cast<size_t>(pit->second) <= opts.size()) {
+          row.selected_option_index = pit->second;
+          row.is_radio_select = (pit->second > 0);
+        }
+      }
+    }
+    return row;
+  };
+
+  // Category 0: Punctuation, Modes, Dynamic Switches, Schema Select
+  ShortcutModeRow punct = fill_mode_row(
+      "punct:ascii_punct", "hk-ascii-punct",
+      PickStr(locale, "中英文标点切换", "中英文標點切換",
+              "Chinese / English Punctuation"),
+      "ascii_punct", "ascii_punct", false, {}, {}, true);
+  ui.set_shortcuts_punct_row(punct);
+
+  std::string paging_sum;
+  int paging_conflicts = 0;
+  for (const auto& p : state.presets) {
+    if (p.id == ShortcutPresetId::kPagingMinusEqual ||
+        p.id == ShortcutPresetId::kPagingBrackets ||
+        p.id == ShortcutPresetId::kPagingCommaPeriod ||
+        p.id == ShortcutPresetId::kPagingTab) {
+      if (p.status == ShortcutPresetStatus::kOn) {
+        if (!paging_sum.empty())
+          paging_sum += " · ";
+        paging_sum += LocalizedPresetTitle(locale, p.id);
+      }
+    }
+  }
+  for (const auto& c : state.conflicts) {
+    if (CategoryIndexForConflict(c) == 1)
+      ++paging_conflicts;
+  }
+  ui.set_shortcuts_paging_quick_summary(
+      paging_sum.empty() ? PickStr(locale, "未启用翻页预设", "未啟用翻頁預設",
+                                   "No paging preset active")
+                               .c_str()
+                         : paging_sum.c_str());
+  ui.set_shortcuts_paging_wheel_on(state.paging_on_scroll);
+  ui.set_shortcuts_paging_quick_conflicts(paging_conflicts);
+
+  std::vector<ShortcutModeRow> mode_rows;
+  mode_rows.push_back(fill_mode_row(
+      "mode:ascii_mode", "hk-switch-ascii_mode",
+      LocalizedModeLabel(locale, "ascii_mode"), "ascii_mode", "ascii_mode",
+      false, {}, {}, true));
+  mode_rows.push_back(fill_mode_row(
+      "mode:full_shape", "hk-switch-full_shape",
+      LocalizedModeLabel(locale, "full_shape"), "full_shape", "full_shape",
+      false, {}, {}, true));
+
+  std::vector<ShortcutModeRow> dyn_rows;
+  for (const auto& sw : state.switches) {
+    const std::string primary_name =
+        !sw.name.empty() ? sw.name : (!sw.options.empty() ? sw.options[0] : "");
+    if (primary_name == "ascii_punct" || primary_name == "ascii_mode" ||
+        primary_name == "full_shape" || primary_name.empty()) {
+      continue;
+    }
+    const bool is_radio =
+        sw.kind == SwitchKind::kRadioOptions || sw.options.size() > 1;
+    std::string title = LocalizedModeLabel(locale, primary_name);
+    if (!sw.states.empty()) {
+      title += " (" + sw.states[0];
+      if (sw.states.size() > 1)
+        title += " / " + sw.states[1];
+      title += ")";
+    }
+    ShortcutModeRow built = fill_mode_row(
+        "switch:" + primary_name, "hk-switch-" + primary_name, title,
+        primary_name, primary_name, is_radio, sw.options, sw.states, !is_radio);
+    const ShortcutSwitchRole role = ClassifySchemaSwitch(sw);
+    if (role == ShortcutSwitchRole::kConversion ||
+        role == ShortcutSwitchRole::kExtendedCharset) {
+      mode_rows.push_back(std::move(built));
+    } else {
+      dyn_rows.push_back(std::move(built));
+    }
+  }
+  if (caches && caches->mode_rows) {
+    caches->mode_rows->clear();
+    caches->mode_rows->insert(caches->mode_rows->end(), mode_rows.begin(),
+                              mode_rows.end());
+    caches->mode_rows->insert(caches->mode_rows->end(), dyn_rows.begin(),
+                              dyn_rows.end());
+    caches->mode_rows->push_back(punct);
+  }
+  ui.set_shortcuts_mode_rows(
+      std::make_shared<slint::VectorModel<ShortcutModeRow>>(
+          std::move(mode_rows)));
+  ui.set_shortcuts_dynamic_switch_rows(
+      std::make_shared<slint::VectorModel<ShortcutModeRow>>(
+          std::move(dyn_rows)));
+
+  const ShortcutRule* next_sr = find_rule([](const ShortcutRule& r) {
+    return r.action.kind == ShortcutActionKind::kSelect &&
+           r.action.payload == ".next";
+  });
+  ui.set_shortcuts_next_schema_key(next_sr ? next_sr->event.canonical.c_str()
+                                           : "");
+  if (next_sr) {
+    std::string tone;
+    ui.set_shortcuts_next_schema_origin(
+        ShortcutOriginBadge(locale, next_sr->origin, &tone).c_str());
+    ui.set_shortcuts_next_schema_overridden(
+        next_sr->origin == ShortcutOrigin::kHareManaged ||
+        next_sr->origin == ShortcutOrigin::kUserCustom);
+  } else {
+    ui.set_shortcuts_next_schema_origin("");
+    ui.set_shortcuts_next_schema_overridden(false);
+  }
+  ui.set_shortcuts_next_schema_writable(global_writable);
+
+  std::vector<ShortcutDirectSchemaRow> direct_rows;
+  if (caches && caches->direct_schema_ids)
+    caches->direct_schema_ids->clear();
+  for (const auto& r : active_rules) {
+    if (r.disabled_managed || r.shadowed)
+      continue;
+    if (r.action.kind == ShortcutActionKind::kSelect &&
+        !r.action.payload.empty() && r.action.payload != ".next") {
+      ShortcutDirectSchemaRow dr{};
+      dr.row_id = r.id.c_str();
+      dr.schema_id = r.action.payload.c_str();
+      dr.schema_name = r.action.payload.c_str();
+      for (const auto& s : state.schemas) {
+        if (s.schema_id == r.action.payload) {
+          dr.schema_name =
+              (s.display_name.empty() ? s.schema_id : s.display_name).c_str();
+          break;
+        }
+      }
+      dr.key_text = r.event.canonical.c_str();
+      dr.condition_text = ShortcutConditionString(r.condition);
+      std::string tone;
+      dr.origin_badge = ShortcutOriginBadge(locale, r.origin, &tone).c_str();
+      dr.writable = global_writable;
+      direct_rows.push_back(std::move(dr));
+    }
+  }
+  if (caches && caches->direct_schema_ids) {
+    for (const auto& s : state.schemas)
+      caches->direct_schema_ids->push_back(s.schema_id);
+  }
+  ui.set_shortcuts_direct_schema_rows(
+      std::make_shared<slint::VectorModel<ShortcutDirectSchemaRow>>(
+          std::move(direct_rows)));
+
+  // Category 1: Candidates & Paging
+  std::vector<ShortcutPresetCardData> paging_presets;
+  std::vector<ShortcutPresetCardData> editing_presets;
+  bool rotate_on = false;
+  int rotate_status = 0;
+  std::string rotate_diff;
+  for (const auto& p : state.presets) {
+    if (p.id == ShortcutPresetId::kRotateCandidateWithTab) {
+      rotate_status = static_cast<int>(p.status);
+      rotate_on = (p.status == ShortcutPresetStatus::kOn);
+      for (size_t i = 0; i < p.layout_diffs.size(); ++i) {
+        if (i > 0)
+          rotate_diff += ", ";
+        rotate_diff += p.layout_diffs[i];
+      }
+      continue;
+    }
+    ShortcutPresetCardData pc{};
+    pc.preset_id = static_cast<int>(p.id);
+    pc.title = LocalizedPresetTitle(locale, p.id).c_str();
+    pc.summary = LocalizedPresetSummary(p.id).c_str();
+    pc.status = static_cast<int>(p.status);
+    pc.writable = global_writable;
+    if (p.id == ShortcutPresetId::kPagingMinusEqual)
+      pc.focus_id = "hk-paging";
+    else if (p.id == ShortcutPresetId::kEmacsEditing)
+      pc.focus_id = "hk-emacs";
+    else if (p.id == ShortcutPresetId::kMoveByWordWithTab)
+      pc.focus_id = "hk-word-tab";
+    const std::string missing_note = LocalizedMissingPresetNote(locale, p);
+    if (!missing_note.empty()) {
+      pc.note = missing_note.c_str();
+    }
+    if (p.id == ShortcutPresetId::kEmacsEditing ||
+        p.id == ShortcutPresetId::kMoveByWordWithTab) {
+      editing_presets.push_back(std::move(pc));
+    } else {
+      paging_presets.push_back(std::move(pc));
+    }
+  }
+  ui.set_shortcuts_paging_presets(
+      std::make_shared<slint::VectorModel<ShortcutPresetCardData>>(
+          std::move(paging_presets)));
+  ui.set_shortcuts_editing_presets(
+      std::make_shared<slint::VectorModel<ShortcutPresetCardData>>(
+          std::move(editing_presets)));
+  ui.set_shortcuts_rotate_tab_enabled(rotate_on);
+  ui.set_shortcuts_rotate_tab_status(rotate_status);
+  ui.set_shortcuts_rotate_tab_diff_text(
+      rotate_diff.empty() ? ""
+                          : (PickStr(locale, "部分布局不一致：",
+                                     "部分版面不一致：", "Layout diffs: ") +
+                             rotate_diff)
+                                .c_str());
+  ui.set_shortcuts_rotate_tab_writable(global_writable);
+
+  ui.set_shortcuts_paging_on_scroll(state.paging_on_scroll);
+  ui.set_shortcuts_paging_on_scroll_overridden(
+      state.global.paging_on_scroll_overridden);
+  ui.set_shortcuts_paging_on_scroll_writable(global_writable);
+
+  auto make_pair_row = [&](const std::string& row_id,
+                           const std::string& title,
+                           const std::string& subtitle,
+                           const ShortcutRule* r,
+                           const std::string& default_action,
+                           bool writable_override) -> ShortcutBindingPairRow {
+    ShortcutBindingPairRow pr{};
+    pr.row_id = row_id.c_str();
+    pr.title = title.c_str();
+    pr.subtitle = subtitle.c_str();
+    pr.action_summary = default_action.c_str();
+    pr.writable = writable_override;
+    if (r) {
+      std::string tone;
+      pr.key_text = r->event.canonical.c_str();
+      pr.condition_index = ShortcutConditionIndex(r->condition);
+      pr.condition_text = ShortcutConditionString(r->condition);
+      pr.action_summary = FormatShortcutActionSummary(r->action).c_str();
+      pr.origin_badge = ShortcutOriginBadge(locale, r->origin, &tone).c_str();
+      pr.origin_tone = tone.c_str();
+      pr.has_override = (r->origin == ShortcutOrigin::kHareManaged ||
+                         r->origin == ShortcutOrigin::kUserCustom);
+      pr.can_remove = pr.has_override;
+      if (conflict_rule_ids.count(r->id) > 0) {
+        pr.conflict_text =
+            PickStr(locale, "存在冲突", "存在衝突", "Conflict").c_str();
+      }
+    } else {
+      pr.condition_index = 2;
+      pr.origin_tone = "neutral";
+    }
+    return pr;
+  };
+
+  std::vector<ShortcutBindingPairRow> custom_paging;
+  custom_paging.push_back(make_pair_row(
+      "paging:prev",
+      PickStr(locale, "自定义上一页", "自訂上一頁", "Custom Previous Page"),
+      "Page_Up",
+      find_rule([](const ShortcutRule& r) {
+        return r.action.kind == ShortcutActionKind::kSend &&
+               r.action.payload == "Page_Up";
+      }),
+      "send: Page_Up", global_writable));
+  custom_paging.push_back(make_pair_row(
+      "paging:next",
+      PickStr(locale, "自定义下一页", "自訂下一頁", "Custom Next Page"),
+      "Page_Down",
+      find_rule([](const ShortcutRule& r) {
+        return r.action.kind == ShortcutActionKind::kSend &&
+               r.action.payload == "Page_Down";
+      }),
+      "send: Page_Down", global_writable));
+  if (caches && caches->custom_paging_rows)
+    *caches->custom_paging_rows = custom_paging;
+  ui.set_shortcuts_custom_paging_rows(
+      std::make_shared<slint::VectorModel<ShortcutBindingPairRow>>(
+          std::move(custom_paging)));
+
+  std::vector<ShortcutBindingPairRow> quick_cands;
+  const char kDefaultSelectKeys[] = "1234567890";
+  const std::string eff_sel = state.alternative_select_keys.empty()
+                                  ? std::string(kDefaultSelectKeys)
+                                  : state.alternative_select_keys;
+  for (int pos = 2; pos <= 3; ++pos) {
+    const bool usable = state.page_size >= pos &&
+                        static_cast<size_t>(pos - 1) < eff_sel.size();
+    const std::string target_key =
+        usable ? std::string(1u, eff_sel[static_cast<size_t>(pos - 1)]) : "";
+    const std::string seq_payload =
+        usable ? ("{" + target_key + "}") : std::string();
+    const ShortcutRule* match =
+        usable ? find_rule([&](const ShortcutRule& r) {
+                   return r.action.kind == ShortcutActionKind::kSendSequence &&
+                          r.action.payload == seq_payload;
+                 })
+               : nullptr;
+    quick_cands.push_back(make_pair_row(
+        "quick:" + std::to_string(pos),
+        pos == 2 ? PickStr(locale, "选中第 2 候选", "選中第 2 候選",
+                           "Select 2nd candidate")
+                 : PickStr(locale, "选中第 3 候选", "選中第 3 候選",
+                           "Select 3rd candidate"),
+        target_key, match,
+        usable ? ("send_sequence: " + seq_payload) : "unavailable",
+        global_writable && usable));
+  }
+  if (caches && caches->quick_cand_rows)
+    *caches->quick_cand_rows = quick_cands;
+  ui.set_shortcuts_quick_cand_rows(
+      std::make_shared<slint::VectorModel<ShortcutBindingPairRow>>(
+          std::move(quick_cands)));
+
+  // Selector layout bindings filtered by selector_layout_tab
+  const std::string sel_lay = SelectorLayoutName(selector_layout_tab);
+  std::vector<ShortcutProcessorRow> sel_rows;
+  for (const auto& b : state.selector_bindings) {
+    if (b.layout != sel_lay)
+      continue;
+    ShortcutProcessorRow pr{};
+    pr.row_id = b.id.c_str();
+    pr.processor = b.processor.c_str();
+    pr.layout = b.layout.c_str();
+    pr.key_text = b.key.canonical.c_str();
+    pr.action = b.action.c_str();
+    pr.action_index = ProcessorActionIndex(b.processor, b.action);
+    std::string tone;
+    pr.origin_badge = ShortcutOriginBadge(locale, b.origin, &tone).c_str();
+    pr.overridden = b.overridden;
+    pr.writable = b.writable && global_writable;
+    sel_rows.push_back(std::move(pr));
+  }
+  if (caches && caches->selector_rows)
+    *caches->selector_rows = sel_rows;
+  ui.set_shortcuts_selector_rows(
+      std::make_shared<slint::VectorModel<ShortcutProcessorRow>>(
+          std::move(sel_rows)));
+
+  // Alternative select keys & keycaps
+  ui.set_shortcuts_alt_select_keys_text(state.alternative_select_keys.c_str());
+  ui.set_shortcuts_alt_select_keys_overridden(
+      !state.alternative_select_keys.empty());
+  ui.set_shortcuts_alt_select_keys_writable(global_writable);
+  std::vector<ShortcutAltKeyCap> caps;
+  if (!state.alternative_select_keys.empty()) {
+    std::set<char> seen;
+    for (size_t i = 0; i < state.alternative_select_keys.size(); ++i) {
+      const char ch = state.alternative_select_keys[i];
+      ShortcutAltKeyCap cap{};
+      cap.position = static_cast<int>(i + 1);
+      cap.key_char = std::string(1u, ch).c_str();
+      cap.has_warning = !seen.insert(ch).second ||
+                        static_cast<int>(state.alternative_select_keys.size()) <
+                            state.page_size;
+      caps.push_back(std::move(cap));
+    }
+  }
+  ui.set_shortcuts_alt_select_key_caps(
+      std::make_shared<slint::VectorModel<ShortcutAltKeyCap>>(std::move(caps)));
+  std::string labels_txt;
+  for (size_t i = 0; i < state.alternative_select_labels.size(); ++i) {
+    if (i > 0)
+      labels_txt += " ";
+    labels_txt += state.alternative_select_labels[i];
+  }
+  ui.set_shortcuts_alt_select_labels_text(labels_txt.c_str());
+
+  // Category 2: ASCII Composer
+  ui.set_shortcuts_ascii_local_pinned(state.has_local_ascii_switch_map);
+  ui.set_shortcuts_ascii_writable(global_writable);
+  auto make_ascii_row = [&](const std::string& k) -> ShortcutAsciiKeyRow {
+    const bool is_caps = (k == "Caps_Lock");
+    ShortcutAsciiKeyRow ar{};
+    ar.key_name = k.c_str();
+    ar.focus_id = ("hk-ascii-" + k).c_str();
+    ar.label = LocalizedAsciiKeyLabel(locale, k).c_str();
+    std::string val = "noop";
+    if (auto it = state.ascii_switch_keys.find(k);
+        it != state.ascii_switch_keys.end()) {
+      val = it->second;
+    }
+    ar.coerced_warning = is_caps && IsCapsLockCoercedValue(val);
+    std::vector<slint::SharedString> vlabels;
+    for (const char* v : AsciiSwitchValueList(is_caps)) {
+      vlabels.emplace_back(LocalizedAsciiSwitchValueLabel(locale, v).c_str());
+    }
+    if (ar.coerced_warning) {
+      ar.value_index = static_cast<int>(vlabels.size());
+      const std::string legacy_lbl =
+          val + PickStr(locale, "（运行时强转为 clear）",
+                        "（執行時強制轉為 clear）", " (→ clear)");
+      vlabels.emplace_back(legacy_lbl.c_str());
+    } else {
+      ar.value_index = AsciiSwitchValueIndex(val, is_caps);
+    }
+    ar.value_labels = std::make_shared<slint::VectorModel<slint::SharedString>>(
+        std::move(vlabels));
+    ar.origin_badge =
+        state.has_local_ascii_switch_map
+            ? PickStr(locale, "已本地固定", "已本機固定", "Pinned").c_str()
+            : "default.yaml";
+    ar.origin_tone = state.has_local_ascii_switch_map ? "accent" : "neutral";
+    ar.writable = global_writable;
+    return ar;
+  };
+  std::vector<ShortcutAsciiKeyRow> primary_ascii;
+  for (const char* k : {"Shift_L", "Shift_R", "Control_L", "Control_R",
+                        "Caps_Lock", "Eisu_toggle"}) {
+    primary_ascii.push_back(make_ascii_row(k));
+  }
+  ui.set_shortcuts_ascii_primary_keys(
+      std::make_shared<slint::VectorModel<ShortcutAsciiKeyRow>>(
+          std::move(primary_ascii)));
+
+  std::vector<ShortcutAsciiKeyRow> adv_ascii;
+  for (const auto& [k, _] : state.ascii_switch_keys) {
+    if (k == "Shift_L" || k == "Shift_R" || k == "Control_L" ||
+        k == "Control_R" || k == "Caps_Lock" || k == "Eisu_toggle") {
+      continue;
+    }
+    adv_ascii.push_back(make_ascii_row(k));
+  }
+  if (adv_ascii.empty()) {
+    adv_ascii.push_back(make_ascii_row("Alt_L"));
+    adv_ascii.push_back(make_ascii_row("Super_L"));
+  }
+  ui.set_shortcuts_ascii_advanced_keys(
+      std::make_shared<slint::VectorModel<ShortcutAsciiKeyRow>>(
+          std::move(adv_ascii)));
+
+  std::vector<ShortcutAsciiFlagRow> flags;
+  auto push_flag = [&](const char* name, const std::string& label,
+                       const std::string& help, bool val) {
+    ShortcutAsciiFlagRow fl{};
+    fl.flag_name = name;
+    fl.focus_id = (std::string("hk-ascii-") + name).c_str();
+    fl.label = label.c_str();
+    fl.yaml_path = (std::string("ascii_composer/") + name).c_str();
+    fl.help = help.c_str();
+    fl.checked = val;
+    fl.overridden = false;
+    fl.writable = global_writable;
+    flags.push_back(std::move(fl));
+  };
+  push_flag("good_old_caps_lock",
+            PickStr(locale, "经典 Caps Lock 行为", "經典 Caps Lock 行為",
+                    "Classic Caps Lock behavior"),
+            PickStr(locale, "切换大写锁定时保留输入法中英状态逻辑。",
+                    "切換大寫鎖定時保留輸入法中英狀態邏輯。",
+                    "Preserves classic Caps Lock switching semantics."),
+            state.ascii_good_old_caps_lock);
+  push_flag("inline_uppercase",
+            PickStr(locale, "大写字母内联英文", "大寫字母內聯英文",
+                    "Inline uppercase ASCII"),
+            PickStr(locale, "输入大写字母时临时切入英文内联模式。",
+                    "輸入大寫字母時暫時切入英文內聯模式。",
+                    "Switches to inline ASCII when typing uppercase letters."),
+            state.ascii_inline_uppercase);
+  push_flag("inline_keypad",
+            PickStr(locale, "小键盘内联输入", "數字鍵盤內聯輸入",
+                    "Inline keypad input"),
+            PickStr(locale, "小键盘按键以临时内联模式输入。",
+                    "數字鍵盤按鍵以暫時內聯模式輸入。",
+                    "Handles keypad input in temporary inline mode."),
+            state.ascii_inline_keypad);
+  ui.set_shortcuts_ascii_flags(
+      std::make_shared<slint::VectorModel<ShortcutAsciiFlagRow>>(
+          std::move(flags)));
+
+  std::vector<ShortcutProcessorRow> ab_rows;
+  for (const auto& b : state.ascii_composer_bindings) {
+    ShortcutProcessorRow pr{};
+    pr.row_id = b.id.c_str();
+    pr.processor = b.processor.c_str();
+    pr.layout = b.layout.c_str();
+    pr.key_text = b.key.canonical.c_str();
+    pr.action = b.action.c_str();
+    pr.action_index = ProcessorActionIndex(b.processor, b.action);
+    std::string tone;
+    pr.origin_badge = ShortcutOriginBadge(locale, b.origin, &tone).c_str();
+    pr.overridden = b.overridden;
+    pr.writable = b.writable && global_writable;
+    ab_rows.push_back(std::move(pr));
+  }
+  if (caches && caches->ascii_binding_rows)
+    *caches->ascii_binding_rows = ab_rows;
+  ui.set_shortcuts_ascii_binding_rows(
+      std::make_shared<slint::VectorModel<ShortcutProcessorRow>>(
+          std::move(ab_rows)));
+
+  // Category 3: Switcher Hotkeys & Symbol Expand Key
+  std::vector<ShortcutSwitcherChip> sw_chips;
+  for (size_t i = 0; i < state.switcher_hotkeys.size(); ++i) {
+    const auto& hk = state.switcher_hotkeys[i];
+    ShortcutSwitcherChip ch{};
+    ch.index = static_cast<int>(i);
+    ch.key_text = hk.c_str();
+    if (state.symbol_snapshot.enabled && state.symbol_snapshot.expand_key == hk)
+      ch.has_conflict = true;
+    for (const auto& c : state.conflicts) {
+      if (CategoryIndexForConflict(c) == 3 && c.normalized_event == hk) {
+        ch.has_conflict = true;
+        break;
+      }
+    }
+    sw_chips.push_back(std::move(ch));
+  }
+  ui.set_shortcuts_switcher_chips(
+      std::make_shared<slint::VectorModel<ShortcutSwitcherChip>>(
+          std::move(sw_chips)));
+  ui.set_shortcuts_switcher_overridden(state.global.switcher_overridden);
+  ui.set_shortcuts_switcher_writable(global_writable);
+
+  const bool sym_en = state.symbol_snapshot.enabled;
+  const bool sym_wr =
+      sym_en &&
+      state.symbol_snapshot.ownership == SymbolOwnershipStatus::kManaged &&
+      state.symbol_snapshot.modules_present && global_writable;
+  ui.set_shortcuts_symbol_enabled(sym_en);
+  ui.set_shortcuts_symbol_writable(sym_wr);
+  ui.set_shortcuts_symbol_ownership_readonly(
+      sym_en &&
+      state.symbol_snapshot.ownership != SymbolOwnershipStatus::kManaged);
+  ui.set_shortcuts_symbol_current_key(
+      state.symbol_snapshot.expand_key.empty()
+          ? "F8"
+          : state.symbol_snapshot.expand_key.c_str());
+  ui.set_shortcuts_symbol_status_badge(
+      SymbolOwnershipBadge(locale, state.symbol_snapshot.ownership, sym_en)
+          .c_str());
+  ui.set_shortcuts_symbol_diagnostic(
+      state.symbol_snapshot.diagnostic.c_str());
+  ui.set_shortcuts_symbol_target_file(
+      state.selected_schema_id.empty()
+          ? ""
+          : (state.selected_schema_id + ".custom.yaml").c_str());
+
+  std::vector<ShortcutSymbolKeyOption> sym_opts;
+  for (const char* k : {"F6", "F7", "F8", "F9"}) {
+    ShortcutSymbolKeyOption opt{};
+    opt.key_text = k;
+    opt.selected = (state.symbol_snapshot.expand_key == k);
+    bool conf = false;
+    for (const auto& hk : state.switcher_hotkeys) {
+      if (hk == k) {
+        conf = true;
+        opt.detail = PickStr(locale, "与选单快捷键冲突", "與選單快速鍵衝突",
+                             "Conflicts with switcher hotkey")
+                         .c_str();
+        break;
+      }
+    }
+    opt.has_conflict = conf;
+    opt.label = (std::string(k) +
+                 (conf ? PickStr(locale, "（存在冲突）", "（存在衝突）",
+                                 " (conflict)")
+                       : ""))
+                    .c_str();
+    sym_opts.push_back(std::move(opt));
+  }
+  ui.set_shortcuts_symbol_key_options(
+      std::make_shared<slint::VectorModel<ShortcutSymbolKeyOption>>(
+          std::move(sym_opts)));
+
+  // Category 4: Editing & Navigation
+  bool tab_cf = false;
+  std::string tab_cf_text;
+  std::string tab_cf_id;
+  for (const auto& c : state.conflicts) {
+    if ((c.code == "tab_mode_conflict" || c.code == "tab_competition") &&
+        CanonicalizeConfigTargetSchemaId(c.schema_id) ==
+            CanonicalizeConfigTargetSchemaId(state.selected_schema_id)) {
+      tab_cf = true;
+      tab_cf_id = c.id;
+      tab_cf_text = LocalizedShortcutConflictTitle(locale, c);
+      break;
+    }
+  }
+  ui.set_shortcuts_tab_conflict_visible(tab_cf);
+  ui.set_shortcuts_tab_conflict_text(tab_cf_text.c_str());
+  ui.set_shortcuts_tab_conflict_id(tab_cf_id.c_str());
+
+  std::vector<ShortcutBindingPairRow> edit_rows;
+  edit_rows.push_back(make_pair_row(
+      "edit:cancel",
+      PickStr(locale, "撤销输入", "撤銷輸入", "Cancel composition"), "Escape",
+      find_rule([](const ShortcutRule& r) {
+        return r.action.kind == ShortcutActionKind::kSend &&
+               r.action.payload == "Escape";
+      }),
+      "send: Escape", global_writable));
+  edit_rows.push_back(make_pair_row(
+      "edit:clear_word",
+      PickStr(locale, "按词删除", "按詞刪除", "Delete word"),
+      "Control+BackSpace",
+      find_rule([](const ShortcutRule& r) {
+        return r.action.kind == ShortcutActionKind::kSend &&
+               r.action.payload == "Control+BackSpace";
+      }),
+      "send: Control+BackSpace", global_writable));
+  if (caches && caches->editing_rows)
+    *caches->editing_rows = edit_rows;
+  ui.set_shortcuts_editing_action_rows(
+      std::make_shared<slint::VectorModel<ShortcutBindingPairRow>>(
+          std::move(edit_rows)));
+
+  ui.set_shortcuts_chord_present(!state.chord_bindings.empty());
+  const std::vector<ShortcutProcessorBinding>* proc_src = &state.editor_bindings;
+  std::string nav_lay;
+  if (proc_tab == 1) {
+    proc_src = &state.navigator_bindings;
+    nav_lay = "";
+  } else if (proc_tab == 2) {
+    proc_src = &state.navigator_bindings;
+    nav_lay = "vertical";
+  } else if (proc_tab == 3) {
+    proc_src = &state.chord_bindings;
+  }
+  std::vector<ShortcutProcessorRow> proc_rows;
+  for (const auto& b : *proc_src) {
+    if ((proc_tab == 1 || proc_tab == 2) && b.layout != nav_lay)
+      continue;
+    ShortcutProcessorRow pr{};
+    pr.row_id = b.id.c_str();
+    pr.processor = b.processor.c_str();
+    pr.layout = b.layout.c_str();
+    pr.key_text = b.key.canonical.c_str();
+    pr.action = b.action.c_str();
+    pr.action_index = ProcessorActionIndex(b.processor, b.action);
+    std::string tone;
+    pr.origin_badge = ShortcutOriginBadge(locale, b.origin, &tone).c_str();
+    pr.overridden = b.overridden;
+    pr.writable = b.writable && global_writable;
+    proc_rows.push_back(std::move(pr));
+  }
+  if (caches && caches->proc_rows)
+    *caches->proc_rows = proc_rows;
+  ui.set_shortcuts_proc_rows(
+      std::make_shared<slint::VectorModel<ShortcutProcessorRow>>(
+          std::move(proc_rows)));
+
+  std::vector<ShortcutReadonlyExtRow> ext_rows;
+  for (const auto& ex : state.readonly_extensions) {
+    ShortcutReadonlyExtRow er{};
+    er.config_path = ex.config_path.c_str();
+    er.summary = ex.summary.c_str();
+    std::string preview;
+    for (size_t i = 0; i < ex.entries.size() && i < 6; ++i) {
+      if (i > 0)
+        preview += " · ";
+      preview += ex.entries[i].first + "=" + ex.entries[i].second;
+    }
+    er.entries_preview = preview.c_str();
+    er.target_kind = 1;
+    er.target_schema_id = state.selected_schema_id.c_str();
+    ext_rows.push_back(std::move(er));
+  }
+  ui.set_shortcuts_readonly_ext_rows(
+      std::make_shared<slint::VectorModel<ShortcutReadonlyExtRow>>(
+          std::move(ext_rows)));
+
+  // Category 5: All Rules
+  if (sync_search_input) {
+    ui.set_shortcuts_rule_search_query(state.search_query.c_str());
+  }
+  ui.set_shortcuts_rule_filter(static_cast<int>(state.rule_filter));
+  std::vector<int> flt_counts(7, 0);
+  flt_counts[0] = static_cast<int>(state.effective_rules.size());
+  for (const auto& r : state.effective_rules) {
+    if (conflict_rule_ids.count(r.id) > 0)
+      ++flt_counts[1];
+    if (r.origin == ShortcutOrigin::kHareManaged)
+      ++flt_counts[2];
+    if (r.origin == ShortcutOrigin::kUserCustom)
+      ++flt_counts[3];
+    if (r.origin == ShortcutOrigin::kDefault ||
+        r.origin == ShortcutOrigin::kSchema)
+      ++flt_counts[4];
+    if (r.shadowed)
+      ++flt_counts[5];
+    if (r.unsupported || r.origin == ShortcutOrigin::kUnresolved)
+      ++flt_counts[6];
+  }
+  ui.set_shortcuts_rule_filter_counts(
+      std::make_shared<slint::VectorModel<int>>(std::move(flt_counts)));
+
+  std::vector<ShortcutRuleRow> rule_rows;
+  rule_rows.reserve(state.filtered_rules.size());
+  for (const auto& r : state.filtered_rules) {
+    ShortcutRuleRow rr{};
+    rr.rule_id = r.id.c_str();
+    rr.key_text = r.event.canonical.c_str();
+    const auto pair = GetShortcutCompatibilityPair(r.event);
+    if (pair.alternate.has_value())
+      rr.compat_badge = ("+ " + pair.alternate->canonical).c_str();
+    rr.condition_text = ShortcutConditionString(r.condition);
+    rr.action_summary = FormatShortcutActionSummary(r.action).c_str();
+    std::string tone;
+    rr.origin_badge = ShortcutOriginBadge(locale, r.origin, &tone).c_str();
+    rr.origin_tone = tone.c_str();
+    rr.source_path = r.source_path.c_str();
+    if (r.disabled_managed) {
+      rr.kind = 3;
+      rr.status_badge =
+          PickStr(locale, "已停用", "已停用", "Disabled").c_str();
+      rr.status_tone = "neutral";
+      rr.can_restore = true;
+    } else if (r.unsupported || r.origin == ShortcutOrigin::kUnresolved) {
+      rr.kind = 4;
+      rr.status_badge =
+          PickStr(locale, "不支持", "不支援", "Unsupported").c_str();
+      rr.status_tone = "warn";
+    } else if (r.origin == ShortcutOrigin::kHareManaged) {
+      rr.kind = 1;
+      rr.status_badge =
+          r.shadowed ? PickStr(locale, "被遮蔽", "被遮蔽", "Shadowed").c_str()
+                     : PickStr(locale, "生效中", "生效中", "Active").c_str();
+      rr.status_tone = r.shadowed ? "warn" : "ok";
+    } else if (r.origin == ShortcutOrigin::kUserCustom) {
+      rr.kind = 2;
+      rr.status_badge =
+          r.shadowed ? PickStr(locale, "被遮蔽", "被遮蔽", "Shadowed").c_str()
+                     : PickStr(locale, "生效中", "生效中", "Active").c_str();
+      rr.status_tone = r.shadowed ? "warn" : "ok";
+    } else {
+      rr.kind = 0;
+      rr.status_badge =
+          r.shadowed ? PickStr(locale, "被遮蔽", "被遮蔽", "Shadowed").c_str()
+                     : PickStr(locale, "生效中", "生效中", "Active").c_str();
+      rr.status_tone = r.shadowed ? "warn" : "ok";
+    }
+    if (conflict_rule_ids.count(r.id) > 0) {
+      rr.conflict_badge =
+          PickStr(locale, "冲突", "衝突", "Conflict").c_str();
+    }
+    std::string detail;
+    if (!r.source_path.empty()) {
+      detail = PickStr(locale, "来源文件：", "來源檔案：", "Source: ") +
+               r.source_path;
+    }
+    if (!r.preset_origin.empty()) {
+      if (!detail.empty())
+        detail += " · ";
+      detail += PickStr(locale, "预设：", "預設：", "Preset: ") +
+                r.preset_origin;
+    }
+    if (!r.raw_yaml.empty()) {
+      if (!detail.empty())
+        detail += "\n";
+      detail += r.raw_yaml;
+    } else if (!r.readonly_reason.empty()) {
+      if (!detail.empty())
+        detail += "\n";
+      detail += r.readonly_reason;
+    }
+    if (detail.empty()) {
+      detail = PickStr(locale, "规则 ID：", "規則 ID：", "Rule ID: ") + r.id;
+    }
+    rr.detail_text = detail.c_str();
+    rr.expanded = expanded_rule_ids.count(r.id) > 0;
+    rr.writable = r.writable && global_writable;
+    rr.adv_target_kind =
+        (r.original_target.kind == ConfigTargetKind::kDefault) ? 0 : 1;
+    rr.adv_target_schema_id = r.original_target.schema_id.c_str();
+    rule_rows.push_back(std::move(rr));
+  }
+  ui.set_shortcuts_rule_rows(
+      std::make_shared<slint::VectorModel<ShortcutRuleRow>>(
+          std::move(rule_rows)));
+
+  // Pending dirty targets strip
+  std::vector<ShortcutDirtyTargetChip> dt_chips;
+  for (const auto& dt : state.dirty_targets) {
+    ShortcutDirtyTargetChip ch{};
+    ch.target_kind = static_cast<int>(dt.target.kind);
+    ch.schema_id = dt.target.schema_id.c_str();
+    ch.filename = dt.filename.c_str();
+    ch.mutation_count = static_cast<int>(dt.mutation_count);
+    dt_chips.push_back(std::move(ch));
+  }
+  ui.set_shortcuts_dirty_targets(
+      std::make_shared<slint::VectorModel<ShortcutDirtyTargetChip>>(
+          std::move(dt_chips)));
+
+  if (update_shared_chrome) {
+    ui.set_banner_visible(false);
+    ui.set_footer_status(st_text.c_str());
+    ui.set_footer_status_level(state.status_level.c_str());
+  }
+}
+
+}  // namespace
+
+std::string LocalizedShortcutsStatusText(SettingsLocale loc,
+                                         const ShortcutsViewState& state) {
+  const std::string& code = state.status_code;
+  if (code.empty())
+    return {};
+  if (code == "busy_load")
+    return PickStr(loc, "正在加载快捷键配置…", "正在載入快捷鍵設定…",
+                   "Loading shortcuts…");
+  if (code == "busy_apply")
+    return PickStr(loc, "正在保存并部署快捷键修改…",
+                   "正在儲存並部署快捷鍵變更…",
+                   "Saving and deploying shortcut changes…");
+  if (code == "ok" || code == "unchanged")
+    return PickStr(loc, "快捷键配置已部署。", "快捷鍵設定已部署。",
+                   "Shortcuts deployed.");
+  if (code == "saved_pending_reload")
+    return PickStr(loc, "配置已写入磁盘，下次启动输入法时生效。",
+                   "設定已寫入磁碟，下次啟動輸入法時生效。",
+                   "Saved to disk; applies on next IME start.");
+  if (code == "reload_failed")
+    return PickStr(loc, "配置已写入，但通知服务重载失败。",
+                   "設定已寫入，但通知服務重載失敗。",
+                   "Saved, but notifying HareServer to reload failed.");
+  if (code == "recovery_required" || code == "batch_reconcile_required")
+    return PickStr(loc, "上一次多文件部署未完成，请核对备份并解锁。",
+                   "上一次多檔案部署未完成，請核對備份並解鎖。",
+                   "Previous batch deployment incomplete; verify backups to unlock.");
+  if (code == "draft_conflict" || code == "conflict")
+    return PickStr(loc, "目标文件正被其他分区占用或已在外变更。",
+                   "目標檔案正被其他分區佔用或已在外部變更。",
+                   "Target file is locked by another draft or changed externally.");
+  if (code == "user_dir_changed")
+    return PickStr(loc, "用户目录已在外部变更，请重新打开设置。",
+                   "使用者目錄已在外部變更，請重新開啟設定。",
+                   "User directory changed externally; reopen Settings.");
+  if (code == "busy_deferred")
+    return PickStr(loc, "正在等待其他任务完成，稍后自动刷新。",
+                   "正在等待其他任務完成，稍後自動重新整理。",
+                   "Deferred refresh until current task completes.");
+  if (code == "invalid_hotkey_count")
+    return PickStr(loc, "选单热键须保留 1–8 项。",
+                   "選單熱鍵須保留 1–8 項。",
+                   "Switcher hotkeys must contain 1–8 entries.");
+  if (code == "invalid_key" || code == "unsupported_key")
+    return PickStr(loc, "按键名称无效或暂不支持。",
+                   "按鍵名稱無效或暫不支援。",
+                   "Invalid or unsupported key specification.");
+  if (code == "alt_select_keys_too_short")
+    return PickStr(loc, "自定义选词键长度须大于等于当前每页候选数。",
+                   "自訂選詞鍵長度須大於等於目前每頁候選數。",
+                   "Custom selection keys must be at least page_size characters.");
+  if (code == "symbol_readonly")
+    return PickStr(loc, "请先在「插件与开关」中启用符号候选功能。",
+                   "請先在「外掛與開關」中啟用符號候選功能。",
+                   "Enable symbol expansion in Plugins & Switches first.");
+  if (code == "deploy_failed_rolled_back")
+    return PickStr(loc, "部署失败，已自动回滚修改。",
+                   "部署失敗，已自動復原變更。",
+                   "Deployment failed; changes were rolled back.");
+  return state.diagnostic.empty()
+             ? PickStr(loc, "快捷键操作失败。", "快捷鍵操作失敗。",
+                       "Shortcuts operation failed.")
+             : state.diagnostic;
+}
+
+void ApplyShortcutsStateToUi(SettingsApp& ui,
+                             const ShortcutsViewState& state,
+                             SettingsLocale locale,
+                             bool update_shared_chrome,
+                             bool sync_search_input) {
+  std::set<std::string> empty_expanded;
+  std::map<std::string, int> empty_mode_opts;
+  PopulateShortcutsUi(ui, state, locale, update_shared_chrome,
+                      sync_search_input, 0, 0, empty_expanded, empty_mode_opts,
+                      nullptr);
+}
+
 std::string LocalizedDirtySectionList(SettingsLocale loc,
                                       const std::set<SettingsSection>& dirty) {
   std::string out;
@@ -1996,12 +4057,28 @@ void ApplySchemasStateToUi(SettingsApp& ui,
         !state.hotkey_error_detail.empty()) {
       err += " (" + state.hotkey_error_detail + ")";
     }
-    ui.set_schemas_hotkey_error(err.c_str());
+    ui.set_schemas_hotkey_warning(err.c_str());
+    ui.set_schemas_hotkey_warning_error(state.hotkey_error_code ==
+                                        "key_conflict");
   } else {
-    ui.set_schemas_hotkey_error("");
+    ui.set_schemas_hotkey_warning("");
+    ui.set_schemas_hotkey_warning_error(false);
   }
 
   ui.set_schemas_page_size(state.page_size);
+  if (!state.alt_keys_error_schema.empty()) {
+    std::string aerr =
+        state.alt_keys_error_schema +
+        PickStr(locale, " 需要至少 ", " 需要至少 ", " requires at least ") +
+        std::to_string(state.alt_keys_required_len) +
+        PickStr(locale, " 个选词键（当前 ", " 個選詞鍵（目前 ",
+                " selection keys (currently ") +
+        std::to_string(state.alt_keys_actual_len) +
+        PickStr(locale, " 个）。", " 個）。", ").");
+    ui.set_schemas_alt_keys_error(aerr.c_str());
+  } else {
+    ui.set_schemas_alt_keys_error("");
+  }
   std::vector<PageSizeOverrideRow> ov_rows;
   ov_rows.reserve(state.page_size_overrides.size());
   for (const auto& ov : state.page_size_overrides) {
@@ -2097,10 +4174,13 @@ void ApplyPluginsStateToUi(SettingsApp& ui,
   ui.set_plugins_symbols_conflict_locked(state.symbols_readonly_by_conflict);
   ui.set_plugins_symbols_conflict_owner(state.symbols_conflict_owner.c_str());
   ui.set_plugins_symbols_enabled(state.symbols_enabled);
-  ui.set_plugins_symbols_key_index(SymbolKeyToIndex(state.symbols_expand_key));
   ui.set_plugins_symbols_key_label(state.symbols_expand_key.c_str());
   ui.set_plugins_symbols_key_conflict(
       state.symbols_key_conflict_reason.c_str());
+  ui.set_plugins_symbols_needs_initial_key_confirm(
+      state.symbols_needs_initial_key_confirm);
+  ui.set_plugins_symbols_recommended_key(
+      state.symbols_recommended_initial_key.c_str());
   ui.set_plugins_symbols_ownership_badge(
       SymbolOwnershipBadge(locale, state.symbol_snapshot.ownership,
                            state.symbols_enabled)
@@ -3025,8 +5105,8 @@ void LocalizeDescriptorLabelAndHelp(const SettingDescriptor& d,
        "前往「方案與部署」啟用或排序方案。", "Enabled Schemas & Order",
        "Enable, reorder, or redeploy input schemas in Schemas & Deployment."},
       {"nav.schemas.hotkeys", "方案切換快捷鍵",
-       "前往「方案與部署」編輯選單快捷鍵。", "Schema Switcher Hotkeys",
-       "Capture and edit global switcher hotkeys in Schemas & Deployment."},
+       "前往「快捷鍵」編輯全域選單快捷鍵。", "Schema Switcher Hotkeys",
+       "Edit and conflict-check global switcher hotkeys in Shortcuts."},
       {"nav.schemas.dict", "使用者詞典管理",
        "在目前視窗內備份、復原、匯出或匯入 Rime 使用者詞典快照。",
        "User Dictionary Management",
@@ -3077,6 +5157,8 @@ std::string LocalizedWorkspaceNameList(SettingsLocale loc,
       label = PickStr(loc, "方案与部署", "方案與部署", "Schemas & Deployment");
     else if (tok == "plugins" || tok == "symbols")
       label = PickStr(loc, "插件与开关", "外掛與開關", "Plugins & Switches");
+    else if (tok == "shortcuts")
+      label = PickStr(loc, "快捷键", "快捷鍵", "Shortcuts");
     else if (tok == "general")
       label = PickStr(loc, "通用设置", "一般設定", "General Settings");
     else if (tok == "advanced")
@@ -3740,8 +5822,10 @@ void ApplyDirtyStateToUi(SettingsApp& ui,
   ui.set_dirty_appearance(dirty.count(SettingsSection::kAppearance) > 0);
   ui.set_dirty_schemas(dirty.count(SettingsSection::kSchemas) > 0);
   ui.set_dirty_plugins(dirty.count(SettingsSection::kPlugins) > 0);
+  ui.set_dirty_shortcuts(dirty.count(SettingsSection::kShortcuts) > 0);
   ui.set_dirty_general(dirty.count(SettingsSection::kGeneral) > 0);
   ui.set_dirty_import(dirty.count(SettingsSection::kImport) > 0);
+  ui.set_compact_nav_sync_gen(ui.get_compact_nav_sync_gen() + 1);
   ui.set_close_modal_dirty_list(
       LocalizedDirtySectionList(locale, dirty).c_str());
 }
@@ -3754,6 +5838,13 @@ SettingsBindings::SettingsBindings(slint::ComponentHandle<SettingsApp> ui,
       session_(session),
       locale_(locale),
       platform_(std::move(platform)) {}
+
+SettingsBindings::~SettingsBindings() {
+  if (bindings_alive_)
+    *bindings_alive_ = false;
+  if (session_)
+    session_->Shortcuts().CancelPendingKeyValidation();
+}
 
 void SettingsBindings::Attach() {
   ApplySettingsLocalization(*ui_, locale_);
@@ -3958,32 +6049,19 @@ void SettingsBindings::Attach() {
     if (session_)
       session_->Schemas().SetDetailSchema(std::string(id));
   });
-  ui_->on_schemas_hotkey_add([this](const slint::SharedString& hk) {
-    if (session_ && session_->Schemas().AddHotkey(std::string(hk))) {
-      ui_->set_schemas_hotkey_input("");
+  ui_->on_schemas_open_shortcuts_hotkeys([this]() {
+    if (session_) {
+      session_->Navigate({SettingsSection::kShortcuts, SettingsSubview::kNone,
+                          "", "sc-hk-input"});
     }
   });
-  ui_->on_schemas_hotkey_remove([this](int idx) {
-    if (session_ && idx >= 0)
-      session_->Schemas().RemoveHotkey(static_cast<size_t>(idx));
+  ui_->on_schemas_open_shortcuts_select_keys([this]() {
+    if (session_) {
+      const std::string sid = session_->Schemas().State().alt_keys_error_schema;
+      session_->Navigate({SettingsSection::kShortcuts, SettingsSubview::kNone,
+                          sid, "hk-select-keys"});
+    }
   });
-  ui_->on_schemas_hotkey_reset_defaults([this]() {
-    if (session_)
-      session_->Schemas().ResetDefaultHotkeys();
-  });
-  ui_->on_schemas_hotkey_captured(
-      [this](bool c, bool a, bool s, const slint::SharedString& text) {
-        if (!session_)
-          return;
-        const std::string hk =
-            FormatCapturedRimeHotkey(c, a, s, std::string(text));
-        if (!hk.empty()) {
-          ui_->set_schemas_hotkey_input(hk.c_str());
-          if (session_->Schemas().AddHotkey(hk)) {
-            ui_->set_schemas_hotkey_input("");
-          }
-        }
-      });
   ui_->on_schemas_page_size_changed([this](int sz) {
     if (session_)
       session_->Schemas().SetPageSize(sz);
@@ -4048,9 +6126,21 @@ void SettingsBindings::Attach() {
     if (session_)
       session_->Plugins().SetSymbolsEnabled(en);
   });
-  ui_->on_plugins_symbols_key_selected([this](const slint::SharedString& key) {
-    if (!applying_plugins_ && session_)
-      session_->Plugins().SetSymbolsExpandKey(std::string(key));
+  ui_->on_plugins_enable_symbols_recommended([this]() {
+    if (session_) {
+      const std::string rec =
+          session_->Plugins().State().symbols_recommended_initial_key;
+      if (!rec.empty()) {
+        session_->Plugins().EnableSymbolsWithInitialKey(rec);
+      }
+    }
+  });
+  ui_->on_plugins_open_shortcuts_symbol_key([this]() {
+    if (session_) {
+      session_->Navigate({SettingsSection::kShortcuts, SettingsSubview::kNone,
+                          session_->Plugins().State().selected_schema_id,
+                          "hk-symbol-expand"});
+    }
   });
   ui_->on_plugins_discard_other_edit_symbols([this]() {
     if (session_)
@@ -4090,6 +6180,1452 @@ void SettingsBindings::Attach() {
     if (session_)
       session_->Plugins().ToggleLuaExpanded(std::string(id));
   });
+
+  // Shortcuts & Hotkeys
+  auto apply_shortcuts_rule_mutation = [this](const ShortcutMutation& m) {
+    if (!session_)
+      return;
+    session_->Shortcuts().ApplyMutation(m);
+  };
+  auto find_mode_row_opt = [](const std::string& row_id) -> std::string {
+    const size_t colon = row_id.find(':');
+    return colon == std::string::npos ? row_id : row_id.substr(colon + 1);
+  };
+
+  ui_->on_shortcuts_discard([this]() {
+    CancelActiveShortcutCapture();
+    rule_editor_open_ = false;
+    disable_confirm_open_ = false;
+    delete_confirm_open_ = false;
+    ascii_pin_confirm_open_ = false;
+    shortcuts_switcher_error_.clear();
+    shortcuts_alt_keys_error_.clear();
+    SyncShortcutsAuxStateToUi();
+    if (session_)
+      session_->Shortcuts().DiscardDrafts();
+  });
+  ui_->on_shortcuts_apply([this]() {
+    CancelActiveShortcutCapture();
+    if (session_ && session_->Shortcuts().Apply())
+      EnsureDrainTimer();
+  });
+  ui_->on_shortcuts_scope_changed([this](int scope_val) {
+    CancelActiveShortcutCapture();
+    ascii_pin_confirm_open_ = false;
+    SyncShortcutsAuxStateToUi();
+    if (session_) {
+      session_->Shortcuts().SetScope(scope_val == 0 ? ShortcutScope::kGlobal
+                                                    : ShortcutScope::kSchema);
+    }
+  });
+  ui_->on_shortcuts_schema_selected([this](int idx) {
+    if (applying_shortcuts_ || !session_)
+      return;
+    CancelActiveShortcutCapture();
+    ascii_pin_confirm_open_ = false;
+    rule_editor_open_ = false;
+    shortcuts_alt_keys_error_.clear();
+    SyncShortcutsAuxStateToUi();
+    const auto& schemas = session_->Shortcuts().State().schemas;
+    if (idx >= 0 && static_cast<size_t>(idx) < schemas.size()) {
+      session_->Shortcuts().SelectSchema(schemas[static_cast<size_t>(idx)].schema_id);
+    }
+  });
+  ui_->on_shortcuts_category_selected([this](int cat) {
+    CancelActiveShortcutCapture();
+    if (session_ && cat >= 0 && cat <= 5) {
+      session_->Shortcuts().SetCategory(static_cast<ShortcutCategory>(cat));
+    }
+  });
+  ui_->on_shortcuts_open_conflicts([this]() {
+    CancelActiveShortcutCapture();
+    conflicts_panel_open_ = true;
+    SyncShortcutsAuxStateToUi();
+    if (session_) {
+      session_->Shortcuts().SetCategory(ShortcutCategory::kRules);
+      session_->Shortcuts().SetRuleFilter(ShortcutRuleFilter::kConflicts);
+    }
+  });
+  ui_->on_shortcuts_conflicts_panel_close([this]() {
+    conflicts_panel_open_ = false;
+    SyncShortcutsAuxStateToUi();
+  });
+  ui_->on_shortcuts_open_advanced(
+      [this](int kind, const slint::SharedString& target_arg) {
+        if (!session_)
+          return;
+        CancelActiveShortcutCapture();
+        std::string arg(target_arg);
+        ConfigTarget target{ConfigTargetKind::kWeasel, ""};
+        if (arg == "weasel.custom.yaml") {
+          target = ConfigTarget{ConfigTargetKind::kWeasel, ""};
+        } else if (arg == "default.custom.yaml" || (kind == 0 && arg.empty())) {
+          target = ConfigTarget{ConfigTargetKind::kDefault, ""};
+        } else if (kind == 2 && arg.empty()) {
+          target = ConfigTarget{ConfigTargetKind::kWeasel, ""};
+        } else {
+          const std::string suffix = ".custom.yaml";
+          if (arg.size() > suffix.size() &&
+              arg.compare(arg.size() - suffix.size(), suffix.size(), suffix) ==
+                  0) {
+            arg.resize(arg.size() - suffix.size());
+          }
+          if (arg.empty())
+            arg = session_->Shortcuts().State().selected_schema_id;
+          target = ConfigTarget{ConfigTargetKind::kSchema, arg};
+        }
+        session_->Navigate(
+            {SettingsSection::kGeneral, SettingsSubview::kGeneralAdvanced});
+        if (session_->General().RequestSelectAdvancedTarget(target))
+          EnsureDrainTimer();
+      });
+  ui_->on_shortcuts_open_owner_section([this](const slint::SharedString& owner) {
+    if (!session_)
+      return;
+    CancelActiveShortcutCapture();
+    const std::string tok(owner);
+    if (tok == "schemas") {
+      session_->Navigate({SettingsSection::kSchemas, SettingsSubview::kNone});
+    } else if (tok == "plugins" || tok == "symbols") {
+      session_->Navigate({SettingsSection::kPlugins, SettingsSubview::kNone});
+    } else if (tok == "appearance" || tok == "skins") {
+      session_->Navigate(
+          {SettingsSection::kAppearance, SettingsSubview::kNone});
+    } else if (tok == "advanced") {
+      session_->Navigate(
+          {SettingsSection::kGeneral, SettingsSubview::kGeneralAdvanced});
+    } else {
+      session_->Navigate({SettingsSection::kGeneral, SettingsSubview::kNone});
+    }
+  });
+  ui_->on_shortcuts_reload_disk([this]() {
+    CancelActiveShortcutCapture();
+    if (session_ && session_->Shortcuts().Refresh(/*reconcile_recovery=*/false))
+      EnsureDrainTimer();
+  });
+  ui_->on_shortcuts_reconcile_recovery([this]() {
+    if (!session_)
+      return;
+    CancelActiveShortcutCapture();
+    // P1-11: Copy recovery group IDs before async reconciliation so vector
+    // mutations never invalidate iterators.
+    std::vector<std::string> group_ids;
+    for (const auto& g : session_->Shortcuts().State().active_recovery_groups) {
+      if (!g.resolved)
+        group_ids.push_back(g.group_id);
+    }
+    if (!group_ids.empty()) {
+      if (session_->Shortcuts().ReconcileRecoveryGroups(group_ids))
+        EnsureDrainTimer();
+    } else if (session_->Shortcuts().Refresh(/*reconcile_recovery=*/true)) {
+      EnsureDrainTimer();
+    }
+  });
+  ui_->on_shortcuts_rebase_source([this]() {
+    if (!session_)
+      return;
+    CancelActiveShortcutCapture();
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRebaseProjection;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    m.confirm_projection = true;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_restore_all_inheritance([this]() {
+    if (!session_)
+      return;
+    CancelActiveShortcutCapture();
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRestoreInheritance;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+
+  // Key capture callbacks
+  ui_->on_shortcuts_start_row_capture([this](const slint::SharedString& rid) {
+    if (!session_)
+      return;
+    const std::string row_id(rid);
+    if (row_id.empty() && !capture_row_id_.empty()) {
+      StartShortcutsCapture("row", capture_row_id_, capture_title_);
+      return;
+    }
+    std::string title = row_id;
+    for (const auto& r : cached_mode_rows_) {
+      if (std::string(r.row_id) == row_id) {
+        title = std::string(r.title);
+        break;
+      }
+    }
+    for (const auto& r : cached_custom_paging_rows_) {
+      if (std::string(r.row_id) == row_id) {
+        title = std::string(r.title);
+        break;
+      }
+    }
+    for (const auto& r : cached_quick_cand_rows_) {
+      if (std::string(r.row_id) == row_id) {
+        title = std::string(r.title);
+        break;
+      }
+    }
+    for (const auto& r : cached_editing_rows_) {
+      if (std::string(r.row_id) == row_id) {
+        title = std::string(r.title);
+        break;
+      }
+    }
+    StartShortcutsCapture("row", row_id, title);
+  });
+  ui_->on_shortcuts_start_switcher_capture([this]() {
+    StartShortcutsCapture(
+        "switcher", "switcher",
+        PickStr(locale_, "全局选单快捷键", "全域選單快速鍵",
+                "Global Switcher Hotkeys"));
+  });
+  ui_->on_shortcuts_start_rule_editor_capture([this]() {
+    StartShortcutsCapture(
+        "rule_editor", "rule_editor",
+        PickStr(locale_, "触发按键（accept）", "觸發按鍵（accept）",
+                "Trigger Key (accept)"));
+  });
+  ui_->on_shortcuts_cancel_capture([this]() { CancelActiveShortcutCapture(); });
+  ui_->on_shortcuts_key_captured([this](bool ctrl, bool alt, bool shift,
+                                        bool meta, bool altgr, bool repeat,
+                                        const slint::SharedString& text) {
+    if (capture_state_ != 1 || repeat || !session_)
+      return;
+    ShortcutKeyInput in;
+    in.text = std::string(text);
+    in.control = ctrl;
+    in.alt = alt;
+    in.shift = shift;
+    in.meta = meta;
+    in.altgr = altgr;
+    in.repeat = repeat;
+    const ShortcutKeyParseResult res = NormalizeCapturedShortcut(in);
+    capture_timer_.stop();
+    if (!res.ok) {
+      capture_state_ = 3;
+      capture_candidate_key_.clear();
+      capture_has_compat_ = false;
+      capture_compat_key_.clear();
+      capture_include_compat_ = false;
+      capture_conflict_text_.clear();
+      capture_conflict_blocking_ = false;
+      capture_unsupported_reason_ =
+          (res.code == "unsupported_altgr")
+              ? PickStr(locale_,
+                        "无法可靠捕获 AltGr 组合键，请在下方手动输入规范 Rime 键名。",
+                        "無法可靠擷取 AltGr 組合鍵，請在下方手動輸入規範 Rime 鍵名。",
+                        "AltGr-composed keys cannot be captured reliably. Enter a canonical Rime key name below.")
+              : PickStr(locale_,
+                        "无法直接录制该按键，请在下方手动输入规范 Rime 键名。",
+                        "無法直接錄製該按鍵，請在下方手動輸入規範 Rime 鍵名。",
+                        "This key cannot be recorded directly. Enter a canonical Rime key name below.");
+      SyncShortcutsCaptureToUi();
+      return;
+    }
+
+    capture_candidate_key_ = res.key.canonical;
+    const ShortcutKeyPair pair = GetShortcutCompatibilityPair(res.key);
+    capture_has_compat_ = pair.alternate.has_value();
+    capture_compat_key_ =
+        pair.alternate.has_value() ? pair.alternate->canonical : std::string();
+    capture_include_compat_ = false;
+    capture_unsupported_reason_.clear();
+    capture_conflict_text_.clear();
+    capture_conflict_blocking_ = false;
+
+    const auto& st = session_->Shortcuts().State();
+    if (capture_kind_ == "switcher") {
+      if (st.symbol_snapshot.enabled &&
+          st.symbol_snapshot.expand_key == capture_candidate_key_) {
+        capture_conflict_blocking_ = true;
+        capture_conflict_text_ =
+            PickStr(locale_, "与当前方案的符号展开键冲突。",
+                    "與目前方案的符號展開鍵衝突。",
+                    "Conflicts with the schema's symbol expand key.");
+      } else {
+        for (const auto& hk : st.switcher_hotkeys) {
+          if (hk == capture_candidate_key_) {
+            capture_conflict_blocking_ = true;
+            capture_conflict_text_ =
+                PickStr(locale_, "该选单热键已存在。", "該選單熱鍵已存在。",
+                        "This switcher hotkey is already in the list.");
+            break;
+          }
+        }
+      }
+      // P2-04: Only offer paired switcher compat key when BOTH keys fit within
+      // the 8-hotkey cap, parse cleanly for kSwitcher, and do not collide.
+      if (capture_has_compat_) {
+        const auto alt_pk =
+            ParseShortcutKey(capture_compat_key_, ShortcutKeyPurpose::kSwitcher);
+        const bool alt_taken =
+            (std::find(st.switcher_hotkeys.begin(), st.switcher_hotkeys.end(),
+                       capture_compat_key_) != st.switcher_hotkeys.end()) ||
+            (st.symbol_snapshot.enabled &&
+             st.symbol_snapshot.expand_key == capture_compat_key_) ||
+            (capture_compat_key_ == capture_candidate_key_);
+        if (!alt_pk.ok || alt_taken ||
+            st.switcher_hotkeys.size() + 2u > kMaxSwitcherHotkeys) {
+          capture_has_compat_ = false;
+          capture_compat_key_.clear();
+        }
+      }
+    } else if (capture_kind_ == "row" || capture_kind_ == "rule_editor") {
+      if (st.symbol_snapshot.enabled &&
+          st.symbol_snapshot.expand_key == capture_candidate_key_) {
+        capture_conflict_text_ =
+            PickStr(locale_, "注意：可能与符号展开键冲突。",
+                    "注意：可能與符號展開鍵衝突。",
+                    "Note: may conflict with symbol expand key.");
+      } else {
+        for (const auto& hk : st.switcher_hotkeys) {
+          if (hk == capture_candidate_key_) {
+            capture_conflict_text_ =
+                PickStr(locale_, "注意：可能被全局选单热键拦截。",
+                        "注意：可能被全域選單熱鍵攔截。",
+                        "Note: may be intercepted by a global switcher hotkey.");
+            break;
+          }
+        }
+      }
+    }
+
+    capture_state_ = 2;
+    ui_->set_shortcuts_capture_preview_focus_gen(
+        ui_->get_shortcuts_capture_preview_focus_gen() + 1);
+    SyncShortcutsCaptureToUi();
+  });
+  ui_->on_shortcuts_confirm_capture(
+      [this, find_mode_row_opt](bool include_compat) {
+    if (capture_state_ != 2 || !session_ || capture_candidate_key_.empty())
+      return;
+    const std::string key = capture_candidate_key_;
+    const std::string compat_key = capture_compat_key_;
+    const std::string kind = capture_kind_;
+    const std::string row_id = capture_row_id_;
+    const bool inc = include_compat && capture_has_compat_;
+    CancelActiveShortcutCapture();
+
+    const auto& st = session_->Shortcuts().State();
+    if (kind == "switcher") {
+      std::vector<std::string> hks = st.switcher_hotkeys;
+      auto append_if_valid = [&](const std::string& candidate) -> bool {
+        if (candidate.empty())
+          return true;
+        if (std::find(hks.begin(), hks.end(), candidate) != hks.end())
+          return true;
+        if (hks.size() >= kMaxSwitcherHotkeys)
+          return false;
+        const auto pk =
+            ParseShortcutKey(candidate, ShortcutKeyPurpose::kSwitcher);
+        if (!pk.ok)
+          return false;
+        if (st.symbol_snapshot.enabled &&
+            st.symbol_snapshot.expand_key == pk.key.canonical) {
+          return false;
+        }
+        hks.push_back(pk.key.canonical);
+        return true;
+      };
+      if (inc) {
+        std::vector<std::string> needed;
+        if (std::find(hks.begin(), hks.end(), key) == hks.end())
+          needed.push_back(key);
+        if (!compat_key.empty() && compat_key != key &&
+            std::find(hks.begin(), hks.end(), compat_key) == hks.end()) {
+          needed.push_back(compat_key);
+        }
+        if (hks.size() + needed.size() > kMaxSwitcherHotkeys) {
+          shortcuts_switcher_error_ =
+              PickStr(locale_, "选单热键最多 8 项，无法同时添加兼容变体。",
+                      "選單熱鍵最多 8 項，無法同時新增相容變體。",
+                      "Maximum 8 switcher hotkeys; cannot add both variants.");
+          SyncShortcutsAuxStateToUi();
+          return;
+        }
+        for (const auto& k : needed) {
+          if (!append_if_valid(k)) {
+            shortcuts_switcher_error_ =
+                PickStr(locale_, "兼容按键无效或存在冲突，未添加。",
+                        "相容按鍵無效或存在衝突，未新增。",
+                        "Compatibility variant is invalid or conflicts.");
+            SyncShortcutsAuxStateToUi();
+            return;
+          }
+        }
+      } else {
+        if (std::find(hks.begin(), hks.end(), key) == hks.end() &&
+            !append_if_valid(key)) {
+          shortcuts_switcher_error_ =
+              PickStr(locale_, "选单热键最多 8 项或存在冲突。",
+                      "選單熱鍵最多 8 項或存在衝突。",
+                      "Maximum 8 switcher hotkeys or conflict detected.");
+          SyncShortcutsAuxStateToUi();
+          return;
+        }
+      }
+      if (hks.size() != st.switcher_hotkeys.size()) {
+        shortcuts_switcher_error_.clear();
+        SyncShortcutsAuxStateToUi();
+        ShortcutMutation m;
+        m.op = ShortcutMutationOp::kSetSwitcherHotkeys;
+        m.hotkeys = std::move(hks);
+        session_->Shortcuts().ApplyMutation(m);
+      }
+      return;
+    }
+    if (kind == "rule_editor") {
+      rule_editor_accept_ = key;
+      rule_editor_include_compat_ = inc;
+      rule_editor_val_ok_ = false;
+      rule_editor_val_pending_ = false;
+      ui_->set_shortcuts_rule_editor_accept(key.c_str());
+      RefreshRuleEditorPreview();
+      return;
+    }
+    if (kind == "row") {
+      ShortcutMutation m;
+      m.op = ShortcutMutationOp::kAddRule;
+      m.scope = st.scope;
+      m.schema_id = st.selected_schema_id;
+      m.key_text = key;
+      m.include_compat_pair = inc;
+      m.condition_text = "always";
+      if (row_id.rfind("punct:", 0) == 0 || row_id.rfind("mode:", 0) == 0 ||
+          row_id.rfind("switch:", 0) == 0) {
+        m.action_kind = ShortcutActionKind::kToggle;
+        m.payload = find_mode_row_opt(row_id);
+        if (auto pit = pending_mode_option_idx_.find(row_id);
+            pit != pending_mode_option_idx_.end() && pit->second > 0) {
+          for (const auto& sw : st.switches) {
+            const std::string primary =
+                !sw.name.empty() ? sw.name
+                                 : (!sw.options.empty() ? sw.options[0] : "");
+            if (primary == m.payload &&
+                static_cast<size_t>(pit->second - 1) < sw.options.size()) {
+              m.action_kind = ShortcutActionKind::kSetOption;
+              m.payload = sw.options[static_cast<size_t>(pit->second - 1)];
+              break;
+            }
+          }
+        }
+        m.condition_text = "always";
+      } else if (row_id == "schema:next" || row_id == "schema:.next") {
+        m.action_kind = ShortcutActionKind::kSelect;
+        m.payload = ".next";
+        m.condition_text = "always";
+      } else if (row_id == "paging:prev") {
+        m.action_kind = ShortcutActionKind::kSend;
+        m.payload = "Page_Up";
+        m.condition_text = "has_menu";
+      } else if (row_id == "paging:next") {
+        m.action_kind = ShortcutActionKind::kSend;
+        m.payload = "Page_Down";
+        m.condition_text = "has_menu";
+      } else if (row_id == "quick:2" || row_id == "quick:3") {
+        const int pos = (row_id == "quick:2") ? 2 : 3;
+        const std::string eff = st.alternative_select_keys.empty()
+                                    ? "1234567890"
+                                    : st.alternative_select_keys;
+        if (pos <= static_cast<int>(eff.size())) {
+          m.action_kind = ShortcutActionKind::kSendSequence;
+          m.payload =
+              std::string("{") + eff[static_cast<size_t>(pos - 1)] + "}";
+          m.condition_text = "has_menu";
+        }
+      } else if (row_id == "edit:cancel") {
+        m.action_kind = ShortcutActionKind::kSend;
+        m.payload = "Escape";
+        m.condition_text = "composing";
+      } else if (row_id == "edit:clear_word") {
+        m.action_kind = ShortcutActionKind::kSend;
+        m.payload = "Control+BackSpace";
+        m.condition_text = "composing";
+      } else {
+        return;
+      }
+      session_->Shortcuts().ApplyMutation(m);
+    }
+  });
+  ui_->on_shortcuts_manual_key_applied([this](const slint::SharedString& text) {
+    if (!session_)
+      return;
+    const std::string raw(text);
+    const auto purpose = (capture_kind_ == "switcher")
+                             ? ShortcutKeyPurpose::kSwitcher
+                             : ShortcutKeyPurpose::kAccept;
+    auto accept_manual = [this](const ShortcutKey& k) {
+      capture_manual_error_.clear();
+      capture_candidate_key_ = k.canonical;
+      const ShortcutKeyPair pair = GetShortcutCompatibilityPair(k);
+      capture_has_compat_ = pair.alternate.has_value();
+      capture_compat_key_ =
+          pair.alternate.has_value() ? pair.alternate->canonical
+                                     : std::string();
+      capture_include_compat_ = false;
+      capture_conflict_text_.clear();
+      capture_conflict_blocking_ = false;
+      if (capture_kind_ == "switcher" && capture_has_compat_) {
+        const auto& st = session_->Shortcuts().State();
+        const auto alt_pk =
+            ParseShortcutKey(capture_compat_key_, ShortcutKeyPurpose::kSwitcher);
+        const bool alt_taken =
+            (std::find(st.switcher_hotkeys.begin(), st.switcher_hotkeys.end(),
+                       capture_compat_key_) != st.switcher_hotkeys.end()) ||
+            (st.symbol_snapshot.enabled &&
+             st.symbol_snapshot.expand_key == capture_compat_key_) ||
+            (capture_compat_key_ == capture_candidate_key_);
+        if (!alt_pk.ok || alt_taken ||
+            st.switcher_hotkeys.size() + 2u > kMaxSwitcherHotkeys) {
+          capture_has_compat_ = false;
+          capture_compat_key_.clear();
+        }
+      }
+      capture_state_ = 2;
+      ui_->set_shortcuts_capture_preview_focus_gen(
+          ui_->get_shortcuts_capture_preview_focus_gen() + 1);
+      SyncShortcutsCaptureToUi();
+    };
+    const ShortcutKeyParseResult pk = ParseShortcutKey(raw, purpose);
+    if (pk.ok) {
+      ++capture_val_gen_;
+      capture_val_pending_ = false;
+      ui_->set_shortcuts_capture_validating(false);
+      accept_manual(pk.key);
+      return;
+    }
+    if (pk.code == "unknown_key" || pk.code == "unsupported_key") {
+      const uint64_t gen = ++capture_val_gen_;
+      capture_val_pending_ = true;
+      const std::string expected_kind = capture_kind_;
+      const std::string expected_row = capture_row_id_;
+      ui_->set_shortcuts_capture_validating(true);
+      session_->Shortcuts().ValidateKeyAsync(
+          raw, purpose, "capture_manual",
+          [this, alive = bindings_alive_, gen, expected_kind, expected_row,
+           accept_manual](const ShortcutKeyParseResult& async_res) {
+            if (!alive || !*alive || gen != capture_val_gen_ ||
+                capture_kind_ != expected_kind ||
+                capture_row_id_ != expected_row) {
+              return;
+            }
+            capture_val_pending_ = false;
+            ui_->set_shortcuts_capture_validating(false);
+            if (async_res.ok) {
+              accept_manual(async_res.key);
+            } else {
+              capture_manual_error_ =
+                  PickStr(locale_, "按键格式无效，请输入规范 Rime 键名。",
+                          "按鍵格式無效，請輸入規範 Rime 鍵名。",
+                          "Invalid key format. Enter a canonical Rime key name.");
+              SyncShortcutsCaptureToUi();
+            }
+          });
+      EnsureDrainTimer();
+      return;
+    }
+    capture_manual_error_ =
+        PickStr(locale_, "按键格式无效，请输入规范 Rime 键名。",
+                "按鍵格式無效，請輸入規範 Rime 鍵名。",
+                "Invalid key format. Enter a canonical Rime key name.");
+    SyncShortcutsCaptureToUi();
+  });
+  ui_->on_shortcuts_manual_key_edited([this](const slint::SharedString&) {
+    ++capture_val_gen_;
+    capture_val_pending_ = false;
+    ++switcher_val_gen_;
+    switcher_val_pending_ = false;
+    ui_->set_shortcuts_capture_validating(false);
+    capture_manual_error_.clear();
+    shortcuts_switcher_error_.clear();
+    SyncShortcutsCaptureToUi();
+    SyncShortcutsAuxStateToUi();
+  });
+
+  // Category 0 callbacks
+  ui_->on_shortcuts_suggest_punct(
+      [this, apply_shortcuts_rule_mutation](const slint::SharedString& key,
+                                            bool include_pair) {
+        if (!session_)
+          return;
+        ShortcutMutation m;
+        m.op = ShortcutMutationOp::kAddRule;
+        m.scope = session_->Shortcuts().State().scope;
+        m.schema_id = session_->Shortcuts().State().selected_schema_id;
+        m.key_text = std::string(key);
+        m.condition_text = "always";
+        m.action_kind = ShortcutActionKind::kToggle;
+        m.payload = "ascii_punct";
+        m.include_compat_pair = include_pair;
+        apply_shortcuts_rule_mutation(m);
+      });
+  ui_->on_shortcuts_mode_option_selected(
+      [this](const slint::SharedString& rid, int idx) {
+        if (applying_shortcuts_ || !session_)
+          return;
+        const std::string opt_base(rid);
+        const std::string name = opt_base.find(':') != std::string::npos
+                                     ? opt_base.substr(opt_base.find(':') + 1)
+                                     : opt_base;
+        for (const auto& sw : session_->Shortcuts().State().switches) {
+          const std::string primary =
+              !sw.name.empty() ? sw.name
+                               : (!sw.options.empty() ? sw.options[0] : "");
+          if (primary == name) {
+            pending_mode_option_idx_[opt_base] = idx;
+            for (const auto& r :
+                 ActiveRulesForScope(session_->Shortcuts().State())) {
+              if (!r.disabled_managed && !r.shadowed &&
+                  (r.action.payload == name ||
+                   std::find(sw.options.begin(), sw.options.end(),
+                             r.action.payload) != sw.options.end())) {
+                ShortcutMutation m;
+                m.op = ShortcutMutationOp::kEditRule;
+                m.scope = session_->Shortcuts().State().scope;
+                m.schema_id = session_->Shortcuts().State().selected_schema_id;
+                m.rule_id = r.id;
+                m.key_text = r.event.canonical;
+                m.condition_text = ShortcutConditionString(r.condition);
+                if (idx <= 0) {
+                  m.action_kind = ShortcutActionKind::kToggle;
+                  m.payload = name;
+                } else if (static_cast<size_t>(idx - 1) < sw.options.size()) {
+                  m.action_kind = ShortcutActionKind::kSetOption;
+                  m.payload = sw.options[static_cast<size_t>(idx - 1)];
+                } else {
+                  return;
+                }
+                session_->Shortcuts().ApplyMutation(m);
+                return;
+              }
+            }
+            HandleShortcutsChanged(session_->Shortcuts().State());
+            break;
+          }
+        }
+      });
+  ui_->on_shortcuts_mode_binary_mode_selected(
+      [this](const slint::SharedString& rid, int idx) {
+        if (applying_shortcuts_ || !session_)
+          return;
+        const std::string opt_base(rid);
+        const std::string name = opt_base.find(':') != std::string::npos
+                                     ? opt_base.substr(opt_base.find(':') + 1)
+                                     : opt_base;
+        for (const auto& r :
+             ActiveRulesForScope(session_->Shortcuts().State())) {
+          if (!r.disabled_managed && !r.shadowed && r.action.payload == name) {
+            ShortcutMutation m;
+            m.op = ShortcutMutationOp::kEditRule;
+            m.scope = session_->Shortcuts().State().scope;
+            m.schema_id = session_->Shortcuts().State().selected_schema_id;
+            m.rule_id = r.id;
+            m.key_text = r.event.canonical;
+            m.condition_text = ShortcutConditionString(r.condition);
+            m.action_kind = (idx == 1) ? ShortcutActionKind::kSetOption
+                            : (idx == 2) ? ShortcutActionKind::kUnsetOption
+                                         : ShortcutActionKind::kToggle;
+            m.payload = name;
+            session_->Shortcuts().ApplyMutation(m);
+            return;
+          }
+        }
+      });
+  ui_->on_shortcuts_restore_row([this](const slint::SharedString& rid) {
+    if (!session_)
+      return;
+    const std::string opt_base(rid);
+    const std::string name = opt_base.find(':') != std::string::npos
+                                 ? opt_base.substr(opt_base.find(':') + 1)
+                                 : opt_base;
+    for (const auto& r : ActiveRulesForScope(session_->Shortcuts().State())) {
+      if (!r.disabled_managed && !r.shadowed &&
+          (r.action.payload == name ||
+           (opt_base == "schema:next" &&
+            r.action.kind == ShortcutActionKind::kSelect &&
+            r.action.payload == ".next"))) {
+        ShortcutMutation m;
+        m.op = ShortcutMutationOp::kRestoreRule;
+        m.scope = session_->Shortcuts().State().scope;
+        m.schema_id = session_->Shortcuts().State().selected_schema_id;
+        m.rule_id = r.id;
+        session_->Shortcuts().ApplyMutation(m);
+        return;
+      }
+    }
+  });
+  ui_->on_shortcuts_clear_row([this](const slint::SharedString& rid) {
+    if (!session_)
+      return;
+    const std::string id_str(rid);
+    for (const auto& pr : cached_custom_paging_rows_) {
+      if (std::string(pr.row_id) == id_str) {
+        const std::string payload =
+            (id_str == "paging:prev") ? "Page_Up" : "Page_Down";
+        for (const auto& r :
+             ActiveRulesForScope(session_->Shortcuts().State())) {
+          if (!r.disabled_managed && !r.shadowed &&
+              r.action.kind == ShortcutActionKind::kSend &&
+              r.action.payload == payload) {
+            ShortcutMutation m;
+            m.op = ShortcutMutationOp::kDeleteRule;
+            m.scope = session_->Shortcuts().State().scope;
+            m.schema_id = session_->Shortcuts().State().selected_schema_id;
+            m.rule_id = r.id;
+            m.confirm_custom_delete = true;
+            session_->Shortcuts().ApplyMutation(m);
+            return;
+          }
+        }
+      }
+    }
+  });
+  ui_->on_shortcuts_add_direct_schema([this](int idx) {
+    if (!session_ || idx < 0 ||
+        static_cast<size_t>(idx) >= cached_direct_schema_ids_.size()) {
+      return;
+    }
+    OpenRuleEditorFor(0, "");
+    rule_editor_action_idx_ = 5;  // select
+    rule_editor_payload_ = cached_direct_schema_ids_[static_cast<size_t>(idx)];
+    ui_->set_shortcuts_rule_editor_action_index(5);
+    ui_->set_shortcuts_rule_editor_payload(rule_editor_payload_.c_str());
+    RefreshRuleEditorPreview();
+    session_->Shortcuts().SetCategory(ShortcutCategory::kRules);
+  });
+  ui_->on_shortcuts_remove_direct_schema([this](const slint::SharedString& rid) {
+    if (!session_)
+      return;
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kDeleteRule;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    m.rule_id = std::string(rid);
+    m.confirm_custom_delete = true;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+
+  // Category 1 callbacks
+  ui_->on_shortcuts_preset_toggled([this](int pid, bool on) {
+    if (!session_ || pid < 0 || pid > 6)
+      return;
+    session_->Shortcuts().ApplyPreset(static_cast<ShortcutPresetId>(pid), on);
+  });
+  ui_->on_shortcuts_custom_paging_condition_changed(
+      [this](const slint::SharedString& rid, int ci) {
+        if (applying_shortcuts_ || !session_)
+          return;
+        const std::string payload =
+            (std::string(rid) == "paging:prev") ? "Page_Up" : "Page_Down";
+        for (const auto& r :
+             ActiveRulesForScope(session_->Shortcuts().State())) {
+          if (!r.disabled_managed && !r.shadowed &&
+              r.action.kind == ShortcutActionKind::kSend &&
+              r.action.payload == payload) {
+            ShortcutMutation m;
+            m.op = ShortcutMutationOp::kEditRule;
+            m.scope = session_->Shortcuts().State().scope;
+            m.schema_id = session_->Shortcuts().State().selected_schema_id;
+            m.rule_id = r.id;
+            m.key_text = r.event.canonical;
+            m.condition_text = ShortcutConditionByIndex(ci);
+            m.action_kind = r.action.kind;
+            m.payload = r.action.payload;
+            session_->Shortcuts().ApplyMutation(m);
+            return;
+          }
+        }
+      });
+  ui_->on_shortcuts_wheel_toggled([this](bool on) {
+    if (!session_)
+      return;
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kSetPagingOnScroll;
+    m.bool_value = on;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_wheel_reset([this]() {
+    if (!session_)
+      return;
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRestorePagingOnScroll;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_rotate_tab_toggled([this](bool on) {
+    if (!session_)
+      return;
+    session_->Shortcuts().ApplyPreset(ShortcutPresetId::kRotateCandidateWithTab,
+                                      on);
+  });
+  ui_->on_shortcuts_selector_layout_tab_changed([this](int tab) {
+    if (!session_)
+      return;
+    selector_layout_tab_ = (tab >= 0 && tab <= 3) ? tab : 0;
+    HandleShortcutsChanged(session_->Shortcuts().State());
+  });
+  ui_->on_shortcuts_proc_tab_changed([this](int tab) {
+    if (!session_)
+      return;
+    proc_tab_ = (tab >= 0 && tab <= 3) ? tab : 0;
+    HandleShortcutsChanged(session_->Shortcuts().State());
+  });
+  ui_->on_shortcuts_processor_action_changed(
+      [this](const slint::SharedString& rid, int ai) {
+        if (applying_shortcuts_ || !session_)
+          return;
+        const std::string id_str(rid);
+        auto handle_list = [&](const std::vector<ShortcutProcessorRow>& list) {
+          for (const auto& pr : list) {
+            if (std::string(pr.row_id) == id_str) {
+              const std::string proc(pr.processor);
+              const auto opts = ProcessorActionOptions(proc);
+              if (ai < 0 || static_cast<size_t>(ai) >= opts.size())
+                return true;
+              ShortcutMutation m;
+              m.op = (proc == "ascii_composer")
+                         ? ShortcutMutationOp::kSetAsciiBinding
+                         : ShortcutMutationOp::kSetProcessorBinding;
+              m.scope = session_->Shortcuts().State().scope;
+              m.schema_id = session_->Shortcuts().State().selected_schema_id;
+              m.field_key = proc;
+              m.layout = std::string(pr.layout);
+              m.key_text = std::string(pr.key_text);
+              m.payload = opts[static_cast<size_t>(ai)];
+              shortcuts_proc_add_error_.clear();
+              SyncShortcutsAuxStateToUi();
+              session_->Shortcuts().ApplyMutation(m);
+              return true;
+            }
+          }
+          return false;
+        };
+        if (!handle_list(cached_selector_rows_) &&
+            !handle_list(cached_ascii_binding_rows_)) {
+          handle_list(cached_proc_rows_);
+        }
+      });
+  ui_->on_shortcuts_processor_remove([this](const slint::SharedString& rid) {
+    if (!session_)
+      return;
+    const std::string id_str(rid);
+    auto handle_list = [&](const std::vector<ShortcutProcessorRow>& list) {
+      for (const auto& pr : list) {
+        if (std::string(pr.row_id) == id_str) {
+          const std::string proc(pr.processor);
+          ShortcutMutation m;
+          m.op = (proc == "ascii_composer")
+                     ? ShortcutMutationOp::kRemoveAsciiBinding
+                     : ShortcutMutationOp::kRemoveProcessorBinding;
+          m.scope = session_->Shortcuts().State().scope;
+          m.schema_id = session_->Shortcuts().State().selected_schema_id;
+          m.field_key = proc;
+          m.layout = std::string(pr.layout);
+          m.key_text = std::string(pr.key_text);
+          shortcuts_proc_add_error_.clear();
+          SyncShortcutsAuxStateToUi();
+          session_->Shortcuts().ApplyMutation(m);
+          return true;
+        }
+      }
+      return false;
+    };
+    if (!handle_list(cached_selector_rows_) &&
+        !handle_list(cached_ascii_binding_rows_)) {
+      handle_list(cached_proc_rows_);
+    }
+  });
+  ui_->on_shortcuts_processor_add(
+      [this](const slint::SharedString& proc_s,
+             const slint::SharedString& lay_s,
+             const slint::SharedString& key_s, int action_idx) {
+        if (!session_)
+          return;
+        const std::string proc(proc_s);
+        const std::string lay(lay_s);
+        const std::string key_raw(key_s);
+        const auto pk =
+            ParseShortcutKey(key_raw, ShortcutKeyPurpose::kProcessorMap);
+        if (!pk.ok) {
+          shortcuts_proc_add_error_ =
+              PickStr(locale_, "按键格式无效，请输入规范 Rime 键名。",
+                      "按鍵格式無效，請輸入規範 Rime 鍵名。",
+                      "Invalid key format. Enter a canonical Rime key name.");
+          SyncShortcutsAuxStateToUi();
+          return;
+        }
+        const auto opts = ProcessorActionOptions(proc);
+        if (action_idx < 0 || static_cast<size_t>(action_idx) >= opts.size()) {
+          shortcuts_proc_add_error_ =
+              PickStr(locale_, "无效的处理器动作。", "無效的處理器動作。",
+                      "Invalid processor action.");
+          SyncShortcutsAuxStateToUi();
+          return;
+        }
+        shortcuts_proc_add_error_.clear();
+        SyncShortcutsAuxStateToUi();
+        ShortcutMutation m;
+        m.op = (proc == "ascii_composer")
+                   ? ShortcutMutationOp::kSetAsciiBinding
+                   : ShortcutMutationOp::kSetProcessorBinding;
+        m.scope = session_->Shortcuts().State().scope;
+        m.schema_id = session_->Shortcuts().State().selected_schema_id;
+        m.field_key = proc;
+        m.layout = lay;
+        m.key_text = pk.key.canonical;
+        m.payload = opts[static_cast<size_t>(action_idx)];
+        session_->Shortcuts().ApplyMutation(m);
+      });
+  ui_->on_shortcuts_processor_restore_map(
+      [this](const slint::SharedString& proc, const slint::SharedString& lay) {
+        if (!session_)
+          return;
+        ShortcutMutation m;
+        m.op = ShortcutMutationOp::kRestoreProcessorMap;
+        m.scope = session_->Shortcuts().State().scope;
+        m.schema_id = session_->Shortcuts().State().selected_schema_id;
+        m.field_key = std::string(proc);
+        m.layout = std::string(lay);
+        session_->Shortcuts().ApplyMutation(m);
+      });
+  ui_->on_shortcuts_alt_select_keys_edited(
+      [this](const slint::SharedString& text) {
+        if (applying_shortcuts_ || !session_)
+          return;
+        const std::string val(text);
+        const int req_ps = session_->Shortcuts().State().page_size;
+        const auto vr = ValidateAlternativeSelectKeys(val, req_ps);
+        if (!vr.ok) {
+          shortcuts_alt_keys_error_ = vr.diagnostic;
+          SyncShortcutsAuxStateToUi();
+          return;
+        }
+        shortcuts_alt_keys_error_.clear();
+        SyncShortcutsAuxStateToUi();
+        ShortcutMutation m;
+        m.op = ShortcutMutationOp::kSetAlternativeSelectKeys;
+        m.scope = session_->Shortcuts().State().scope;
+        m.schema_id = session_->Shortcuts().State().selected_schema_id;
+        m.payload = val;
+        session_->Shortcuts().ApplyMutation(m);
+      });
+  ui_->on_shortcuts_alt_select_keys_reset([this]() {
+    if (!session_)
+      return;
+    shortcuts_alt_keys_error_.clear();
+    SyncShortcutsAuxStateToUi();
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRestoreAlternativeSelectKeys;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+
+  // Category 2 callbacks
+  ui_->on_shortcuts_ascii_key_changed(
+      [this](const slint::SharedString& key_name, int idx) {
+        if (applying_shortcuts_ || !session_)
+          return;
+        const std::string k(key_name);
+        if (k == "Caps_Lock" && idx >= 4)
+          return;
+        const std::string val = AsciiSwitchValueAt(idx, k == "Caps_Lock");
+        const auto& st = session_->Shortcuts().State();
+        if (st.scope == ShortcutScope::kSchema &&
+            !st.has_local_ascii_switch_map) {
+          ascii_pin_key_name_ = k;
+          ascii_pin_value_ = val;
+          ascii_pin_confirm_open_ = true;
+          std::string preview;
+          for (const auto& [ek, ev] : st.ascii_switch_keys) {
+            if (!preview.empty())
+              preview += ", ";
+            preview += ek + ": " + (ek == k ? val : ev);
+          }
+          ui_->set_shortcuts_ascii_pin_preview_text(preview.c_str());
+          SyncShortcutsAuxStateToUi();
+          return;
+        }
+        ShortcutMutation m;
+        m.op = ShortcutMutationOp::kSetAsciiSwitchKey;
+        m.scope = st.scope;
+        m.schema_id = st.selected_schema_id;
+        m.field_key = k;
+        m.payload = val;
+        m.preserve_composer_map = true;
+        session_->Shortcuts().ApplyMutation(m);
+      });
+  ui_->on_shortcuts_ascii_pin_confirm([this]() {
+    if (!session_ || !ascii_pin_confirm_open_)
+      return;
+    const std::string k = ascii_pin_key_name_;
+    const std::string val = ascii_pin_value_;
+    ascii_pin_confirm_open_ = false;
+    SyncShortcutsAuxStateToUi();
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kSetAsciiSwitchKey;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    m.field_key = k;
+    m.payload = val;
+    m.preserve_composer_map = true;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_ascii_pin_cancel([this]() {
+    ascii_pin_confirm_open_ = false;
+    SyncShortcutsAuxStateToUi();
+    if (session_)
+      HandleShortcutsChanged(session_->Shortcuts().State());
+  });
+  ui_->on_shortcuts_ascii_flag_toggled(
+      [this](const slint::SharedString& flag, bool on) {
+        if (applying_shortcuts_ || !session_)
+          return;
+        ShortcutMutation m;
+        m.op = ShortcutMutationOp::kSetAsciiFlag;
+        m.scope = session_->Shortcuts().State().scope;
+        m.schema_id = session_->Shortcuts().State().selected_schema_id;
+        m.field_key = std::string(flag);
+        m.bool_value = on;
+        session_->Shortcuts().ApplyMutation(m);
+      });
+  ui_->on_shortcuts_ascii_flag_reset([this](const slint::SharedString& flag) {
+    if (!session_)
+      return;
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRestoreAsciiFlag;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    m.field_key = std::string(flag);
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_ascii_map_restore([this]() {
+    if (!session_)
+      return;
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRestoreAsciiSwitchMap;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+
+  // Category 3 callbacks
+  ui_->on_shortcuts_switcher_add([this](const slint::SharedString& raw) {
+    if (!session_)
+      return;
+    const std::string raw_str(raw);
+    auto commit_switcher_key = [this](const std::string& canonical) {
+      const auto& st = session_->Shortcuts().State();
+      std::vector<std::string> hks = st.switcher_hotkeys;
+      if (std::find(hks.begin(), hks.end(), canonical) != hks.end()) {
+        shortcuts_switcher_error_ =
+            PickStr(locale_, "该选单热键已存在。", "該選單熱鍵已存在。",
+                    "This switcher hotkey is already in the list.");
+        SyncShortcutsAuxStateToUi();
+        return;
+      }
+      if (hks.size() >= kMaxSwitcherHotkeys) {
+        shortcuts_switcher_error_ =
+            PickStr(locale_, "选单热键最多 8 项。", "選單熱鍵最多 8 項。",
+                    "Maximum 8 switcher hotkeys allowed.");
+        SyncShortcutsAuxStateToUi();
+        return;
+      }
+      shortcuts_switcher_error_.clear();
+      ui_->set_shortcuts_switcher_input("");
+      hks.push_back(canonical);
+      SyncShortcutsAuxStateToUi();
+      ShortcutMutation m;
+      m.op = ShortcutMutationOp::kSetSwitcherHotkeys;
+      m.hotkeys = std::move(hks);
+      session_->Shortcuts().ApplyMutation(m);
+    };
+    const auto pk = ParseShortcutKey(raw_str, ShortcutKeyPurpose::kSwitcher);
+    if (pk.ok) {
+      ++switcher_val_gen_;
+      switcher_val_pending_ = false;
+      ui_->set_shortcuts_capture_validating(false);
+      commit_switcher_key(pk.key.canonical);
+      return;
+    }
+    if (pk.code == "unknown_key" || pk.code == "unsupported_key") {
+      const uint64_t gen = ++switcher_val_gen_;
+      switcher_val_pending_ = true;
+      ui_->set_shortcuts_capture_validating(true);
+      session_->Shortcuts().ValidateKeyAsync(
+          raw_str, ShortcutKeyPurpose::kSwitcher, "switcher_manual",
+          [this, alive = bindings_alive_, gen, raw_str,
+           commit_switcher_key](const ShortcutKeyParseResult& async_res) {
+            if (!alive || !*alive || gen != switcher_val_gen_ ||
+                std::string(ui_->get_shortcuts_switcher_input()) != raw_str) {
+              return;
+            }
+            switcher_val_pending_ = false;
+            ui_->set_shortcuts_capture_validating(false);
+            if (async_res.ok) {
+              commit_switcher_key(async_res.key.canonical);
+            } else {
+              shortcuts_switcher_error_ =
+                  PickStr(locale_, "选单热键格式无效。", "選單熱鍵格式無效。",
+                          "Invalid switcher hotkey format.");
+              SyncShortcutsAuxStateToUi();
+            }
+          });
+      EnsureDrainTimer();
+      return;
+    }
+    shortcuts_switcher_error_ =
+        PickStr(locale_, "选单热键格式无效。", "選單熱鍵格式無效。",
+                "Invalid switcher hotkey format.");
+    SyncShortcutsAuxStateToUi();
+  });
+  ui_->on_shortcuts_switcher_remove([this](int idx) {
+    if (!session_)
+      return;
+    std::vector<std::string> hks =
+        session_->Shortcuts().State().switcher_hotkeys;
+    if (hks.size() <= 1 || idx < 0 || static_cast<size_t>(idx) >= hks.size())
+      return;
+    hks.erase(hks.begin() + idx);
+    shortcuts_switcher_error_.clear();
+    SyncShortcutsAuxStateToUi();
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kSetSwitcherHotkeys;
+    m.hotkeys = std::move(hks);
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_switcher_move([this](int idx, int delta) {
+    if (!session_)
+      return;
+    std::vector<std::string> hks =
+        session_->Shortcuts().State().switcher_hotkeys;
+    const int target = idx + delta;
+    if (idx < 0 || target < 0 || static_cast<size_t>(idx) >= hks.size() ||
+        static_cast<size_t>(target) >= hks.size()) {
+      return;
+    }
+    std::swap(hks[static_cast<size_t>(idx)], hks[static_cast<size_t>(target)]);
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kSetSwitcherHotkeys;
+    m.hotkeys = std::move(hks);
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_switcher_restore([this]() {
+    if (!session_)
+      return;
+    shortcuts_switcher_error_.clear();
+    SyncShortcutsAuxStateToUi();
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kRestoreSwitcherHotkeys;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_symbol_key_selected([this](const slint::SharedString& key) {
+    if (!session_)
+      return;
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kSetSymbolExpandKey;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    m.key_text = std::string(key);
+    session_->Shortcuts().ApplyMutation(m);
+  });
+
+  // Category 4 callbacks
+  ui_->on_shortcuts_resolve_tab_conflict([this](int which) {
+    if (!session_)
+      return;
+    ShortcutResolution res;
+    if (which == 0)
+      res.kind = ShortcutResolutionKind::kKeepTabWord;
+    else if (which == 1)
+      res.kind = ShortcutResolutionKind::kKeepTabPaging;
+    else
+      res.kind = ShortcutResolutionKind::kKeepTabRotate;
+    session_->Shortcuts().ResolveConflict(
+        std::string(ui_->get_shortcuts_tab_conflict_id()), res);
+  });
+
+  // Category 5 callbacks
+  ui_->on_shortcuts_rule_search_edited([this](const slint::SharedString& q) {
+    if (session_)
+      session_->Shortcuts().SetSearchQuery(std::string(q));
+  });
+  ui_->on_shortcuts_rule_search_cleared([this]() {
+    ui_->set_shortcuts_rule_search_query("");
+    if (session_) {
+      session_->Shortcuts().SetSearchQuery("");
+      session_->Shortcuts().SetRuleFilter(ShortcutRuleFilter::kAll);
+    }
+  });
+  ui_->on_shortcuts_rule_filter_selected([this](int f) {
+    if (session_ && f >= 0 && f <= 6) {
+      session_->Shortcuts().SetRuleFilter(static_cast<ShortcutRuleFilter>(f));
+    }
+  });
+  ui_->on_shortcuts_rule_open_add([this]() { OpenRuleEditorFor(0, ""); });
+  ui_->on_shortcuts_rule_action(
+      [this](const slint::SharedString& rid, const slint::SharedString& act) {
+        if (!session_)
+          return;
+        const std::string rule_id(rid);
+        const std::string action(act);
+        if (action == "toggle-expand") {
+          if (expanded_rule_ids_.count(rule_id) > 0)
+            expanded_rule_ids_.erase(rule_id);
+          else
+            expanded_rule_ids_.insert(rule_id);
+          HandleShortcutsChanged(session_->Shortcuts().State());
+          return;
+        }
+        if (action == "edit") {
+          OpenRuleEditorFor(1, rule_id);
+          return;
+        }
+        if (action == "override") {
+          OpenRuleEditorFor(2, rule_id);
+          return;
+        }
+        const ShortcutRule* rule =
+            FindShortcutRuleById(session_->Shortcuts().State(), rule_id);
+        if (action == "disable") {
+          if (rule && (rule->origin == ShortcutOrigin::kDefault ||
+                       rule->origin == ShortcutOrigin::kSchema)) {
+            disable_confirm_rule_id_ = rule_id;
+            disable_confirm_detail_ =
+                rule->event.canonical + " (" +
+                ShortcutConditionString(rule->condition) + ") → " +
+                FormatShortcutActionSummary(rule->action);
+            disable_confirm_open_ = true;
+            SyncShortcutsAuxStateToUi();
+            return;
+          }
+          ShortcutMutation m;
+          m.op = ShortcutMutationOp::kDisableRule;
+          m.scope = session_->Shortcuts().State().scope;
+          m.schema_id = session_->Shortcuts().State().selected_schema_id;
+          m.rule_id = rule_id;
+          m.confirm_projection = true;
+          session_->Shortcuts().ApplyMutation(m);
+          return;
+        }
+        if (action == "delete") {
+          if (rule && rule->origin == ShortcutOrigin::kUserCustom) {
+            delete_confirm_rule_id_ = rule_id;
+            delete_confirm_detail_ =
+                rule->event.canonical + " (" +
+                ShortcutConditionString(rule->condition) + ") → " +
+                FormatShortcutActionSummary(rule->action);
+            delete_confirm_open_ = true;
+            SyncShortcutsAuxStateToUi();
+            return;
+          }
+          ShortcutMutation m;
+          m.op = ShortcutMutationOp::kDeleteRule;
+          m.scope = session_->Shortcuts().State().scope;
+          m.schema_id = session_->Shortcuts().State().selected_schema_id;
+          m.rule_id = rule_id;
+          m.confirm_custom_delete = true;
+          session_->Shortcuts().ApplyMutation(m);
+          return;
+        }
+        if (action == "reenable" || action == "restore" ||
+            action == "remove-record") {
+          ShortcutMutation m;
+          m.op = ShortcutMutationOp::kRestoreRule;
+          m.scope = session_->Shortcuts().State().scope;
+          m.schema_id = session_->Shortcuts().State().selected_schema_id;
+          m.rule_id = rule_id;
+          session_->Shortcuts().ApplyMutation(m);
+        }
+      });
+  ui_->on_shortcuts_rule_editor_when_changed([this](int wi) {
+    if (applying_shortcuts_)
+      return;
+    rule_editor_when_idx_ = (wi >= 0 && wi < 5) ? wi : 2;
+    RefreshRuleEditorPreview();
+  });
+  ui_->on_shortcuts_rule_editor_action_changed([this](int ai) {
+    if (applying_shortcuts_)
+      return;
+    rule_editor_action_idx_ = (ai >= 0 && ai < 6) ? ai : 0;
+    RefreshRuleEditorPreview();
+  });
+  ui_->on_shortcuts_rule_editor_payload_edited(
+      [this](const slint::SharedString& p) {
+        if (applying_shortcuts_)
+          return;
+        rule_editor_payload_ = std::string(p);
+        RefreshRuleEditorPreview();
+      });
+  ui_->on_shortcuts_rule_editor_accept_edited(
+      [this](const slint::SharedString& t) {
+        if (applying_shortcuts_)
+          return;
+        rule_editor_accept_ = std::string(t);
+        rule_editor_val_ok_ = false;
+        rule_editor_val_pending_ = false;
+        rule_editor_val_resolved_ = false;
+        rule_editor_val_raw_.clear();
+        rule_editor_val_canonical_.clear();
+        ++rule_editor_val_gen_;
+        if (session_) {
+          session_->Shortcuts().CancelPendingKeyValidation("rule_editor");
+        }
+        ui_->set_shortcuts_capture_validating(false);
+        capture_manual_error_.clear();
+        SyncShortcutsCaptureToUi();
+        RefreshRuleEditorPreview();
+      });
+  ui_->on_shortcuts_rule_editor_accept_applied(
+      [this](const slint::SharedString& t) {
+        if (applying_shortcuts_)
+          return;
+        rule_editor_accept_ = std::string(t);
+        rule_editor_val_ok_ = false;
+        rule_editor_val_pending_ = false;
+        rule_editor_val_resolved_ = false;
+        rule_editor_val_raw_.clear();
+        rule_editor_val_canonical_.clear();
+        ++rule_editor_val_gen_;
+        if (session_) {
+          session_->Shortcuts().CancelPendingKeyValidation("rule_editor");
+        }
+        capture_manual_error_.clear();
+        SyncShortcutsCaptureToUi();
+        RefreshRuleEditorPreview();
+      });
+  ui_->on_shortcuts_rule_editor_save([this]() {
+    if (!session_ || !rule_editor_open_)
+      return;
+    ShortcutMutation m;
+    m.op = (rule_editor_mode_ == 1) ? ShortcutMutationOp::kEditRule
+           : (rule_editor_mode_ == 2) ? ShortcutMutationOp::kOverrideRule
+                                      : ShortcutMutationOp::kAddRule;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    m.rule_id = rule_editor_rule_id_;
+    m.key_text = (rule_editor_val_ok_ &&
+                  rule_editor_val_raw_ == rule_editor_accept_ &&
+                  !rule_editor_val_canonical_.empty())
+                     ? rule_editor_val_canonical_
+                     : rule_editor_accept_;
+    m.condition_text = ShortcutConditionByIndex(rule_editor_when_idx_);
+    m.action_kind = ShortcutActionKindByIndex(rule_editor_action_idx_);
+    m.payload = rule_editor_payload_;
+    m.include_compat_pair = rule_editor_include_compat_;
+    m.explicit_override_intent = (rule_editor_mode_ == 2);
+    if (session_->Shortcuts().ApplyMutation(m)) {
+      CancelActiveShortcutCapture();
+      rule_editor_open_ = false;
+      SyncShortcutsAuxStateToUi();
+    } else if (session_->Shortcuts().State().pending_projection_confirm_open) {
+      CancelActiveShortcutCapture();
+      rule_editor_open_ = false;
+      SyncShortcutsAuxStateToUi();
+    }
+  });
+  ui_->on_shortcuts_rule_editor_cancel([this]() {
+    CancelActiveShortcutCapture();
+    rule_editor_open_ = false;
+    SyncShortcutsAuxStateToUi();
+  });
+  ui_->on_shortcuts_disable_confirm_yes([this]() {
+    if (!session_)
+      return;
+    if (disable_confirm_open_) {
+      const std::string rid = disable_confirm_rule_id_;
+      disable_confirm_open_ = false;
+      SyncShortcutsAuxStateToUi();
+      ShortcutMutation m;
+      m.op = ShortcutMutationOp::kDisableRule;
+      m.scope = session_->Shortcuts().State().scope;
+      m.schema_id = session_->Shortcuts().State().selected_schema_id;
+      m.rule_id = rid;
+      m.confirm_projection = true;
+      session_->Shortcuts().ApplyMutation(m);
+      return;
+    }
+    if (session_->Shortcuts().State().pending_projection_confirm_open) {
+      session_->Shortcuts().ConfirmPendingProjection();
+      SyncShortcutsAuxStateToUi();
+    }
+  });
+  ui_->on_shortcuts_disable_confirm_no([this]() {
+    disable_confirm_open_ = false;
+    if (session_ &&
+        session_->Shortcuts().State().pending_projection_confirm_open) {
+      session_->Shortcuts().CancelPendingProjection();
+    }
+    SyncShortcutsAuxStateToUi();
+  });
+  ui_->on_shortcuts_delete_confirm_yes([this]() {
+    if (!session_ || !delete_confirm_open_)
+      return;
+    const std::string rid = delete_confirm_rule_id_;
+    delete_confirm_open_ = false;
+    SyncShortcutsAuxStateToUi();
+    ShortcutMutation m;
+    m.op = ShortcutMutationOp::kDeleteRule;
+    m.scope = session_->Shortcuts().State().scope;
+    m.schema_id = session_->Shortcuts().State().selected_schema_id;
+    m.rule_id = rid;
+    m.confirm_custom_delete = true;
+    session_->Shortcuts().ApplyMutation(m);
+  });
+  ui_->on_shortcuts_delete_confirm_no([this]() {
+    delete_confirm_open_ = false;
+    SyncShortcutsAuxStateToUi();
+  });
+  ui_->on_shortcuts_conflict_resolve(
+      [this](const slint::SharedString& cid, const slint::SharedString& act) {
+        if (!session_)
+          return;
+        const std::string c_id(cid);
+        const std::string a_str(act);
+        ShortcutResolution res;
+        if (a_str == "disable_inherited") {
+          res.kind = ShortcutResolutionKind::kDisableInherited;
+        } else if (a_str == "restore_inherited") {
+          res.kind = ShortcutResolutionKind::kRestoreInherited;
+        } else if (a_str == "keep_word") {
+          res.kind = ShortcutResolutionKind::kKeepTabWord;
+        } else if (a_str == "keep_paging") {
+          res.kind = ShortcutResolutionKind::kKeepTabPaging;
+        } else if (a_str == "keep_rotate") {
+          res.kind = ShortcutResolutionKind::kKeepTabRotate;
+        } else {
+          for (const auto& c : session_->Shortcuts().State().conflicts) {
+            if (c.id == c_id && !c.rule_ids.empty()) {
+              OpenRuleEditorFor(1, c.rule_ids[0]);
+              return;
+            }
+          }
+          return;
+        }
+        for (const auto& c : session_->Shortcuts().State().conflicts) {
+          if (c.id == c_id) {
+            for (const auto& r : c.resolutions) {
+              if (r.kind == res.kind) {
+                res = r;
+                break;
+              }
+            }
+            break;
+          }
+        }
+        session_->Shortcuts().ResolveConflict(c_id, res);
+      });
+  ui_->on_shortcuts_discard_target(
+      [this](int kind, const slint::SharedString& sid) {
+        if (!session_)
+          return;
+        ConfigTarget t{static_cast<ConfigTargetKind>(kind), std::string(sid)};
+        session_->Shortcuts().DiscardTarget(t);
+      });
 
   // Close modal
   ui_->on_close_modal_cancel([this]() {
@@ -4813,13 +8349,22 @@ void SettingsBindings::Attach() {
 void SettingsBindings::OnLocaleChanged(SettingsLocale locale) {
   locale_ = locale;
   ApplySettingsLocalization(*ui_, locale_);
+  ui_->set_en_us_mode(locale_ == SettingsLocale::kEnUs);
+  ui_->set_compact_nav_sync_gen(ui_->get_compact_nav_sync_gen() + 1);
   last_gen_rows_key_.clear();
   if (session_) {
     const auto dirty_vec = session_->DirtySections();
     std::set<SettingsSection> dirty_set(dirty_vec.begin(), dirty_vec.end());
     ApplyDirtyStateToUi(*ui_, dirty_set, locale_);
     const auto route = session_->CurrentRoute();
-    if (route.section == SettingsSection::kGeneral) {
+    if (route.section == SettingsSection::kSchemas &&
+        route.subview == SettingsSubview::kNone) {
+      HandleSchemasChanged(session_->Schemas().State());
+    } else if (route.section == SettingsSection::kPlugins) {
+      HandlePluginsChanged(session_->Plugins().State());
+    } else if (route.section == SettingsSection::kShortcuts) {
+      HandleShortcutsChanged(session_->Shortcuts().State());
+    } else if (route.section == SettingsSection::kGeneral) {
       HandleGeneralChanged(session_->General().State());
     } else if (route.section == SettingsSection::kImport) {
       HandleImportChanged(session_->Import().State());
@@ -4828,6 +8373,9 @@ void SettingsBindings::OnLocaleChanged(SettingsLocale locale) {
 }
 
 void SettingsBindings::HandleRouteChanged(const SettingsRoute& route) {
+  if (route.section != SettingsSection::kShortcuts) {
+    CancelActiveShortcutCapture();
+  }
   ui_->set_active_section(static_cast<int>(route.section));
   ui_->set_active_subview(static_cast<int>(route.subview));
   if (!route.focus_item.empty()) {
@@ -4866,6 +8414,9 @@ void SettingsBindings::HandleRouteChanged(const SettingsRoute& route) {
     StopApngTimer();
   } else if (route.section == SettingsSection::kPlugins) {
     HandlePluginsChanged(session_->Plugins().State());
+    StopApngTimer();
+  } else if (route.section == SettingsSection::kShortcuts) {
+    HandleShortcutsChanged(session_->Shortcuts().State());
     StopApngTimer();
   } else if (route.section == SettingsSection::kGeneral) {
     HandleGeneralChanged(session_->General().State());
@@ -4921,6 +8472,9 @@ void SettingsBindings::TryApplyPendingSemanticFocus() {
     ready = pst.loaded && !pst.loading &&
             (target.target_schema_id.empty() ||
              pst.selected_schema_id == target.target_schema_id);
+  } else if (cur.section == SettingsSection::kShortcuts) {
+    const auto& sst = session_->Shortcuts().State();
+    ready = sst.loaded && !sst.loading;
   } else if (cur.section == SettingsSection::kGeneral &&
              cur.subview == SettingsSubview::kNone) {
     ready = session_->General().State().loaded;
@@ -4935,15 +8489,23 @@ void SettingsBindings::TryApplyPendingSemanticFocus() {
     return;
 
   const std::string focus = target.focus_item;
-  // Reset before mutating Plugins state to avoid re-entrancy via EmitState().
+  // Reset before mutating Plugins/Shortcuts state to avoid re-entrancy via EmitState().
   pending_focus_route_.reset();
   last_applied_focus_item_.clear();
   ui_->set_focused_control_id("");
   ui_->set_plugins_focus_switch_index(-1);
-  if (focus == "adv-editor") {
+  if (cur.section == SettingsSection::kShortcuts) {
+    if (!target.target_schema_id.empty() &&
+        session_->Shortcuts().State().selected_schema_id !=
+            target.target_schema_id) {
+      session_->Shortcuts().SelectSchema(target.target_schema_id);
+    }
+    session_->Shortcuts().RevealItemForFocus(focus);
+    HandleShortcutsChanged(session_->Shortcuts().State());
+    ui_->set_shortcuts_requested_scroll_y(ShortcutScrollYForFocus(focus));
+    ui_->set_shortcuts_scroll_gen(ui_->get_shortcuts_scroll_gen() + 1);
+  } else if (focus == "adv-editor") {
     ui_->invoke_focus_advanced_editor();
-  } else if (focus == "sc-hk-input") {
-    ui_->invoke_set_workspace_scroll_y(-320.0f);
   } else if (focus == "sc-page-size") {
     ui_->invoke_set_workspace_scroll_y(-520.0f);
   } else if (focus == "sc-enabled-list" || focus == "dict-list" ||
@@ -5052,6 +8614,297 @@ void SettingsBindings::HandlePluginsChanged(const PluginsViewState& state) {
     ApplyPluginsStateToUi(*ui_, state, locale_, /*sync_search_input=*/false);
   }
   applying_plugins_ = false;
+  TryApplyPendingSemanticFocus();
+  if (state.busy || state.loading) {
+    EnsureDrainTimer();
+  } else {
+    StopDrainTimerIfIdle();
+  }
+}
+
+void SettingsBindings::SyncShortcutsCaptureToUi() {
+  const bool armed = (capture_state_ == 1);
+  ui_->set_shortcuts_capture_armed(armed);
+  ui_->set_shortcuts_ctx_capture_active(capture_state_ != 0 &&
+                                        capture_kind_ == "row");
+  ui_->set_shortcuts_ctx_capture_title(capture_title_.c_str());
+  ui_->set_shortcuts_switcher_capture_active(capture_state_ != 0 &&
+                                             capture_kind_ == "switcher");
+  ui_->set_shortcuts_rule_editor_capture_active(
+      capture_state_ != 0 && capture_kind_ == "rule_editor");
+  ui_->set_shortcuts_capture_state(capture_state_);
+  ui_->set_shortcuts_capture_candidate_key(capture_candidate_key_.c_str());
+  std::string target_file = "default.custom.yaml";
+  if (session_ && capture_kind_ != "switcher" &&
+      session_->Shortcuts().State().scope == ShortcutScope::kSchema &&
+      !session_->Shortcuts().State().selected_schema_id.empty()) {
+    target_file =
+        session_->Shortcuts().State().selected_schema_id + ".custom.yaml";
+  }
+  ui_->set_shortcuts_capture_target_filename(target_file.c_str());
+  ui_->set_shortcuts_capture_has_compat_pair(capture_has_compat_);
+  ui_->set_shortcuts_capture_compat_pair_key(capture_compat_key_.c_str());
+  ui_->set_shortcuts_capture_include_compat_pair(capture_include_compat_);
+  ui_->set_shortcuts_capture_conflict_text(capture_conflict_text_.c_str());
+  ui_->set_shortcuts_capture_conflict_blocking(capture_conflict_blocking_);
+  ui_->set_shortcuts_capture_unsupported_reason(
+      capture_unsupported_reason_.c_str());
+  ui_->set_shortcuts_capture_countdown(capture_countdown_);
+  ui_->set_shortcuts_capture_manual_error(capture_manual_error_.c_str());
+}
+
+void SettingsBindings::SyncShortcutsAuxStateToUi() {
+  const bool pending_proj =
+      session_ && session_->Shortcuts().State().pending_projection_confirm_open;
+  const bool dis_open = disable_confirm_open_ || pending_proj;
+  ui_->set_shortcuts_blocking_confirm_open(dis_open || delete_confirm_open_ ||
+                                           ascii_pin_confirm_open_);
+  ui_->set_shortcuts_disable_confirm_open(dis_open);
+  if (disable_confirm_open_) {
+    ui_->set_shortcuts_disable_confirm_detail(disable_confirm_detail_.c_str());
+  } else if (pending_proj) {
+    const auto& st = session_->Shortcuts().State();
+    std::string detail;
+    if (st.pending_projection_confirm_action == "tab_resolution") {
+      detail = PickStr(
+          locale_,
+          "此操作将切换 Tab 用途并固化继承规则到当前自定义文件（可随时恢复默认）。",
+          "此操作將切換 Tab 用途並固化繼承規則到目前自訂檔案（可隨時恢復預設）。",
+          "This will switch Tab behavior and pin inherited rules into your custom file (you can restore inheritance anytime).");
+    } else {
+      detail = PickStr(
+          locale_,
+          "此操作需要固化继承规则到自定义文件（可随时恢复默认）。",
+          "此操作需要固化繼承規則到自訂檔案（可隨時恢復預設）。",
+          "This requires pinning inherited rules into your custom file (you can restore inheritance anytime).");
+    }
+    if (!st.pending_projection_confirm_detail.empty()) {
+      detail += " (" + st.pending_projection_confirm_detail + ")";
+    }
+    ui_->set_shortcuts_disable_confirm_detail(detail.c_str());
+  } else {
+    ui_->set_shortcuts_disable_confirm_detail("");
+  }
+  ui_->set_shortcuts_delete_confirm_open(delete_confirm_open_);
+  ui_->set_shortcuts_delete_confirm_detail(delete_confirm_detail_.c_str());
+  ui_->set_shortcuts_ascii_pin_confirm_open(ascii_pin_confirm_open_);
+  ui_->set_shortcuts_rule_editor_open(rule_editor_open_);
+  ui_->set_shortcuts_rule_editor_mode(rule_editor_mode_);
+  ui_->set_shortcuts_conflicts_panel_open(conflicts_panel_open_);
+  ui_->set_shortcuts_switcher_error(shortcuts_switcher_error_.c_str());
+  ui_->set_shortcuts_alt_select_keys_error(shortcuts_alt_keys_error_.c_str());
+  ui_->set_shortcuts_proc_add_error(shortcuts_proc_add_error_.c_str());
+}
+
+void SettingsBindings::CancelActiveShortcutCapture() {
+  capture_timer_.stop();
+  ++capture_val_gen_;
+  capture_val_pending_ = false;
+  if (session_) {
+    session_->Shortcuts().CancelPendingKeyValidation("capture_manual");
+  }
+  ui_->set_shortcuts_capture_validating(false);
+  capture_state_ = 0;
+  capture_kind_.clear();
+  capture_row_id_.clear();
+  capture_title_.clear();
+  capture_candidate_key_.clear();
+  capture_compat_key_.clear();
+  capture_has_compat_ = false;
+  capture_include_compat_ = false;
+  capture_conflict_text_.clear();
+  capture_conflict_blocking_ = false;
+  capture_unsupported_reason_.clear();
+  capture_manual_error_.clear();
+  capture_countdown_ = 10;
+  SyncShortcutsCaptureToUi();
+}
+
+void SettingsBindings::StartShortcutsCapture(const std::string& kind,
+                                             const std::string& row_id,
+                                             const std::string& title) {
+  capture_timer_.stop();
+  capture_state_ = 1;
+  capture_kind_ = kind;
+  capture_row_id_ = row_id;
+  capture_title_ = title;
+  capture_candidate_key_.clear();
+  capture_compat_key_.clear();
+  capture_has_compat_ = false;
+  capture_include_compat_ = false;
+  capture_conflict_text_.clear();
+  capture_conflict_blocking_ = false;
+  capture_unsupported_reason_.clear();
+  capture_manual_error_.clear();
+  capture_countdown_ = 10;
+  ui_->set_shortcuts_capture_arm_focus_gen(
+      ui_->get_shortcuts_capture_arm_focus_gen() + 1);
+  SyncShortcutsCaptureToUi();
+  capture_timer_.start(
+      slint::TimerMode::Repeated, std::chrono::milliseconds(1000), [this]() {
+        if (capture_state_ != 1) {
+          capture_timer_.stop();
+          return;
+        }
+        --capture_countdown_;
+        if (capture_countdown_ <= 0) {
+          CancelActiveShortcutCapture();
+          return;
+        }
+        ui_->set_shortcuts_capture_countdown(capture_countdown_);
+      });
+}
+
+void SettingsBindings::OpenRuleEditorFor(int mode, const std::string& rule_id) {
+  CancelActiveShortcutCapture();
+  rule_editor_open_ = true;
+  rule_editor_mode_ = mode;
+  rule_editor_rule_id_ = rule_id;
+  rule_editor_include_compat_ = false;
+  ++rule_editor_val_gen_;
+  rule_editor_val_pending_ = false;
+  rule_editor_val_resolved_ = false;
+  rule_editor_val_ok_ = false;
+  rule_editor_val_raw_.clear();
+  rule_editor_val_canonical_.clear();
+  if (session_) {
+    session_->Shortcuts().CancelPendingKeyValidation("rule_editor");
+  }
+  ui_->set_shortcuts_capture_validating(false);
+  if ((mode == 1 || mode == 2) && session_) {
+    if (const ShortcutRule* r =
+            FindShortcutRuleById(session_->Shortcuts().State(), rule_id)) {
+      rule_editor_when_idx_ = ShortcutConditionIndex(r->condition);
+      rule_editor_action_idx_ = ShortcutActionKindIndex(r->action.kind);
+      rule_editor_accept_ = r->event.canonical;
+      rule_editor_payload_ = r->action.payload;
+    }
+  } else {
+    rule_editor_when_idx_ = 2;
+    rule_editor_action_idx_ = 0;
+    rule_editor_accept_.clear();
+    rule_editor_payload_.clear();
+  }
+  ui_->set_shortcuts_rule_editor_when_index(rule_editor_when_idx_);
+  ui_->set_shortcuts_rule_editor_action_index(rule_editor_action_idx_);
+  ui_->set_shortcuts_rule_editor_accept(rule_editor_accept_.c_str());
+  ui_->set_shortcuts_rule_editor_payload(rule_editor_payload_.c_str());
+  RefreshRuleEditorPreview();
+  SyncShortcutsAuxStateToUi();
+}
+
+void SettingsBindings::RefreshRuleEditorPreview() {
+  if (!session_)
+    return;
+  const auto& st = session_->Shortcuts().State();
+  const std::string target_file =
+      st.scope == ShortcutScope::kGlobal
+          ? "default.custom.yaml"
+          : (st.selected_schema_id.empty()
+                 ? "schema.custom.yaml"
+                 : st.selected_schema_id + ".custom.yaml");
+  ui_->set_shortcuts_rule_editor_target(target_file.c_str());
+  const std::string when_s = ShortcutConditionByIndex(rule_editor_when_idx_);
+  const ShortcutActionKind ak =
+      ShortcutActionKindByIndex(rule_editor_action_idx_);
+  const std::string act_s = ShortcutActionKindString(ak);
+  std::string preview = "{ when: " + when_s + ", accept: " +
+                        (rule_editor_accept_.empty() ? "<key>"
+                                                     : rule_editor_accept_) +
+                        ", " + act_s + ": " +
+                        (rule_editor_payload_.empty() ? "<value>"
+                                                      : rule_editor_payload_) +
+                        " }";
+  ui_->set_shortcuts_rule_editor_preview(preview.c_str());
+
+  std::string err;
+  bool can_save = true;
+  if (rule_editor_accept_.empty()) {
+    can_save = false;
+  } else {
+    const auto pk =
+        ParseShortcutKey(rule_editor_accept_, ShortcutKeyPurpose::kAccept);
+    if (pk.ok) {
+      rule_editor_val_ok_ = false;
+      rule_editor_val_pending_ = false;
+      rule_editor_val_resolved_ = false;
+    } else if (pk.code == "unknown_key" || pk.code == "unsupported_key") {
+      if (rule_editor_val_resolved_ &&
+          rule_editor_val_raw_ == rule_editor_accept_) {
+        if (!rule_editor_val_ok_) {
+          can_save = false;
+          err = PickStr(locale_, "触发按键无效。", "觸發按鍵無效。",
+                        "Invalid trigger key.");
+        }
+      } else if (!rule_editor_val_pending_ ||
+                 rule_editor_val_raw_ != rule_editor_accept_) {
+        can_save = false;
+        const std::string raw = rule_editor_accept_;
+        const uint64_t gen = ++rule_editor_val_gen_;
+        rule_editor_val_raw_ = raw;
+        rule_editor_val_pending_ = true;
+        rule_editor_val_resolved_ = false;
+        rule_editor_val_ok_ = false;
+        rule_editor_val_canonical_.clear();
+        ui_->set_shortcuts_capture_validating(true);
+        session_->Shortcuts().ValidateKeyAsync(
+            raw, ShortcutKeyPurpose::kAccept, "rule_editor",
+            [this, alive = bindings_alive_, gen,
+             raw](const ShortcutKeyParseResult& async_res) {
+              if (!alive || !*alive || gen != rule_editor_val_gen_ ||
+                  !rule_editor_open_ || rule_editor_accept_ != raw) {
+                return;
+              }
+              rule_editor_val_pending_ = false;
+              rule_editor_val_resolved_ = true;
+              rule_editor_val_ok_ = async_res.ok;
+              rule_editor_val_canonical_ =
+                  async_res.ok ? async_res.key.canonical : std::string();
+              ui_->set_shortcuts_capture_validating(false);
+              RefreshRuleEditorPreview();
+            });
+        EnsureDrainTimer();
+      } else {
+        can_save = false;
+      }
+    } else {
+      can_save = false;
+      err = PickStr(locale_, "触发按键无效。", "觸發按鍵無效。",
+                    "Invalid trigger key.");
+    }
+  }
+  if (can_save && rule_editor_payload_.empty()) {
+    can_save = false;
+  }
+  ui_->set_shortcuts_rule_editor_error(err.c_str());
+  ui_->set_shortcuts_rule_editor_can_save(can_save);
+}
+
+void SettingsBindings::HandleShortcutsChanged(const ShortcutsViewState& state) {
+  applying_shortcuts_ = true;
+  const bool on_shortcuts =
+      !session_ ||
+      session_->CurrentRoute().section == SettingsSection::kShortcuts;
+  ShortcutsRowCaches caches{
+      &cached_mode_rows_,
+      &cached_direct_schema_ids_,
+      &cached_selector_rows_,
+      &cached_ascii_binding_rows_,
+      &cached_proc_rows_,
+      &cached_custom_paging_rows_,
+      &cached_quick_cand_rows_,
+      &cached_editing_rows_,
+  };
+  PopulateShortcutsUi(*ui_, state, locale_,
+                      /*update_shared_chrome=*/on_shortcuts,
+                      /*sync_search_input=*/false, selector_layout_tab_,
+                      proc_tab_, expanded_rule_ids_, pending_mode_option_idx_,
+                      &caches);
+  SyncShortcutsAuxStateToUi();
+  SyncShortcutsCaptureToUi();
+  if (rule_editor_open_)
+    RefreshRuleEditorPreview();
+  applying_shortcuts_ = false;
   TryApplyPendingSemanticFocus();
   if (state.busy || state.loading) {
     EnsureDrainTimer();
@@ -5327,6 +9180,7 @@ void SettingsBindings::HandleOperationChanged(const SessionOperationState& op) {
   ui_->set_global_busy(op.busy || op.close_pending);
   ui_->set_close_modal_visible(op.close_modal_open);
   if (op.close_modal_open) {
+    CancelActiveShortcutCapture();
     if (session_) {
       session_->Skins().PauseApng();
     }

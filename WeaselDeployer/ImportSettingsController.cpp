@@ -29,43 +29,48 @@ void ResolveDirtyJumpTarget(const std::string& workspaces,
   if (workspaces.empty())
     return;
   if (workspaces.find("cloud") != std::string::npos) {
-    *out_section = 0;  // kCloudSync
-    *out_subview = 0;
+    *out_section = static_cast<int>(SettingsSection::kCloudSync);
+    *out_subview = static_cast<int>(SettingsSubview::kNone);
     return;
   }
   if (workspaces.find("skins") != std::string::npos) {
-    *out_section = 1;  // kAppearance
-    *out_subview = 2;  // kAppearanceSkinsCatalog
+    *out_section = static_cast<int>(SettingsSection::kAppearance);
+    *out_subview = static_cast<int>(SettingsSubview::kAppearanceSkinsCatalog);
     return;
   }
   if (workspaces.find("appearance") != std::string::npos) {
-    *out_section = 1;
-    *out_subview = 0;
+    *out_section = static_cast<int>(SettingsSection::kAppearance);
+    *out_subview = static_cast<int>(SettingsSubview::kNone);
     return;
   }
   if (workspaces.find("schemas") != std::string::npos) {
-    *out_section = 2;
-    *out_subview = 0;
+    *out_section = static_cast<int>(SettingsSection::kSchemas);
+    *out_subview = static_cast<int>(SettingsSubview::kNone);
     return;
   }
   if (workspaces.find("plugins") != std::string::npos ||
       workspaces.find("symbols") != std::string::npos) {
-    *out_section = 3;
-    *out_subview = 0;
+    *out_section = static_cast<int>(SettingsSection::kPlugins);
+    *out_subview = static_cast<int>(SettingsSubview::kNone);
+    return;
+  }
+  if (workspaces.find("shortcuts") != std::string::npos) {
+    *out_section = static_cast<int>(SettingsSection::kShortcuts);
+    *out_subview = static_cast<int>(SettingsSubview::kNone);
     return;
   }
   if (workspaces.find("advanced") != std::string::npos) {
-    *out_section = 4;
-    *out_subview = 4;  // kGeneralAdvanced
+    *out_section = static_cast<int>(SettingsSection::kGeneral);
+    *out_subview = static_cast<int>(SettingsSubview::kGeneralAdvanced);
     return;
   }
   if (workspaces.find("general") != std::string::npos) {
-    *out_section = 4;
-    *out_subview = 0;
+    *out_section = static_cast<int>(SettingsSection::kGeneral);
+    *out_subview = static_cast<int>(SettingsSubview::kNone);
     return;
   }
-  *out_section = 1;
-  *out_subview = 0;
+  *out_section = static_cast<int>(SettingsSection::kAppearance);
+  *out_subview = static_cast<int>(SettingsSubview::kNone);
 }
 
 }  // namespace

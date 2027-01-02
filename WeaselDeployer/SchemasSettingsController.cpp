@@ -37,9 +37,11 @@ SchemasSettingsController::SchemasSettingsController(
     auto locked = locked_sync_schemas_;
     callbacks_.coordinator->RegisterExternalDirtyChecker(
         "schemas", [weak_alive, locked](const ConfigTarget& target) {
-          return !weak_alive.expired() &&
-                 target.kind == ConfigTargetKind::kSchema &&
-                 locked->count(target.schema_id) > 0;
+          if (weak_alive.expired() || target.kind != ConfigTargetKind::kSchema)
+            return false;
+          const std::string canon =
+              CanonicalizeConfigTargetSchemaId(target.schema_id);
+          return locked->count(canon) > 0;
         });
   }
 }
@@ -330,8 +332,10 @@ void SchemasSettingsController::RestoreDraftFromSnapshot() {
   state_.reload_pending = false;
   state_.reload_failed = false;
   schemas_modified_ = false;
-  hotkeys_modified_ = false;
   page_size_modified_ = false;
+  state_.alt_keys_error_schema.clear();
+  state_.alt_keys_required_len = 0;
+  state_.alt_keys_actual_len = 0;
   RebuildDerivedViews();
 }
 
@@ -392,9 +396,37 @@ void SchemasSettingsController::RevalidateHotkeysForEnabledDraft() {
   }
 }
 
+bool SchemasSettingsController::RevalidateAltSelectKeysForDraft() {
+  state_.alt_keys_error_schema.clear();
+  state_.alt_keys_required_len = 0;
+  state_.alt_keys_actual_len = 0;
+  std::map<std::string, int> ov_ps;
+  for (const auto& ov : snapshot_.page_size_overrides) {
+    ov_ps[ov.schema_id] = ov.effective_page_size;
+  }
+  for (const auto& sid : state_.enabled_schema_ids) {
+    int eff_ps = state_.page_size;
+    if (state_.sync_page_size_schemas.count(sid) == 0) {
+      auto oit = ov_ps.find(sid);
+      if (oit != ov_ps.end() && oit->second > 0)
+        eff_ps = oit->second;
+    }
+    std::string alt_keys = snapshot_.global_alternative_select_keys;
+    auto ait = snapshot_.schema_alternative_select_keys.find(sid);
+    if (ait != snapshot_.schema_alternative_select_keys.end())
+      alt_keys = ait->second;
+    if (!alt_keys.empty() && static_cast<int>(alt_keys.size()) < eff_ps) {
+      state_.alt_keys_error_schema = sid;
+      state_.alt_keys_required_len = eff_ps;
+      state_.alt_keys_actual_len = static_cast<int>(alt_keys.size());
+      return false;
+    }
+  }
+  return true;
+}
+
 void SchemasSettingsController::SyncDirtyFlag(bool emit_callback) {
-  const bool next_dirty = schemas_modified_ || hotkeys_modified_ ||
-                          page_size_modified_ ||
+  const bool next_dirty = schemas_modified_ || page_size_modified_ ||
                           !state_.sync_page_size_schemas.empty();
   state_.dirty = next_dirty;
   if (next_dirty) {
@@ -404,7 +436,10 @@ void SchemasSettingsController::SyncDirtyFlag(bool emit_callback) {
         locked_sync_schemas_->clear();
         state_.conflict_reload_required = true;
       } else {
-        *locked_sync_schemas_ = state_.sync_page_size_schemas;
+        locked_sync_schemas_->clear();
+        for (const auto& sid : state_.sync_page_size_schemas) {
+          locked_sync_schemas_->insert(CanonicalizeConfigTargetSchemaId(sid));
+        }
       }
     } else {
       locked_sync_schemas_->clear();
@@ -453,7 +488,11 @@ void SchemasSettingsController::ToggleSchema(const std::string& schema_id,
   RevalidateHotkeysForEnabledDraft();
   if (list.empty()) {
     SetStatus("error", "schema_list_empty");
-  } else if (state_.status_code == "schema_list_empty") {
+  } else if (!RevalidateAltSelectKeysForDraft()) {
+    SetStatus("error", "alternative_select_keys_too_short",
+              state_.alt_keys_error_schema);
+  } else if (state_.status_code == "schema_list_empty" ||
+             state_.status_code == "alternative_select_keys_too_short") {
     SetStatus("", "");
   }
   SyncDirtyFlag();
@@ -481,88 +520,6 @@ void SchemasSettingsController::MoveEnabledSchema(const std::string& schema_id,
   EmitState();
 }
 
-bool SchemasSettingsController::SetHotkeys(
-    const std::vector<std::string>& hotkeys) {
-  if (!CanEditTarget(/*need_draft=*/true))
-    return false;
-  std::set<std::string> active_set(state_.enabled_schema_ids.begin(),
-                                   state_.enabled_schema_ids.end());
-  std::map<std::string, std::vector<std::string>> rel_s8;
-  for (const auto& [k, sids] : state_.stage8_expand_keys) {
-    for (const auto& sid : sids) {
-      if (active_set.count(sid) > 0)
-        rel_s8[k].push_back(sid);
-    }
-  }
-  std::string err_code;
-  std::string diag;
-  if (!ValidateSwitcherHotkeyList(hotkeys, rel_s8, &err_code, &diag)) {
-    state_.hotkey_error_code = err_code;
-    state_.hotkey_error_detail = diag;
-    SetStatus("error", err_code == "key_conflict" ? "key_conflict"
-                                                  : "invalid_key",
-              diag);
-    EmitState();
-    return false;
-  }
-
-  state_.hotkeys = hotkeys;
-  state_.hotkey_error_code.clear();
-  state_.hotkey_error_detail.clear();
-  ++state_.draft_revision;
-  hotkeys_modified_ = (state_.hotkeys != snapshot_.hotkeys);
-  if (state_.status_code == "invalid_key" ||
-      state_.status_code == "key_conflict") {
-    SetStatus("", "");
-  }
-  SyncDirtyFlag();
-  EmitState();
-  return true;
-}
-
-bool SchemasSettingsController::AddHotkey(const std::string& hotkey) {
-  if (!CanEditTarget(/*need_draft=*/true))
-    return false;
-  std::string err;
-  if (!ValidateRimeHotkey(hotkey, &err)) {
-    state_.hotkey_error_code = "invalid_key";
-    state_.hotkey_error_detail = err;
-    SetStatus("error", "invalid_key", err);
-    EmitState();
-    return false;
-  }
-  auto next = state_.hotkeys;
-  if (std::find(next.begin(), next.end(), hotkey) != next.end()) {
-    state_.hotkey_error_code = "duplicate_key";
-    state_.hotkey_error_detail = hotkey;
-    SetStatus("error", "invalid_key", "duplicate_key");
-    EmitState();
-    return false;
-  }
-  next.push_back(hotkey);
-  return SetHotkeys(next);
-}
-
-void SchemasSettingsController::RemoveHotkey(size_t index) {
-  if (!CanEditTarget(/*need_draft=*/true))
-    return;
-  if (index >= state_.hotkeys.size())
-    return;
-  state_.hotkeys.erase(state_.hotkeys.begin() + static_cast<ptrdiff_t>(index));
-  ++state_.draft_revision;
-  hotkeys_modified_ = (state_.hotkeys != snapshot_.hotkeys);
-  RevalidateHotkeysForEnabledDraft();
-  SyncDirtyFlag();
-  EmitState();
-}
-
-void SchemasSettingsController::ResetDefaultHotkeys() {
-  const auto defaults = snapshot_.default_hotkeys.empty()
-                            ? FallbackDefaultHotkeys()
-                            : snapshot_.default_hotkeys;
-  SetHotkeys(defaults);
-}
-
 void SchemasSettingsController::SetPageSize(int page_size) {
   if (!CanEditTarget(/*need_draft=*/true))
     return;
@@ -570,6 +527,12 @@ void SchemasSettingsController::SetPageSize(int page_size) {
   state_.page_size = clamped;
   ++state_.draft_revision;
   page_size_modified_ = (state_.page_size != snapshot_.global_page_size);
+  if (!RevalidateAltSelectKeysForDraft()) {
+    SetStatus("error", "alternative_select_keys_too_short",
+              state_.alt_keys_error_schema);
+  } else if (state_.status_code == "alternative_select_keys_too_short") {
+    SetStatus("", "");
+  }
   SyncDirtyFlag();
   EmitState();
 }
@@ -614,6 +577,12 @@ bool SchemasSettingsController::ToggleSyncPageSizeSchema(
     state_.sync_page_size_schemas.erase(schema_id);
   }
   ++state_.draft_revision;
+  if (!RevalidateAltSelectKeysForDraft()) {
+    SetStatus("error", "alternative_select_keys_too_short",
+              state_.alt_keys_error_schema);
+  } else if (state_.status_code == "alternative_select_keys_too_short") {
+    SetStatus("", "");
+  }
   SyncDirtyFlag();
   EmitState();
   return true;
@@ -696,17 +665,14 @@ bool SchemasSettingsController::Apply() {
     EmitState();
     return false;
   }
-  RevalidateHotkeysForEnabledDraft();
-  if (!state_.hotkey_error_code.empty()) {
-    SetStatus("error",
-              state_.hotkey_error_code == "key_conflict" ? "key_conflict"
-                                                         : "invalid_key",
-              state_.hotkey_error_detail);
+  if (state_.page_size < kMinPageSize || state_.page_size > kMaxPageSize) {
+    SetStatus("error", "page_size_invalid");
     EmitState();
     return false;
   }
-  if (state_.page_size < kMinPageSize || state_.page_size > kMaxPageSize) {
-    SetStatus("error", "page_size_invalid");
+  if (!RevalidateAltSelectKeysForDraft()) {
+    SetStatus("error", "alternative_select_keys_too_short",
+              state_.alt_keys_error_schema);
     EmitState();
     return false;
   }
@@ -744,8 +710,8 @@ bool SchemasSettingsController::Apply() {
   req.expected_schema_custom_baselines = snapshot_.schema_custom_baselines;
   req.changes.update_schema_list = schemas_modified_;
   req.changes.enabled_schema_ids = state_.enabled_schema_ids;
-  req.changes.update_hotkeys = hotkeys_modified_;
-  req.changes.hotkeys = state_.hotkeys;
+  // Hotkey editing belongs exclusively to Shortcuts (SPEC-shortcuts.md §7.2).
+  req.changes.update_hotkeys = false;
   req.changes.update_page_size = page_size_modified_;
   req.changes.page_size = state_.page_size;
   req.changes.sync_page_size_schemas.assign(
@@ -873,7 +839,6 @@ bool SchemasSettingsController::Apply() {
               state_.page_size = snapshot_.global_page_size;
               state_.sync_page_size_schemas.clear();
               schemas_modified_ = false;
-              hotkeys_modified_ = false;
               page_size_modified_ = false;
               RebuildDerivedViews();
               RevalidateHotkeysForEnabledDraft();

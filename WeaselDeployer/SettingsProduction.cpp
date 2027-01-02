@@ -28,11 +28,36 @@
 #include "PluginSettings.h"
 #include "SettingsDeployment.h"
 #include "SettingsDescriptors.h"
+#include "ShortcutSettings.h"
 #include "SwitcherSettings.h"
 #include "SymbolSettings.h"
 #include "UIStyleSettings.h"
 
+// Exported C++ helpers in librime 1.19.0 rime.dll / rime.lib (absent from the
+// RimeApi function table). Isolated in the production adapter so Core tests
+// never link rime.lib directly (SPEC-shortcuts.md §4.2).
+__declspec(dllimport) int RimeGetKeycodeByName(const char* name);
+__declspec(dllimport) int RimeGetModifierByName(const char* name);
+__declspec(dllimport) const char* RimeGetKeyName(int keycode);
+__declspec(dllimport) const char* RimeGetModifierName(int modifier);
+
 namespace hare {
+
+namespace {
+
+ShortcutKeyResolver MakeProductionShortcutKeyResolver() {
+  ShortcutKeyResolver r;
+  r.get_keycode_by_name = [](const char* name) {
+    return name ? RimeGetKeycodeByName(name) : 0;
+  };
+  r.get_modifier_by_name = [](const char* name) {
+    return name ? RimeGetModifierByName(name) : 0;
+  };
+  r.get_key_name = [](int code) { return RimeGetKeyName(code); };
+  return r;
+}
+
+}  // namespace
 
 bool HasRequiredRimeApis(RimeApi* rime) {
   return rime && RIME_PROVIDED(rime, setup) &&
@@ -422,6 +447,67 @@ SettingsRimeOps MakeProductionSettingsRimeOps(
     return ExecuteDictionaryOperationWithRime(
         req, rime, CheckedLeversApi(rime), bound_user_dir.path, hooks);
   };
+
+  ops.read_shortcuts =
+      [bound_user_dir](const ShortcutReadRequest& req) -> ShortcutSnapshot {
+    RimeApi* rime = rime_get_api();
+    ShortcutReadRequest copy = req;
+    if (copy.user_dir.empty())
+      copy.user_dir = bound_user_dir.path;
+    if (copy.shared_dir.empty())
+      copy.shared_dir = WeaselSharedDataPath();
+    if (!copy.resolver.get_keycode_by_name)
+      copy.resolver = MakeProductionShortcutKeyResolver();
+    return ReadShortcutSettings(rime, CheckedLeversApi(rime), copy);
+  };
+
+  ops.apply_shortcuts =
+      [bound_user_dir](const ShortcutApplyRequest& req) -> ShortcutApplyResult {
+    if (HasSessionUserDirDrifted(bound_user_dir)) {
+      ShortcutApplyResult res;
+      res.code = ConfigTransactionCode::kConflict;
+      res.phase = "validate";
+      res.diagnostic = "user_dir_changed";
+      return res;
+    }
+    RimeApi* rime = rime_get_api();
+    ShortcutApplyRequest copy = req;
+    if (copy.user_dir.empty())
+      copy.user_dir = bound_user_dir.path;
+    if (copy.shared_dir.empty())
+      copy.shared_dir = WeaselSharedDataPath();
+    if (!copy.resolver.get_keycode_by_name)
+      copy.resolver = MakeProductionShortcutKeyResolver();
+    SettingsDeploymentHooks hooks;
+    hooks.check_user_dir_unchanged = [bound_user_dir]() {
+      return !HasSessionUserDirDrifted(bound_user_dir);
+    };
+    hooks.configured_sync_dir = SyncDirectory(bound_user_dir.path);
+    return ExecuteShortcutApplyTransaction(copy, rime, CheckedLeversApi(rime),
+                                           hooks);
+  };
+
+  ops.validate_shortcut_key = [](const std::string& key_text,
+                                 ShortcutKeyPurpose purpose)
+      -> ShortcutKeyParseResult {
+    const ShortcutKeyResolver resolver = MakeProductionShortcutKeyResolver();
+    return ParseShortcutKey(key_text, purpose, &resolver);
+  };
+
+  ops.scan_unresolved_batches =
+      [](const std::filesystem::path& user_dir) {
+        return DiscoverUnresolvedBatchTransactions(user_dir);
+      };
+
+  ops.reconcile_batch_manifest =
+      [](const std::filesystem::path& manifest_path, std::string* out_err,
+         std::string_view expected_batch_id, size_t expected_target_count,
+         const std::vector<ConfigTarget>& expected_targets,
+         std::string_view expected_manifest_sha256) {
+        return MarkBatchTransactionReconciled(
+            manifest_path, out_err, expected_batch_id, expected_target_count,
+            expected_targets, expected_manifest_sha256);
+      };
 
   ops.finalize_rime = [state]() {
     RimeApi* rime = rime_get_api();

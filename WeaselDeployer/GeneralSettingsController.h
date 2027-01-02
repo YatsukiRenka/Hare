@@ -7,6 +7,7 @@
 #include "ConfigurationPanel.h"
 #include "SettingsDescriptors.h"
 #include "SettingsRime.h"
+#include "SettingsRoute.h"
 #include "SettingsWorker.h"
 
 #include <HareUserDirectory.h>
@@ -30,8 +31,8 @@ enum class PendingAdvancedGuardKind {
 };
 
 struct GeneralNavTarget {
-  int section = 4;  // Matches SettingsSection enum values (0..5)
-  int subview = 0;  // Matches SettingsSubview enum values (0..4)
+  int section = static_cast<int>(SettingsSection::kGeneral);
+  int subview = static_cast<int>(SettingsSubview::kNone);
   std::string target_schema_id;
   std::string focus_item;
 };

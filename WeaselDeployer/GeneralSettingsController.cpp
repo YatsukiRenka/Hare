@@ -74,7 +74,8 @@ std::string NormalizeEolToCrlf(std::string_view s) {
 
 bool ContainsManagedRegion(std::string_view bytes) {
   return bytes.find("hare_stage9") != std::string_view::npos ||
-         bytes.find("hare_symbols") != std::string_view::npos;
+         bytes.find("hare_symbols") != std::string_view::npos ||
+         bytes.find("hare_shortcuts") != std::string_view::npos;
 }
 
 bool IsTargetSnapshotTrusted(const weasel::FileHashSnapshot& fs,
@@ -96,43 +97,48 @@ GeneralNavTarget ResolveDescriptorNavigation(const SettingDescriptor& desc) {
     nav.target_schema_id = desc.target.schema_id;
   }
   if (desc.owner == "cloud") {
-    nav.section = 0;  // kCloudSync
-    nav.subview = 0;
+    nav.section = static_cast<int>(SettingsSection::kCloudSync);
+    nav.subview = static_cast<int>(SettingsSubview::kNone);
     return nav;
   }
   if (desc.owner == "appearance") {
-    nav.section = 1;  // kAppearance
+    nav.section = static_cast<int>(SettingsSection::kAppearance);
     if (desc.focus_subtab == "skin") {
-      nav.subview = 2;  // kAppearanceSkinsCatalog
+      nav.subview = static_cast<int>(SettingsSubview::kAppearanceSkinsCatalog);
     } else {
-      nav.subview = 0;  // kNone (Style & Fonts)
+      nav.subview = static_cast<int>(SettingsSubview::kNone);
     }
     return nav;
   }
   if (desc.owner == "schemas") {
-    nav.section = 2;  // kSchemas
+    nav.section = static_cast<int>(SettingsSection::kSchemas);
     if (desc.focus_subtab == "dict") {
-      nav.subview = 1;  // kSchemasDictManagement
+      nav.subview = static_cast<int>(SettingsSubview::kSchemasDictManagement);
     } else {
-      nav.subview = 0;  // kNone
+      nav.subview = static_cast<int>(SettingsSubview::kNone);
     }
     return nav;
   }
   if (desc.owner == "plugins") {
-    nav.section = 3;  // kPlugins
-    nav.subview = 0;
+    nav.section = static_cast<int>(SettingsSection::kPlugins);
+    nav.subview = static_cast<int>(SettingsSubview::kNone);
+    return nav;
+  }
+  if (desc.owner == "shortcuts") {
+    nav.section = static_cast<int>(SettingsSection::kShortcuts);
+    nav.subview = static_cast<int>(SettingsSubview::kNone);
     return nav;
   }
   if (desc.owner == "import") {
-    nav.section = 5;  // kImport
-    nav.subview = 0;
+    nav.section = static_cast<int>(SettingsSection::kImport);
+    nav.subview = static_cast<int>(SettingsSubview::kNone);
     return nav;
   }
-  nav.section = 4;  // kGeneral
+  nav.section = static_cast<int>(SettingsSection::kGeneral);
   if (desc.focus_subtab == "advanced") {
-    nav.subview = 4;  // kGeneralAdvanced
+    nav.subview = static_cast<int>(SettingsSubview::kGeneralAdvanced);
   } else {
-    nav.subview = 0;
+    nav.subview = static_cast<int>(SettingsSubview::kNone);
   }
   return nav;
 }

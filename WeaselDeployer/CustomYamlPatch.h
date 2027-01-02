@@ -235,4 +235,37 @@ bool BuildLosslessSequencePatchYaml(std::string_view original_utf8,
                                     bool* out_supported,
                                     std::string* out_diagnostic = nullptr);
 
+// Reusable lossless YAML span helpers shared with ShortcutYaml.
+struct YamlTextEdit {
+  size_t start = 0;
+  size_t end = 0;
+  std::string replacement;
+};
+
+struct YamlMappingEntrySpan {
+  std::string key;
+  weasel::SkinYamlSpan key_span;
+  weasel::SkinYamlSpan value_span;
+  const weasel::SkinYamlNode* value_node = nullptr;
+};
+
+std::string DetectYamlEol(std::string_view text);
+size_t DetectYamlUtf8Bom(std::string_view text);
+bool ApplyDescendingYamlEdits(std::string* text,
+                              std::vector<YamlTextEdit> edits,
+                              std::string* out_diag);
+bool ExtractYamlMappingEntrySpans(
+    const std::vector<weasel::SkinYamlEvent>& events,
+    const weasel::SkinYamlNode& mapping_node,
+    std::vector<YamlMappingEntrySpan>* out_entries);
+size_t FindYamlNodeLastContentEndByte(
+    const std::vector<weasel::SkinYamlEvent>& events,
+    const weasel::SkinYamlNode& node);
+bool ComputeYamlBlockEntryEraseSpan(
+    std::string_view text,
+    const std::vector<weasel::SkinYamlEvent>& events,
+    const YamlMappingEntrySpan& entry,
+    size_t* out_start,
+    size_t* out_end);
+
 }  // namespace hare

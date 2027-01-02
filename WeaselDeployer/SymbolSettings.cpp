@@ -3,6 +3,8 @@
 
 #include "SymbolSettings.h"
 
+#include "SettingsDeployment.h"
+
 #include "../RimeWithWeasel/SkinYaml.h"
 
 #include <windows.h>
@@ -2284,9 +2286,12 @@ SymbolSettingsSnapshot ReadSymbolSettings(
     return snap;
   }
   bool found_schema = false;
+  std::string exact_schema_id = location.schema_id;
   for (const auto& item : list.schemas) {
     if (item.schema_id == location.schema_id) {
       found_schema = true;
+      exact_schema_id = item.schema_id;
+      snap.schema_id = item.schema_id;
       snap.schema_name = item.name;
       break;
     }
@@ -2298,7 +2303,7 @@ SymbolSettingsSnapshot ReadSymbolSettings(
   }
 
   RimeConfigGuard scfg{rime};
-  if (!rime->schema_open(location.schema_id.c_str(), &scfg.cfg)) {
+  if (!rime->schema_open(exact_schema_id.c_str(), &scfg.cfg)) {
     snap.code = "schema_open_failed";
     snap.diagnostic = "Failed to open deployed schema configuration";
     return snap;
@@ -2783,6 +2788,19 @@ SymbolDeployResult ExecuteSymbolDeployTransaction(
     result.status = SymbolDeployStatus::kMissingModule;
     result.diagnostic = "Hare symbol Lua modules are missing";
     return result;
+  }
+
+  // P1-10: Refuse single-target writes while an unresolved/corrupt batch
+  // recovery manifest exists for this user directory.
+  if (!request.skip_unresolved_batch_check) {
+    const auto unresolved =
+        DiscoverUnresolvedBatchTransactions(request.user_dir);
+    if (!unresolved.empty()) {
+      result.status = SymbolDeployStatus::kRecoveryRequired;
+      result.diagnostic =
+          "Unresolved batch transaction exists; reconcile before writing";
+      return result;
+    }
   }
 
   // Step 1-3: Re-read current snapshot and validate preconditions.
@@ -3271,6 +3289,160 @@ SymbolDeployResult ExecuteSymbolDeployTransaction(
                         : SymbolDeployStatus::kOk;
   }
   return result;
+}
+
+void CollectSymbolKeyConflictsFromConfig(
+    RimeApi* rime,
+    RimeConfig* cfg,
+    std::map<std::string, std::string>* out_conflicts) {
+  CollectKeyConflictsFromConfig(rime, cfg, out_conflicts);
+}
+
+SymbolPatchResult PlanSymbolExpandKeyOnlyUpdate(
+    const std::string& original_utf8,
+    const SymbolSettingsSnapshot& snapshot,
+    const std::string& new_expand_key,
+    RimeApi* rime) {
+  SymbolPatchResult err;
+  if (!IsAllowedSymbolExpandKey(new_expand_key)) {
+    err.status = SymbolPatchStatus::kInvalidKey;
+    err.diagnostic = "expand_key must be one of F6, F7, F8, F9";
+    return err;
+  }
+  if (!snapshot.enabled ||
+      snapshot.ownership != SymbolOwnershipStatus::kManaged ||
+      !snapshot.modules_present ||
+      snapshot.insert_mode == SymbolFilterInsertMode::kUnsupported) {
+    err.status = SymbolPatchStatus::kConflict;
+    err.diagnostic =
+        "Symbol expansion key can only be changed on an enabled intact managed "
+        "block";
+    return err;
+  }
+  const CustomYamlInspection info = InspectCustomYaml(original_utf8);
+  if (!info.managed_present ||
+      info.ownership != SymbolOwnershipStatus::kManaged ||
+      info.managed_filter_mode != snapshot.insert_mode) {
+    err.status = SymbolPatchStatus::kConflict;
+    err.diagnostic =
+        "Managed symbol block is missing, modified, or uses a different filter "
+        "mode";
+    return err;
+  }
+
+  SymbolPatchRequest req;
+  req.enable = true;
+  req.expand_key = new_expand_key;
+  req.insert_mode = snapshot.insert_mode;
+  const SymbolPatchResult res =
+      PatchSymbolSettingsText(original_utf8, req, rime);
+  if (res.status != SymbolPatchStatus::kOk || !res.changed) {
+    return res;
+  }
+
+  // Strictly prove ONLY the expand_key scalar and 16-hex header fingerprint
+  // changed by comparing bytes with those two exact spans masked out.
+  const size_t s = info.managed_expand_key_span.start_byte;
+  const size_t e = info.managed_expand_key_span.end_byte;
+  const size_t fp_s = info.markers.fp_start;
+  const size_t fp_e = info.markers.fp_end;
+  const std::string quoted_new = QuoteYamlDouble(new_expand_key);
+  if (fp_s >= fp_e || fp_e >= s || s >= e || e > original_utf8.size() ||
+      res.patched_yaml.size() !=
+          original_utf8.size() - (e - s) + quoted_new.size()) {
+    err.status = SymbolPatchStatus::kUnsupportedYaml;
+    err.diagnostic = "Key-only update unexpectedly changed extra YAML spans";
+    return err;
+  }
+  const bool prefix_ok =
+      original_utf8.compare(0, fp_s, res.patched_yaml, 0, fp_s) == 0;
+  const bool mid_ok =
+      original_utf8.compare(fp_e, s - fp_e, res.patched_yaml, fp_e, s - fp_e) ==
+      0;
+  const size_t new_tail_start = s + quoted_new.size();
+  const bool tail_ok =
+      original_utf8.compare(e, original_utf8.size() - e, res.patched_yaml,
+                            new_tail_start,
+                            res.patched_yaml.size() - new_tail_start) == 0;
+  if (!prefix_ok || !mid_ok || !tail_ok) {
+    err.status = SymbolPatchStatus::kUnsupportedYaml;
+    err.diagnostic =
+        "Key-only update modified bytes outside expand_key and header "
+        "fingerprint";
+    return err;
+  }
+  return res;
+}
+
+bool VerifyDeployedSymbolState(RimeApi* rime,
+                               const std::string& schema_id,
+                               const std::string& expected_expand_key,
+                               const std::vector<std::string>& expected_procs,
+                               const std::vector<std::string>& expected_filters,
+                               std::string* out_error) {
+  if (!rime || !RIME_PROVIDED(rime, schema_open) ||
+      !RIME_PROVIDED(rime, config_close)) {
+    if (out_error)
+      *out_error = "Rime schema_open unavailable";
+    return false;
+  }
+  RimeConfig cfg = {nullptr};
+  if (!rime->schema_open(schema_id.c_str(), &cfg)) {
+    if (out_error)
+      *out_error = "Failed to open deployed schema for symbol verify";
+    return false;
+  }
+  struct CfgGuard {
+    RimeApi* r;
+    RimeConfig* c;
+    ~CfgGuard() { r->config_close(c); }
+  } guard{rime, &cfg};
+
+  const auto& desc = GetSymbolFeatureDescriptor();
+  char buf[256] = {};
+  if (!RIME_PROVIDED(rime, config_get_string) ||
+      !rime->config_get_string(&cfg, desc.expand_key_path, buf, sizeof(buf)) ||
+      std::string(buf) != expected_expand_key) {
+    if (out_error) {
+      *out_error = "Deployed hare_symbols/expand_key mismatch (expected " +
+                   expected_expand_key + ", got '" + std::string(buf) + "')";
+    }
+    return false;
+  }
+  int ver = 0;
+  if (!RIME_PROVIDED(rime, config_get_int) ||
+      !rime->config_get_int(&cfg, desc.managed_version_path, &ver) ||
+      ver != desc.managed_version) {
+    if (out_error)
+      *out_error = "Deployed hare_symbols/managed_version mismatch";
+    return false;
+  }
+  const auto switches = ReadConfigSwitches(rime, &cfg);
+  bool has_switch = false;
+  for (const auto& sw : switches) {
+    if (sw.name == desc.switch_name) {
+      has_switch = true;
+      break;
+    }
+  }
+  if (!has_switch) {
+    if (out_error)
+      *out_error = "Deployed hare_symbols switch missing";
+    return false;
+  }
+  const auto procs = ReadConfigStringList(rime, &cfg, "engine/processors");
+  const auto filters = ReadConfigStringList(rime, &cfg, "engine/filters");
+  if (!expected_procs.empty() && procs != expected_procs) {
+    if (out_error)
+      *out_error = "Deployed engine/processors order changed unexpectedly";
+    return false;
+  }
+  if (!expected_filters.empty() && filters != expected_filters) {
+    if (out_error)
+      *out_error = "Deployed engine/filters order changed unexpectedly";
+    return false;
+  }
+  return true;
 }
 
 }  // namespace hare
